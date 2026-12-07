@@ -31,6 +31,7 @@ extension LiveTVView {
         .background(TV.bg.ignoresSafeArea())
         .ignoresSafeArea()
         .focusScope(liveNS)
+        .fullScreenCover(isPresented: $showMultiview) { MultiviewView() }
     }
 
     private var tvLocked: some View {
@@ -50,6 +51,18 @@ extension LiveTVView {
         HStack {
             Text("Live TV").font(.system(size: TV.sp(22), weight: .bold)).foregroundStyle(.white)
             Spacer()
+            // ⊞ MULTIVIEW (Dec 6, iPhone/Android-TV parity): up to 4 channels at once —
+            // same gate as the iPhone toolbar button (tvHead already only renders unlocked)
+            if session.canStream {
+                Button { showMultiview = true } label: {
+                    Text("⊞ Multiview")
+                        .font(.system(size: TV.sp(12.5))).foregroundStyle(.white)
+                        .padding(.horizontal, TV.dp(12)).padding(.vertical, TV.dp(6))
+                        .background(TV.card2, in: RoundedRectangle(cornerRadius: TV.dp(18)))
+                }
+                .buttonStyle(TVRingButton(radius: TV.dp(18)))
+                .padding(.trailing, TV.dp(8))
+            }
             Menu {
                 ForEach(TVLive.regions, id: \.0) { code, label, _ in
                     Button((region == code ? "✓ " : "   ") + label) { setRegion(code) }

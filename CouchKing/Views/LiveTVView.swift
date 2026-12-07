@@ -26,7 +26,7 @@ struct LiveTVView: View {
     @State var gamesTask: Task<Void, Never>?
     @State var creator: CreatorLive?
     @State var reminders: Set<String> = []     // game ids this profile has a 🔔 on
-    @State var showMultiview = false           // ⊞ up-to-4-channels grid (iPhone)
+    @State var showMultiview = false           // ⊞ up-to-4-channels grid (iPhone + Apple TV)
 
     var searching: Bool { !q.trimmingCharacters(in: .whitespaces).isEmpty }
     var chips: [String] {
