@@ -2127,10 +2127,13 @@ struct PlayerView: View {
     func startPlaceholderStat() {
         placeholderStat?.cancel()
         let us = playURL.absoluteString
-        guard us.contains("/tb/") else { return }
+        // members play the ADDON form (/tbplay/<key>/<hash>) — mirrored at /tbstat
+        let statUrl = us.contains("/tbplay/") ? us.replacingOccurrences(of: "/tbplay/", with: "/tbstat/")
+                    : us.contains("/tb/") ? us.replacingOccurrences(of: "/tb/", with: "/tbstat/") : ""
+        guard !statUrl.isEmpty else { return }
         placeholderStat = Task {
             while !Task.isCancelled, placeholder {
-                if let su = URL(string: us.replacingOccurrences(of: "/tb/", with: "/tbstat/")),
+                if let su = URL(string: statUrl),
                    let (data, _) = try? await URLSession.shared.data(from: su),
                    let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     let st = j["state"] as? String ?? ""
