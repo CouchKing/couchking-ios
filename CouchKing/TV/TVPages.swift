@@ -84,6 +84,9 @@ struct TVHome: View {
         // trending movies + tv of the day, interleaved: first 10 = Top 10, first 8 = showcase
         async let tm = TMDB.trendingDay(kind: "movie")
         async let tt = TMDB.trendingDay(kind: "tv")
+        // "Because you watched …" strips fired with the other phases (profile-keyed 3h memory
+        // cache inside — a revisit paints instantly instead of the strips flashing in late)
+        async let becauseT = MoreLike.homeStrips(session: session)
         let pool = Catalog.interleave(await tm, await tt, count: 20)
         guard gen == loadGen else { return }
         // Top 10 Today row is per-profile optional (AJ Nov 15) — Settings ▸ "Top 10 Today on Home"
@@ -101,6 +104,11 @@ struct TVHome: View {
         guard gen == loadGen else { return }
         if !fyM.isEmpty { fresh.append(("For You — Movies", fyM)); rows = fresh }
         if !fyS.isEmpty { fresh.append(("For You — Shows", fyS)); rows = fresh }
+        // "Because you watched …" (Android 2.0.310 board slots: after For You, before the
+        // person's shelf line-up); resolved long ago — empty = no strips, never an error
+        let because = await becauseT
+        guard gen == loadGen else { return }
+        for (label, items) in because { fresh.append((label, items)); rows = fresh }
         for cat in session.enabledShelves() {
             let metas = await Catalog.shelf(session: session, cat)
             guard gen == loadGen else { return }

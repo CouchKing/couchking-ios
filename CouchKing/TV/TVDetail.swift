@@ -12,6 +12,7 @@ struct TVDetail: View {
     @State private var providers: TMDB.Providers?
     @State private var actionLabel = ""
     @State private var focusedEp: Episode?
+    @State private var moreLike: [Meta] = []   // server-built "More Like This"; empty = no row
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
     private var episodes: [Episode] {
@@ -38,6 +39,7 @@ struct TVDetail: View {
                         TVEpisodeStrip(meta: meta, episodes: episodes, focused: $focusedEp)
                             .padding(.top, TV.dp(16))
                     }
+                    moreLikeStrip
                 }
                 .padding(.leading, TV.dp(30)).padding(.top, TV.dp(18)).padding(.trailing, TV.dp(16)).padding(.bottom, TV.dp(12))
             }
@@ -164,12 +166,40 @@ struct TVDetail: View {
         return out
     }
 
+    /// "More Like This" below the episode strip / stream list (Android 2.0.310 detail row):
+    /// the leanback poster strip, each tile pushing that title's own TVDetail through the
+    /// stack's existing Meta destination. Hidden entirely until items land.
+    @ViewBuilder private var moreLikeStrip: some View {
+        if !moreLike.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                TVRowLabel(text: "More Like This")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .bottom, spacing: 0) {
+                        ForEach(moreLike) { m in
+                            NavigationLink(value: m) { TVPoster(meta: m) }
+                                .buttonStyle(TVScaleButton(scale: 1.08, duration: 0.12))
+                                .padding(.horizontal, TV.dp(8)).padding(.vertical, TV.dp(6))
+                        }
+                    }
+                    .padding(.leading, TV.dp(6)).padding(.top, TV.dp(8))
+                    .padding(.trailing, TV.dp(6)).padding(.bottom, TV.dp(12))
+                }
+                .focusSection()
+            }
+            .padding(.top, TV.dp(10))
+        }
+    }
+
     private func load() async {
+        // More Like This rides alongside the meta fetch (6h profile-keyed cache inside;
+        // every failure path = empty = no row)
+        async let ml = MoreLike.items(session: session, titleId: meta.id)
         full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
         if meta.type == "series", let v = full["videos"] as? [[String: Any]] { MetaCache.shared.put(meta.id, videos: v) }
         if !session.canStream {
             providers = await TMDB.providers(imdb: meta.id, kind: meta.type == "series" ? "tv" : "movie") ?? TMDB.Providers()
         }
+        moreLike = await ml
     }
 }
 

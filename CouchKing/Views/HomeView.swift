@@ -8,6 +8,7 @@ struct HomeView: View {
     @EnvironmentObject var session: Session
     @State private var rows: [(String, [Meta])] = []
     @State private var forYou: [(String, [Meta])] = []
+    @State private var because: [(String, [Meta])] = []   // "Because you watched …" (≤3, server-built)
     @State private var top10: [Meta] = []
     @State private var hero: [Meta] = []
     @State private var cw: [CWItem] = []
@@ -33,6 +34,9 @@ struct HomeView: View {
                     // every build path, not just the next load
                     if !top10.isEmpty && session.pref("top10Row", true) { Top10Row(metas: top10) }
                     ForEach(forYou, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
+                    // "Because you watched …" strips (Android 2.0.310 placement: after the
+                    // For You rows, before the person's shelf line-up)
+                    ForEach(because, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
                     ForEach(rows, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
                     if !loading && rows.isEmpty && forYou.isEmpty && hero.isEmpty {
@@ -89,6 +93,9 @@ struct HomeView: View {
         async let creatorT = session.creatorLive()
         async let trendingT = Catalog.trending(session: session)
         async let forYouT = Catalog.forYouRows(session: session)
+        // fired with the other phases (profile-keyed 3h memory cache inside — a revisit or
+        // profile hop paints instantly instead of the strips flashing in late)
+        async let becauseT = MoreLike.homeStrips(session: session)
         // FINAL order on the FIRST paint (Android 2.0.256 "goes back to old order and then
         // eventually moves"): the persisted-boost seed sorts the row synchronously; the async
         // pass only adds the +N badges (same order) and repaints on a REAL change.
@@ -112,6 +119,10 @@ struct HomeView: View {
         if !fyM.isEmpty { fy.append(("For You — Movies", fyM)) }
         if !fyS.isEmpty { fy.append(("For You — Shows", fyS)) }
         forYou = fy
+        // "Because you watched …" — resolved long ago (fired concurrently); empty = no strips
+        let bw = await becauseT
+        guard gen == loadGen else { return }
+        because = bw
         // the shelf line-up — resolve ALL shelves CONCURRENTLY (was a ~17-deep serial await loop,
         // each shelf waiting on the one before). Collected by index so row order stays the lineup.
         CrashGuard.crumb("home-shelves")

@@ -17,6 +17,7 @@ struct DetailView: View {
     @State private var providersLoaded = false
     @State private var person: TMDB.Person?
     @State private var showReport = false
+    @State private var moreLike: [Meta] = []   // server-built "More Like This"; empty = no row
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
 
@@ -45,6 +46,12 @@ struct DetailView: View {
                     }
                 }
                 .padding(.horizontal, Platform.gutter).padding(.bottom, 20)
+                // More Like This (Android 2.0.310 / web parity): below everything, the same
+                // row the Home shelves use — tapping pushes that title's own detail page
+                // through the stack's existing Meta destination. Hidden until items land.
+                if !moreLike.isEmpty {
+                    PosterRow(title: "More Like This", metas: moreLike).padding(.bottom, 20)
+                }
             }
             .frame(width: geo.size.width, alignment: .leading)
         }
@@ -226,6 +233,9 @@ struct DetailView: View {
         return (full["trailerStreams"] as? [[String: Any]])?.first?["ytId"] as? String
     }
     private func load() async {
+        // More Like This rides alongside the meta fetch (6h profile-keyed cache inside;
+        // every failure path = empty = no row)
+        async let ml = MoreLike.items(session: session, titleId: meta.id)
         // addon meta first (has videos for episodes); Cinemeta as guest fallback
         full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
         if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
@@ -242,6 +252,7 @@ struct DetailView: View {
             providers = await TMDB.providers(imdb: meta.id, kind: meta.type == "series" ? "tv" : "movie")
             providersLoaded = true
         }
+        moreLike = await ml
     }
 }
 
