@@ -123,6 +123,9 @@ struct PlayerView: View {
     // ---- placeholder / "not yet available" clip (IOS_CONTRACTS §5) ----
     @State var placeholder = false
     @State var placeholderPoll: Task<Void, Never>?
+    @State var placeholderStat: Task<Void, Never>?   // /tbstat real-progress poll (Dec 7)
+    @State var phStat = ""                           // live "Caching — 43% · 2.1 MB/s · ~90s" line
+    @State var phReady = false                       // tbstat says ready → list poll goes fast
     @State var swapped: [String: Any]?   // the real stream once it lands
     // ---- notice clips: short server MESSAGE videos 302-served on the episode's own url ----
     // ck-toomany (~24s device limit) / ck-notreleased (20s) / ck-unaired / ck-nostream. The
@@ -1121,7 +1124,9 @@ struct PlayerView: View {
                 Image("Logo").resizable().aspectRatio(contentMode: .fit).frame(height: 44)
                 HStack(spacing: 8) {
                     ProgressView().tint(.white)
-                    Text("Getting this ready — it'll play from the beginning the moment it's ready. Hang tight!")
+                    Text(phStat.isEmpty
+                         ? "Getting this ready — it'll play from the beginning the moment it's ready. Hang tight!"
+                         : phStat)
                         .font(.caption).foregroundStyle(.white)
                         .multilineTextAlignment(.leading)
                 }
@@ -1581,7 +1586,11 @@ struct PlayerView: View {
             if bufferTicks >= 3 && !seeking { seeking = true }
         } else { bufferTicks = 0 }
         let cueMs = ms - subOffsetMs
-        currentCue = subCues.first(where: { cueMs >= $0.from && cueMs <= $0.to })?.text ?? ""
+        // never draw episode-timed cues over the waiting/notice clip (AJ Dec 7 "why do i
+        // see subtitles playing but it says caching") — gating the draw beats clearing
+        // subCues, which an async track load could silently refill mid-wait
+        currentCue = (placeholder || notice) ? ""
+            : (subCues.first(where: { cueMs >= $0.from && cueMs <= $0.to })?.text ?? "")
         // seek discontinuity (Android onPositionDiscontinuity / pendingIntroFrom): jumping back
         // BEFORE a window re-arms its latch; crossing a window's end without skipping latches it
         if abs(ms - prev) > 3000 {
@@ -2112,11 +2121,49 @@ struct PlayerView: View {
 
     /// Re-request the stream list every ~18s while the clip loops; the first non-placeholder
     /// stream is hot-swapped in and the normal UI comes back.
+    /// Live caching numbers while the waiting clip loops (Dec 7, AJ "a real caching time,
+    /// legit, not fake"): the resolver's /tbstat mirror of the stream url returns honest
+    /// %/speed/ETA straight off TorBox telemetry. "ready" flips the 18s list poll to 3s.
+    func startPlaceholderStat() {
+        placeholderStat?.cancel()
+        let us = playURL.absoluteString
+        guard us.contains("/tb/") else { return }
+        placeholderStat = Task {
+            while !Task.isCancelled, placeholder {
+                if let su = URL(string: us.replacingOccurrences(of: "/tb/", with: "/tbstat/")),
+                   let (data, _) = try? await URLSession.shared.data(from: su),
+                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let st = j["state"] as? String ?? ""
+                    let pct = Int((j["pct"] as? Double) ?? Double(j["pct"] as? Int ?? 0))
+                    let eta = (j["etaSec"] as? Int) ?? -1
+                    let spd = (j["speedBps"] as? Int) ?? 0
+                    let spdTxt = spd >= 1_000_000 ? String(format: " · %.1f MB/s", Double(spd) / 1_000_000)
+                               : spd >= 50_000 ? " · \(spd / 1_000) KB/s" : ""
+                    let etaTxt = (1...89).contains(eta) ? " · about \(eta)s left"
+                               : (90...1800).contains(eta) ? " · about \((eta + 30) / 60) min left" : ""
+                    let line: String
+                    switch st {
+                    case "ready":    line = "✅ Ready — starting…"
+                    case "rescuing": line = "🔁 That copy failed — grabbing a different one…"
+                    case "stalled":  line = "🐌 This copy is crawling (\(pct)%) — a faster one is already being grabbed"
+                    case "caching":  line = eta > 1800
+                        ? "🐌 This copy is slow (\(pct)%) — a faster one is already being grabbed"
+                        : "⏳ Caching — \(pct)%" + spdTxt + etaTxt
+                    case "starting": line = "⏳ Starting the download…"
+                    default:         line = ""
+                    }
+                    await MainActor.run { phStat = line; if st == "ready" { phReady = true } }
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
     func startPlaceholderPoll() {
         placeholderPoll?.cancel()
         placeholderPoll = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(18))
+                try? await Task.sleep(for: .seconds(phReady ? 3 : 18))
                 guard !Task.isCancelled, let base = session.addonBase(), !request.streamPath.isEmpty else { return }
                 let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
                 guard let r = try? await API.json(request.streamPath + "?u=\(u)", base: base),
@@ -2134,6 +2181,7 @@ struct PlayerView: View {
         guard let us = s["url"] as? String, let url = URL(string: us) else { return }
         swapped = s
         placeholder = false
+        placeholderStat?.cancel(); placeholderStat = nil; phStat = ""; phReady = false
         firstFrame = false
         // the real episode starts FROM THE BEGINNING — the placeholder loop's clock was
         // leaking in as the start position (remux fallback reopened at posMs = however long
@@ -2172,6 +2220,7 @@ struct PlayerView: View {
         if (29_000...31_000).contains(d) || (295_000...305_000).contains(d) {
             placeholder = true
             startPlaceholderPoll()
+            startPlaceholderStat()
             return
         }
         guard (3_000...90_000).contains(d) else { return }
@@ -2383,6 +2432,7 @@ struct PlayerView: View {
         hideTask?.cancel(); hideTask = nil
         shuttleTimer?.invalidate(); shuttleTimer = nil; shuttleLevel = 0
         placeholderPoll?.cancel(); placeholderPoll = nil
+        placeholderStat?.cancel(); placeholderStat = nil
         noticePoll?.cancel(); noticePoll = nil
         subxTask?.cancel(); subxTask = nil
         if let t = timeObserver { player.removeTimeObserver(t) }
