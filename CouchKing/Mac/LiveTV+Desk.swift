@@ -146,7 +146,8 @@ extension LiveTVView {
             if catalog.isEmpty { DeskLive.loadingText(loading ? "Loading…" : "No channels in this category right now.") }
             ForEach(catalog) { m in metaRow(m) }
         } else {
-            let list = guide.channels.filter { $0.section == chip }
+            // sports/league sections: live-now + mainstream networks first (AJ Dec 8 parity)
+            let list = sortedSection(guide.channels.filter { $0.section == chip })
             if list.isEmpty { DeskLive.loadingText("Nothing here right now.") }
             ForEach(list) { ch in channelRow(ch) }
         }

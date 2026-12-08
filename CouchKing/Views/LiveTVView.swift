@@ -30,7 +30,18 @@ struct LiveTVView: View {
 
     var searching: Bool { !q.trimmingCharacters(in: .whitespaces).isEmpty }
     var chips: [String] {
-        ["Guide", "★ Favorites"] + guide.sections + (region.isEmpty ? ["Local", "24/7"] : []) + ["All Channels"]
+        var out = ["Guide", "★ Favorites"]
+        // 📅 Upcoming its own chip (AJ Dec 8 "do iphone as all" — web/Android parity): every
+        // upcoming game across all sports, grouped by sport. iPhone ONLY — Apple TV / Mac already
+        // show the LIVE/Upcoming strips pinned at the top of the live-TV view, so they don't need
+        // (and don't render) a separate chip. US region only (games are US sports).
+        #if os(iOS)
+        if region.isEmpty { out.append("📅 Upcoming") }
+        #endif
+        out += guide.sections
+        if region.isEmpty { out += ["Local", "24/7"] }
+        out.append("All Channels")
+        return out
     }
     var catalogChip: Bool { ["Local", "24/7", "All Channels"].contains(chip) }
     /// Country dropdown: the full list the server sends in guide.json (France, Germany, India,
@@ -89,7 +100,9 @@ struct LiveTVView: View {
                         // LIVE NOW strips hidden on the Guide view (Android/web parity, Nov 14):
                         // the v3 canvas carries its own 🔴 per-sport live sections, so the strips
                         // stacked above it were the same games twice (AJ Nov 15 "wtf").
-                        if !searching && !(chip == "Guide" && ckUseGuideV3) { gamesBanner }
+                        // top banner suppressed on Guide (canvas has its own red sections) AND on
+                        // the dedicated 📅 Upcoming tab (it would double the upcoming strip).
+                        if !searching && !(chip == "Guide" && ckUseGuideV3) && chip != "📅 Upcoming" { gamesBanner }
                         if !searching { chipsRow }
                         if searching { searchResults }
                         else if chip == "Guide" {
@@ -106,6 +119,7 @@ struct LiveTVView: View {
                             }
                         }
                         else if chip == "★ Favorites" { channelList(guide.favChannels, empty: "Long-press a channel to add it here.") }
+                        else if chip == "📅 Upcoming" { upcomingPanel }
                         else if catalogChip { catalogList }
                         else { channelList(sortedSection(guide.channels.filter { $0.section == chip }), empty: "Nothing in this section right now.") }
                         if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 30) }
@@ -170,6 +184,20 @@ struct LiveTVView: View {
                 .font(.system(size: 14)).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity).padding(.top, 80)
+    }
+
+    /// 📅 Upcoming tab (AJ Dec 8 "do iphone as all"): every sport's live + upcoming games,
+    /// grouped by sport, newest-first — the dedicated chip, web/Android parity. Live games lead
+    /// their sport's strip, then the next games.
+    @ViewBuilder var upcomingPanel: some View {
+        let sports = regionSports.filter { !$0.live.isEmpty || !$0.soon.isEmpty }
+        if sports.isEmpty && !loading {
+            Text("No live or upcoming games right now.").foregroundStyle(.secondary).padding(24)
+        }
+        ForEach(sports) { sp in
+            let games = sp.live + sp.soon.sorted { $0.s < $1.s }
+            gameStrip(title: "\(sp.emoji) \(sp.sport)", games: Array(games.prefix(40)), live: !sp.live.isEmpty)
+        }
     }
 
     /// Per-sport red "LIVE NOW" strips + one "📅 Upcoming games" strip (games.json).
