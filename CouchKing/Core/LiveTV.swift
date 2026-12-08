@@ -60,10 +60,23 @@ struct LiveGuide {
     var recent: [String] = []
     var channels: [LiveChannel] = []
     var regions: [LiveRegion] = []
+    /// Section chips in a mainstream-first order (AJ Dec 8 "NFL NBA separate sections,
+    /// organized, mainstream stuff first" — web/Android parity): Sports leads, then each
+    /// league, then the entertainment line-up, then anything unlisted in natural order. Chip
+    /// order only — the guide GRID keeps its own order (games stay at the bottom of the grid).
+    static let secPriority = ["Sports", "NFL", "NBA", "MLB", "NHL", "WNBA", "Movies",
+        "Entertainment", "News", "Kids", "Documentary", "Lifestyle", "Music", "Faith",
+        "Weather", "Shopping", "General"]
     var sections: [String] {
         var out: [String] = []
         for c in channels where !c.section.isEmpty && !out.contains(c.section) { out.append(c.section) }
-        return out
+        let natural = out
+        return out.sorted { a, b in
+            let ia = LiveGuide.secPriority.firstIndex(of: a) ?? 999
+            let ib = LiveGuide.secPriority.firstIndex(of: b) ?? 999
+            if ia != ib { return ia < ib }
+            return (natural.firstIndex(of: a) ?? 0) < (natural.firstIndex(of: b) ?? 0)
+        }
     }
     init() {}
     init(_ o: [String: Any]) {

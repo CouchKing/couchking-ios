@@ -107,7 +107,7 @@ struct LiveTVView: View {
                         }
                         else if chip == "★ Favorites" { channelList(guide.favChannels, empty: "Long-press a channel to add it here.") }
                         else if catalogChip { catalogList }
-                        else { channelList(guide.channels.filter { $0.section == chip }, empty: "Nothing in this section right now.") }
+                        else { channelList(sortedSection(guide.channels.filter { $0.section == chip }), empty: "Nothing in this section right now.") }
                         if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 30) }
                     }
                 }
@@ -251,6 +251,27 @@ struct LiveTVView: View {
             .padding(.vertical, Platform.isTV ? 36 : 0)   // room for the focus lift
         }
         .ckFocusSection()
+    }
+
+    /// Sports-family ordering (AJ Dec 8 "whats live now at the top… mainstream stuff first" —
+    /// web/Android parity): in Sports and the league sections, a channel with a game ON RIGHT
+    /// NOW floats up, then the big national networks, then the rest by name. Other sections keep
+    /// their natural order.
+    func sortedSection(_ list: [LiveChannel]) -> [LiveChannel] {
+        guard ["Sports", "NFL", "NBA", "MLB", "NHL", "WNBA"].contains(chip) else { return list }
+        let mainRx = try? NSRegularExpression(pattern: "\\b(espn\\d?|fox ?sports ?\\d?|fs\\d|nbc ?sports?|cbs ?sports?|abc|tnt|tbs|nfl network|nba tv|mlb network|nhl network|btn|sec network|acc ?network|golf channel)\\b", options: .caseInsensitive)
+        let gameRx = try? NSRegularExpression(pattern: "\\bvs\\.?\\b|\\s@\\s|\\bat\\b|\\blive\\b", options: .caseInsensitive)
+        func hit(_ rx: NSRegularExpression?, _ s: String) -> Bool {
+            guard let rx = rx else { return false }
+            return rx.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        }
+        func liveNow(_ c: LiveChannel) -> Bool { c.now(now).map { hit(gameRx, $0.t) } ?? false }
+        func rank(_ c: LiveChannel) -> Int { (liveNow(c) ? 0 : 2) + (hit(mainRx, c.name) ? 0 : 1) }
+        return list.sorted { a, b in
+            let ra = rank(a), rb = rank(b)
+            if ra != rb { return ra < rb }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
     }
 
     @ViewBuilder func channelList(_ list: [LiveChannel], empty: String) -> some View {
