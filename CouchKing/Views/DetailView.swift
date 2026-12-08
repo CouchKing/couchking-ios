@@ -179,31 +179,37 @@ struct DetailView: View {
     }
 
     private var actionRow: some View {
-        HStack(spacing: 14) {
-            if let yt = ytId, !Platform.isTV {
-                ActionCircle(icon: "film", active: false, label: "Trailer") { trailerId = TrailerId(id: yt) }
-            }
-            ActionCircle(icon: "plus.circle", active: session.inLibrary(meta.id),
-                         label: session.inLibrary(meta.id) ? "In Library" : "Library") { session.toggleLibrary(meta) }
-            if meta.type == "movie" {
-                ActionCircle(icon: "eye", active: session.isWatched(meta.id), label: "Watched") { session.toggleWatched(meta) }
-                // ⬇ on the movie page (Android movie-page ⬇, iPhone only): same resolved
-                // stream the play path would use, saved onto the phone for offline play
-                #if os(iOS)
-                if session.canStream {
-                    DownloadButton(meta: meta, circle: true)
+        // HORIZONTAL SCROLL (AJ Dec 8 "report a problem is mostly off the screen"): up to 7 actions
+        // (Trailer · Library · Watched · Download · Like · Not for me · Report) won't fit one iPhone
+        // row — a plain HStack pushed Report off the right edge. Scrolling keeps every action
+        // reachable on any width/text size; the uniform ActionCircle widths keep them aligned.
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                if let yt = ytId, !Platform.isTV {
+                    ActionCircle(icon: "film", active: false, label: "Trailer") { trailerId = TrailerId(id: yt) }
                 }
-                #endif
+                ActionCircle(icon: "plus.circle", active: session.inLibrary(meta.id),
+                             label: session.inLibrary(meta.id) ? "In Library" : "Library") { session.toggleLibrary(meta) }
+                if meta.type == "movie" {
+                    ActionCircle(icon: "eye", active: session.isWatched(meta.id), label: "Watched") { session.toggleWatched(meta) }
+                    // ⬇ on the movie page (Android movie-page ⬇, iPhone only): same resolved
+                    // stream the play path would use, saved onto the phone for offline play
+                    #if os(iOS)
+                    if session.canStream {
+                        DownloadButton(meta: meta, circle: true)
+                    }
+                    #endif
+                }
+                ActionCircle(icon: "hand.thumbsup", active: session.rating(meta.id) == 1, label: "Like") {
+                    session.setRating(meta.id, 1)
+                }
+                ActionCircle(icon: "hand.thumbsdown", active: session.rating(meta.id) == -1, label: "Not for me") {
+                    session.setRating(meta.id, -1)
+                }
+                // 🛟 next to the thumbs (AJ Oct 17): report a problem with this title
+                ActionCircle(icon: "exclamationmark.bubble", active: false, label: "Report") { showReport = true }
             }
-            ActionCircle(icon: "hand.thumbsup", active: session.rating(meta.id) == 1, label: "Like") {
-                session.setRating(meta.id, 1)
-            }
-            ActionCircle(icon: "hand.thumbsdown", active: session.rating(meta.id) == -1, label: "Not for me") {
-                session.setRating(meta.id, -1)
-            }
-            // 🛟 next to the thumbs (AJ Oct 17): report a problem with this title
-            ActionCircle(icon: "exclamationmark.bubble", active: false, label: "Report") { showReport = true }
-            Spacer()
+            .padding(.horizontal, 2)
         }
     }
 
@@ -260,13 +266,19 @@ struct ActionCircle: View {
     let icon: String, active: Bool, label: String, action: () -> Void
     var body: some View {
         Button(action: action) {
+            // FIXED-WIDTH cell (AJ Dec 8 "buttons all over the place up and down"): every action
+            // is the same width so the circles line up in a straight row and a long label
+            // ("Not for me", "In Library") can't stretch its cell wider than the others. The
+            // label stays one line and scales down to fit instead of pushing the layout around.
             VStack(spacing: 4) {
                 Image(systemName: active ? icon + ".fill" : icon)
                     .frame(width: Platform.actionSize, height: Platform.actionSize)
                     .background(Theme.card, in: Circle())
                     .foregroundStyle(active ? Theme.accent : .primary)
                 Text(label).font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
             }
+            .frame(width: Platform.actionSize + 20)
         }
         .buttonStyle(.plain)
     }
