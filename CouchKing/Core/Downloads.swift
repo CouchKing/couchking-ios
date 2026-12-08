@@ -155,14 +155,16 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     // ---------------- entitlement gate (server /dl/<subKey>/allowed.json) ----------------
 
-    /// The server's verdict on whether THIS key may download (AJ Nov 27 "download button only
-    /// if that person is whitelisted", same pattern as the Live TV gate): FALSE until the
-    /// server has ever said yes — an unknown or expired key never sees the feature at all.
-    /// The last confirmed verdict persists across launches (airplane-mode playback is the
-    /// whole point of downloads, so a relaunch with no signal must not hide the library);
-    /// only a CONFIRMED {"dl":false} flips it off — and that PURGES everything saved (an
-    /// expired member keeps nothing). Network misses / non-200s keep the last word.
-    @Published private(set) var allowed = UserDefaults.standard.bool(forKey: "downloadsAllowed")
+    /// The server's verdict on whether THIS key may download. Downloads are an ALL-MEMBERS
+    /// feature now (Dec 6), so the gate is OPTIMISTIC (AJ Dec 8 "i have the newest build and
+    /// see NO download tab or buttons"): a streaming member sees downloads by default, and only
+    /// a CONFIRMED {"dl":false} hides the feature — and that PURGES everything saved (an expired
+    /// member keeps nothing). The OLD default was false-until-proven-yes, which hid the whole
+    /// feature from entitled members whenever the one entitlement call hiccuped (wrong addon
+    /// host / 404 / network blip). Now a blip can never hide it; only an explicit "no" does.
+    /// The last confirmed verdict persists across launches (unset = optimistic true).
+    @Published private(set) var allowed: Bool =
+        (UserDefaults.standard.object(forKey: "downloadsAllowed") as? Bool) ?? true
     private var allowedAskTs: TimeInterval = 0
 
     /// Launch + every foreground (CouchKingApp), self-throttled to one ask per 10 minutes.
@@ -172,9 +174,14 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let now = Date().timeIntervalSince1970
         guard now - allowedAskTs >= 600 else { return }
         allowedAskTs = now
-        Task {
+        Task { @MainActor in
             guard let r = try? await API.jsonStatus("/dl/\(key)/allowed.json", base: base, fresh: true),
-                  r.1 == 200, let ok = r.0["dl"] as? Bool else { return }
+                  r.1 == 200, let ok = r.0["dl"] as? Bool else {
+                // a miss/non-200 must NOT lock the 10-min throttle — retry on the next call so a
+                // flaky entitlement check self-heals instead of hiding downloads until next launch
+                self.allowedAskTs = 0
+                return
+            }
             self.setAllowed(ok)
         }
     }
