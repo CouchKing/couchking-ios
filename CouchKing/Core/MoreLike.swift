@@ -51,7 +51,8 @@ enum MoreLike {
         return out
     }
 
-    /// Home "Because you watched …" strips: (label, items), max 3, empty on any failure
+    /// Home "Because you watched …" strips: (label, items), max 5 (Android 2.0.318 parity —
+    /// HomeView decides how many to show from the shelf line-up), empty on any failure
     /// (Android moreLikeHome). An empty 200 answer IS cached — no re-hammering a member whose
     /// history has no graph yet; network misses are not.
     @MainActor
@@ -62,7 +63,7 @@ enum MoreLike {
               code == 200 else { return [] }
         var out: [(String, [Meta])] = []
         for s in r["strips"] as? [[String: Any]] ?? [] {
-            guard out.count < 3, let title = s["title"] as? String, !title.isEmpty else { continue }
+            guard out.count < 5, let title = s["title"] as? String, !title.isEmpty else { continue }
             let items = parse(s["items"])
             if !items.isEmpty { out.append((title, items)) }
         }

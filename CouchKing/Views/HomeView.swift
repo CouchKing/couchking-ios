@@ -34,8 +34,9 @@ struct HomeView: View {
                     // every build path, not just the next load
                     if !top10.isEmpty && session.pref("top10Row", true) { Top10Row(metas: top10) }
                     ForEach(forYou, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
-                    // "Because you watched …" strips (Android 2.0.310 placement: after the
-                    // For You rows, before the person's shelf line-up)
+                    // "Because you watched …" strip #1 (Android 2.0.318 placement: first strip
+                    // above the shelves; the REST are spliced into `rows` after every 3rd
+                    // shelf by load(), so strips spread out and never sit side by side)
                     ForEach(because, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
                     ForEach(rows, id: \.0) { row in PosterRow(title: row.0, metas: row.1) }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
@@ -119,10 +120,14 @@ struct HomeView: View {
         if !fyM.isEmpty { fy.append(("For You — Movies", fyM)) }
         if !fyS.isEmpty { fy.append(("For You — Shows", fyS)) }
         forYou = fy
-        // "Because you watched …" — resolved long ago (fired concurrently); empty = no strips
+        // "Because you watched …" — resolved long ago (fired concurrently); empty = no strips.
+        // Count scales with the shelf line-up (Android 2.0.318: 1 + shelves/3, max 5); #1
+        // paints above the shelves now, the rest get spliced into the shelf rows below.
         let bw = await becauseT
         guard gen == loadGen else { return }
-        because = bw
+        let maxStrips = max(1, min(5, 1 + session.enabledShelves().count / 3))
+        let strips = Array(bw.prefix(maxStrips))
+        because = strips.isEmpty ? [] : [strips[0]]
         // the shelf line-up — resolve ALL shelves CONCURRENTLY (was a ~17-deep serial await loop,
         // each shelf waiting on the one before). Collected by index so row order stays the lineup.
         CrashGuard.crumb("home-shelves")
@@ -141,7 +146,16 @@ struct HomeView: View {
         }
         guard gen == loadGen else { return }
         creator = await creatorT   // resolved long ago (fired concurrently) — zero added wait
-        rows = fresh
+        // splice strips #2+ in after every 3rd shelf (Android 2.0.318 spread — AJ "not side
+        // by side, every 3-5 rows"); strip labels are "Because you watched …" so they can
+        // never collide with a shelf name in the ForEach ids.
+        var merged: [(String, [Meta])] = []
+        var si = 1
+        for (i, row) in fresh.enumerated() {
+            merged.append(row)
+            if (i + 1) % 3 == 0 && si < strips.count { merged.append(strips[si]); si += 1 }
+        }
+        rows = merged
         loading = false
     }
 

@@ -2152,12 +2152,26 @@ struct PlayerView: View {
                     case "caching":  line = eta > 1800
                         ? "🐌 This copy is slow (\(pct)%) — a faster one is already being grabbed"
                         : "⏳ Caching — \(pct)%" + spdTxt + etaTxt
+                    case "finishing": line = "⏳ 100% — finishing up…"   // downloaded, CDN processing (Android 2.0.317)
                     case "starting": line = "⏳ Starting the download…"
                     default:         line = ""
                     }
-                    await MainActor.run { phStat = line; if st == "ready" { phReady = true } }
+                    await MainActor.run {
+                        phStat = line
+                        if st == "ready" && !phReady {
+                            phReady = true
+                            // same-breath swap (Android 2.0.316): don't ride out the list
+                            // poll's 18s sleep — restart it so the real stream swaps in now.
+                            startPlaceholderPoll()
+                        }
+                    }
+                    // near the finish, tighten the poll (Android 2.0.316: 5s → 2s at
+                    // pct ≥ 85 or eta ≤ 20) so "ready" lands the moment it's true.
+                    let nearDone = (st == "caching" && (pct >= 85 || (1...20).contains(eta))) || st == "finishing"
+                    try? await Task.sleep(for: .seconds(nearDone ? 2 : 5))
+                } else {
+                    try? await Task.sleep(for: .seconds(5))
                 }
-                try? await Task.sleep(for: .seconds(5))
             }
         }
     }
@@ -2166,7 +2180,7 @@ struct PlayerView: View {
         placeholderPoll?.cancel()
         placeholderPoll = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(phReady ? 3 : 18))
+                try? await Task.sleep(for: .seconds(phReady ? 2 : 18))
                 guard !Task.isCancelled, let base = session.addonBase(), !request.streamPath.isEmpty else { return }
                 let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
                 guard let r = try? await API.json(request.streamPath + "?u=\(u)", base: base),
