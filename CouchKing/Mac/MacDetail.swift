@@ -78,12 +78,15 @@ struct MacDetail: View {
         return parts.joined(separator: " · ")
     }
 
-    /// `.d-btns` — all ghost: 🎬 Trailer · + My List · Mark watched · 👍 · 👎 (no Download).
+    /// `.d-btns` — all ghost: 🎬 Trailer · + My List · Mark watched · ⬇ Download (movies) · 👍 · 👎.
     private var buttons: some View {
         HStack(spacing: 9.6) {
             if let yt = ytId { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
             Button(session.inLibrary(meta.id) ? "✓ In My List" : "+ My List") { session.toggleLibrary(meta) }
             Button(session.isWatched(meta.id) ? "✓ Watched" : "Mark watched") { session.toggleWatched(meta) }
+            // ⬇ Download (Dec 8, AJ "can we do mac too"): movies only — the same resolved stream the
+            // play path would use, saved onto the Mac for offline play. Series download per episode.
+            if meta.type == "movie" && session.canStream { DownloadButton(meta: meta) }
             Button(session.rating(meta.id) == 1 ? "👍 Liked" : "👍") { session.setRating(meta.id, 1) }
             Button(session.rating(meta.id) == -1 ? "👎 Not for me" : "👎") { session.setRating(meta.id, -1) }
         }
@@ -239,6 +242,10 @@ struct MacEpisodeRow: View {
                             .background(eyeHover ? Desk.accent : Desk.card2, in: RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
+                }
+                // ⬇ per-episode offline download (Dec 8 Mac parity) — only for aired episodes
+                if session.canStream && !ep.unaired {
+                    DownloadButton(meta: meta, season: ep.season, episode: ep.episode, epName: ep.name)
                 }
             }
             .padding(.horizontal, 13.6).padding(.vertical, 10.4)

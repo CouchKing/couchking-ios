@@ -1,8 +1,9 @@
 import SwiftUI
 
-#if os(iOS)
+// Dec 8 (AJ "can we do mac too"): Downloads tab + DownloadButton now build on macOS as well.
+#if os(iOS) || os(macOS)
 
-// The Downloads TAB (Android buildTab parity, iPhone only): auto-delete toggle, Movies section,
+// The Downloads TAB (Android buildTab parity, iPhone + Mac): auto-delete toggle, Movies section,
 // Shows section with show → episodes drill-in, each item shows title + size (GB, 1 decimal), a
 // live bar while downloading, ▶ Play and 🗑 Delete. Tap a finished row to play it LOCALLY —
 // the file URL goes straight into the normal PlayerView with offline=true.

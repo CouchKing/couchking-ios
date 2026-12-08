@@ -1,6 +1,9 @@
 import Foundation
 
-#if os(iOS)
+// Dec 8 (AJ "can we do mac too"): the download engine now compiles on macOS as well — macOS
+// supports background URLSession + Application-Support storage identically; only the iOS app-
+// relaunch hint (`sessionSendsLaunchEvents`) is guarded off below (Mac apps stay running).
+#if os(iOS) || os(macOS)
 
 // OFFLINE DOWNLOADS — iPhone mirror of the Android full-flavor Downloads object (Downloads.kt):
 // save a movie/episode onto the phone and play it with zero internet. iPhone only, exactly like
@@ -94,7 +97,9 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private lazy var bg: URLSession = {
         let cfg = URLSessionConfiguration.background(withIdentifier: "app.couchking.ios.downloads")
         cfg.isDiscretionary = false            // the user explicitly asked — start now
-        cfg.sessionSendsLaunchEvents = true    // relaunch the app when a transfer finishes
+        #if os(iOS)
+        cfg.sessionSendsLaunchEvents = true    // iOS only: relaunch the app when a transfer finishes
+        #endif
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 

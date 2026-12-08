@@ -443,12 +443,50 @@ struct TitleContextMenu: ViewModifier {
     let meta: Meta
     @State private var menuOpen = false
     @State private var detailMeta: Meta?
+    // ⬇ DOWNLOAD from a long-press / right-click (AJ Dec 8 "hold down on movie … and can
+    // download … just want it to work"): movies only (series download per episode), entitlement-
+    // gated, iPhone + Mac. The offer→confirm→enqueue flow mirrors DownloadButton.
+    #if os(iOS) || os(macOS)
+    @State private var dlBusy = false
+    @State private var dlOffer: Downloads.Offer?
+    @State private var dlConfirm = false
+    @State private var dlNote = ""
+    private var canDownload: Bool {
+        meta.type == "movie" && session.canStream && Downloads.ENABLED && Downloads.shared.allowed
+    }
+    private var dlDone: Bool { Downloads.shared.state(meta.id, session: session) == "done" }
+    private func startDownload() {
+        guard !dlBusy else { return }
+        let st = Downloads.shared.state(meta.id, session: session)
+        if st == "done" { dlNote = "Already saved — see the Downloads tab."; return }
+        if st == "queued" || st == "downloading" { dlNote = "Already downloading — see the Downloads tab."; return }
+        dlBusy = true
+        Task {
+            let o = await Downloads.shared.resolveOffer(session: session, meta: meta, season: nil, episode: nil, epName: nil)
+            dlBusy = false
+            if let o { dlOffer = o; dlConfirm = true }
+            else { dlNote = "No stream to download yet — try again shortly." }
+        }
+    }
+    @ViewBuilder private func dlAlerts<V: View>(_ v: V) -> some View {
+        v.alert(Text("Download \(meta.name)?"), isPresented: $dlConfirm, presenting: dlOffer) { o in
+            Button("Download") {
+                Downloads.shared.enqueue(o, session: session)
+                Task { try? await Task.sleep(for: .milliseconds(450)); dlNote = "Downloading — see the Downloads tab." }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { o in Text(o.line) }
+        .alert("CouchKing", isPresented: Binding(get: { !dlNote.isEmpty }, set: { if !$0 { dlNote = "" } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(dlNote) }
+    }
+    #endif
     func body(content: Content) -> some View {
         #if os(iOS)
         // action SHEET, not contextMenu: the zoomed-tile context menu highlighted the whole
         // card and the rows read badly (AJ: "you can't really tell you're clicking the
         // individual item"). Bottom sheet rows are unmistakable — web mobile does the same.
-        content
+        dlAlerts(content
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in menuOpen = true })
             .confirmationDialog(meta.name, isPresented: $menuOpen, titleVisibility: .visible) {
                 Button("Details") { detailMeta = meta }
@@ -458,10 +496,29 @@ struct TitleContextMenu: ViewModifier {
                 Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched") {
                     session.toggleWatched(meta)
                 }
+                if canDownload { Button(dlDone ? "Saved ✓" : "Download") { startDownload() } }
                 Button("Clear progress", role: .destructive) { session.clearProgress(meta) }
                 Button("Cancel", role: .cancel) {}
             }
-            .navigationDestination(item: $detailMeta) { DetailView(meta: $0) }
+            .navigationDestination(item: $detailMeta) { DetailView(meta: $0) })
+        #elseif os(macOS)
+        dlAlerts(content.contextMenu {
+            NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
+            Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
+                   systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
+                session.toggleLibrary(meta)
+            }
+            Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched",
+                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "checkmark.circle") {
+                session.toggleWatched(meta)
+            }
+            if canDownload {
+                Button(dlDone ? "Saved ✓" : "Download", systemImage: "arrow.down.circle") { startDownload() }
+            }
+            Button("Clear progress", systemImage: "arrow.counterclockwise", role: .destructive) {
+                session.clearProgress(meta)
+            }
+        })
         #else
         content.contextMenu {
             NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }

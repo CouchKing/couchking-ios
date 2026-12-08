@@ -28,6 +28,8 @@ extension LiveTVView {
             }
         }
         .background(Desk.bg)
+        // ⊞ MULTIVIEW (Dec 8, AJ "mac multiview"): a large sheet hosting the 4-up grid.
+        .sheet(isPresented: $showMultiview) { MultiviewView() }
     }
 
     // MARK: head — h2 + region select
@@ -36,6 +38,16 @@ extension LiveTVView {
         HStack {
             Text("Live TV").font(.system(size: 24, weight: .bold)).foregroundStyle(Desk.fg)
             Spacer()
+            if !locked && session.canStream {
+                Button { showMultiview = true } label: {
+                    Text("⊞ Multiview").font(.system(size: 14.4)).foregroundStyle(DeskLive.selectFg)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 11.2).padding(.vertical, 7.2)
+                .background(Desk.card2, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(DeskLive.border, lineWidth: 1))
+                .help("Watch up to 4 channels at once")
+            }
             if !locked {
                 Menu {
                     ForEach(DeskLive.regions, id: \.0) { code, label in

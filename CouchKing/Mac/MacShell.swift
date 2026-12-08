@@ -9,7 +9,7 @@ struct MacShell: View {
     @EnvironmentObject var session: Session
     enum Nav: String, CaseIterable, Hashable {
         case search = "Search", home = "Home", discover = "Discover", library = "Library"
-        case live = "Live TV", settings = "Settings"
+        case live = "Live TV", downloads = "Downloads", settings = "Settings"
         var icon: String {
             switch self {
             case .search: return "🔍"
@@ -17,6 +17,7 @@ struct MacShell: View {
             case .discover: return "🧭"
             case .library: return "📚"
             case .live: return "📺"
+            case .downloads: return "⬇️"
             case .settings: return "⚙️"
             }
         }
@@ -25,6 +26,7 @@ struct MacShell: View {
     @State private var landed = false
     @State private var open = false
     @ObservedObject private var overlayHost = MacOverlayHost.shared
+    @ObservedObject private var dl = Downloads.shared   // Downloads tab appears once entitled (Dec 8)
 
     /// The `landingTab` pref as a Nav (Android showMain(landingTab)); Live TV only when it exists.
     private func landingNav() -> Nav? {
@@ -53,11 +55,18 @@ struct MacShell: View {
         .background(Desk.bg)
         .overlay { DeskToastView() }
         .toolbar(.hidden, for: .windowToolbar)
-        .onAppear { if !landed { landed = true; if let n = landingNav() { nav = n } } }
+        .onAppear {
+            if !landed { landed = true; if let n = landingNav() { nav = n } }
+            dl.refreshAllowed(session: session)   // populate the Downloads-tab gate on launch
+        }
         .onChange(of: session.liveTvOn) { on in if !on && nav == .live { nav = .home } }
+        .onChange(of: dl.allowed) { on in if !on && nav == .downloads { nav = .home } }
     }
 
-    private var items: [Nav] { Nav.allCases.filter { $0 != .live || session.liveTvOn } }
+    // Downloads tab shows only once the server confirms this key may download (Dec 8, iOS parity).
+    private var items: [Nav] { Nav.allCases.filter {
+        ($0 != .live || session.liveTvOn) && ($0 != .downloads || (Downloads.ENABLED && dl.allowed))
+    } }
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 5.6) {
@@ -134,6 +143,7 @@ struct MacShell: View {
         case .discover: MacStack { MacDiscover() }
         case .library: MacStack { MacLibrary() }
         case .live: MacStack { LiveTVView() }
+        case .downloads: DownloadsView()   // carries its own NavigationStack, like SettingsView
         case .settings: SettingsView()
         }
     }

@@ -2438,7 +2438,7 @@ struct PlayerView: View {
         }
         // OFFLINE items honor the Downloads tab's "Auto-delete watched" toggle — finish
         // something and its download cleans itself up (Android watchedOffline parity)
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         if request.offline, finishedHandled { Downloads.shared.watchedOffline(itemId: posKey()) }
         #endif
         // free this device's streaming slot the INSTANT the player closes (Live TV
