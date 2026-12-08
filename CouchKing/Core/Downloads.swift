@@ -88,6 +88,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     private var tasks: [String: URLSessionDownloadTask] = [:]   // main-thread only
     private var resumeData: [String: Data] = [:]                // cheap resume after a drop
+    private var retryN: [String: Int] = [:]                     // auto-resume attempts since last progress
     private var lastPub: [String: Int64] = [:]                  // progress publish throttle
     private let dirURL: URL
     private var indexURL: URL { dirURL.appendingPathComponent("index.json") }
@@ -350,6 +351,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         items[i].credits = w.credits
         items[i].file = rel
         items[i].state = "downloading"
+        retryN[key] = nil; resumeData[key] = nil   // fresh download — clear any stale retry state
         persist()
 
         let task = bg.downloadTask(with: URLRequest(url: u))
@@ -375,6 +377,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
     /// server, so a retry hours later still works while the subscription does.
     @MainActor func retry(_ it: Item) {
         guard it.state == "failed", let i = items.firstIndex(where: { $0.key == it.key }) else { return }
+        retryN[it.key] = nil   // manual retry = a fresh auto-resume budget
         let task: URLSessionDownloadTask
         if let rd = resumeData[it.key] {
             task = bg.downloadTask(withResumeData: rd)
@@ -450,6 +453,10 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard let key = key(of: downloadTask) else { return }
         DispatchQueue.main.async {
             // throttle: publish every ~2MB (plus the first callback) — not every chunk
+            self.retryN[key] = 0   // real bytes flowing again — a drop here earns a fresh retry budget
+            if let i = self.items.firstIndex(where: { $0.key == key }), self.items[i].note == "reconnecting…" {
+                self.items[i].note = nil; self.persist()
+            }
             if totalBytesWritten - (self.lastPub[key] ?? -2_000_000) < 2_000_000 { return }
             self.lastPub[key] = totalBytesWritten
             self.progress[key] = Progress(got: totalBytesWritten,
@@ -481,6 +488,8 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
             self.tasks[key] = nil
             self.progress[key] = nil
             self.lastPub[key] = nil
+            self.retryN[key] = nil
+            self.resumeData[key] = nil
             guard let i = self.items.firstIndex(where: { $0.key == key }) else {
                 try? FileManager.default.removeItem(at: dest)   // deleted mid-flight
                 return
@@ -510,13 +519,49 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
             self.progress[key] = nil
             self.lastPub[key] = nil
             if cancelled { return }   // user delete — delete() already wiped everything
-            self.resumeData[key] = resume   // retry picks up where the connection dropped
-            if let i = self.items.firstIndex(where: { $0.key == key }) {
+            self.resumeData[key] = resume   // picks up where the connection dropped
+            guard let i = self.items.firstIndex(where: { $0.key == key }) else { return }
+            // AUTO-RESUME (AJ Dec 8 "download keeps stopping at 1.2gb"): a TorBox serve hiccup
+            // dropped the connection — DON'T just mark it failed and wait for a manual tap. Retry
+            // automatically (resume data if the drop left some, else a fresh /tbplay request —
+            // which re-resolves server-side), up to a cap, with a short backoff. The counter
+            // resets every time real progress lands, so only a truly dead copy ever gives up.
+            let n = self.retryN[key, default: 0]
+            if n < 8 {
+                self.retryN[key] = n + 1
+                self.items[i].state = "downloading"
+                self.items[i].note = "reconnecting…"
+                self.persist()
+                let delay = Double(min(n + 1, 5)) * 2.0   // 2,4,6,8,10,10,10,10s
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.autoResume(key) }
+            } else {
                 self.items[i].state = "failed"
                 self.items[i].note = "network dropped"
                 self.persist()
             }
         }
+    }
+
+    /// Restart a dropped transfer in place (not user-initiated like retry): resume data when the
+    /// drop left some, else a fresh /tbplay request (re-resolves server-side). No-op if it already
+    /// finished or something else re-owned the task meanwhile.
+    @MainActor private func autoResume(_ key: String) {
+        guard let i = items.firstIndex(where: { $0.key == key }),
+              items[i].state == "downloading", tasks[key] == nil else { return }
+        let it = items[i]
+        let task: URLSessionDownloadTask
+        if let rd = resumeData[key] {
+            task = bg.downloadTask(withResumeData: rd); resumeData[key] = nil
+        } else if let u = URL(string: it.url), !it.file.isEmpty {
+            task = bg.downloadTask(with: URLRequest(url: u))
+        } else {
+            items[i].state = "failed"; items[i].note = "network dropped"; persist(); return
+        }
+        task.taskDescription = it.key + "|" + it.file
+        items[i].note = nil
+        persist()
+        tasks[key] = task
+        task.resume()
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
