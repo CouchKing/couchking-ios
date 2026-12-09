@@ -484,23 +484,44 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
             size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         } catch {}
         let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
+        let expected = downloadTask.response?.expectedContentLength ?? -1
         DispatchQueue.main.async {
             self.tasks[key] = nil
             self.progress[key] = nil
             self.lastPub[key] = nil
-            self.retryN[key] = nil
-            self.resumeData[key] = nil
             guard let i = self.items.firstIndex(where: { $0.key == key }) else {
                 try? FileManager.default.removeItem(at: dest)   // deleted mid-flight
+                self.retryN[key] = nil; self.resumeData[key] = nil
                 return
             }
-            // a 4xx/5xx body "downloads" fine — a tiny non-2xx file is a failure, not a movie
-            if moved && (200..<300).contains(code) && size > 0 {
+            // TRUNCATION GUARD (AJ Dec 8 "clicked play on a download, 'having trouble'"): a serve
+            // that ends CLEANLY but SHORT — a partially-cached TorBox copy, or a drop that still
+            // returned 200 — saved an incomplete file. The old code marked it "done" on size>0
+            // alone, so a truncated mp4 looked downloaded and then failed to play (AVPlayer can't
+            // open a cut-off file, and offline has no remux fallback). If the file is short of the
+            // response's Content-Length, DON'T mark it done: retry (a fresh /tbplay re-resolves
+            // and may serve the whole file as TorBox finishes caching) up to the cap, else fail
+            // with a clear note so it never sits as a broken "ready" row.
+            if moved && (200..<300).contains(code) && size > 0 && (expected <= 0 || size >= expected - 2_000_000) {
+                self.retryN[key] = nil; self.resumeData[key] = nil
                 self.items[i].state = "done"
                 self.items[i].sizeBytes = size
                 self.items[i].ts = self.nowMs()
                 self.items[i].note = nil
+            } else if moved && (200..<300).contains(code) && size > 0 && expected > 0 && size < expected - 2_000_000 {
+                try? FileManager.default.removeItem(at: dest)   // incomplete — don't keep a broken file
+                let n = self.retryN[key, default: 0]
+                if n < 8 {
+                    self.retryN[key] = n + 1
+                    self.items[i].state = "downloading"; self.items[i].note = "reconnecting…"
+                    self.persist()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.autoResume(key) }
+                    return
+                }
+                self.retryN[key] = nil; self.resumeData[key] = nil
+                self.items[i].state = "failed"; self.items[i].note = "copy was incomplete — try again"
             } else {
+                self.retryN[key] = nil; self.resumeData[key] = nil
                 try? FileManager.default.removeItem(at: dest)
                 self.items[i].state = "failed"
                 self.items[i].note = moved ? "server said \(code)" : "couldn't save the file"
