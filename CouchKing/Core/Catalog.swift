@@ -275,7 +275,11 @@ enum Curated {
     @MainActor
     static func resolve(_ id: String, type: String) async -> Meta? {
         if let c = cache[id] { return c }
-        for t in [type, type == "movie" ? "series" : "movie"] {
+        // Cinemeta's MOVIE endpoint returns a bogus-but-truthy meta for several MCU *series*
+        // ids (WandaVision came back as "Popolvar"), so a movie-first lookup showed the wrong
+        // title/poster. The SERIES endpoint is authoritative — null unless the id is a real
+        // series — so try series FIRST; anything it doesn't know is a movie. (AJ Dec 9)
+        for t in ["series", "movie"] {
             if let r = try? await API.json("/meta/\(t)/\(id).json", base: Catalog.cinemeta),
                let m = r["meta"] as? [String: Any], let meta = Meta(m, type: t) {
                 cache[id] = meta; return meta
