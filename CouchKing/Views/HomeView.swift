@@ -16,6 +16,9 @@ struct HomeView: View {
     @State private var loadGen = 0
     @State private var resume: CWItem?
     @State private var creator: CreatorLive?
+    // Re-poll creator-live every 30s so the banner pops in for someone already sitting on
+    // Home when AJ goes live (and drops when he stops) — load() only ran once per appear.
+    private let creatorTick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
         NavigationStack {
@@ -69,6 +72,10 @@ struct HomeView: View {
             // the 60s pull / any state change repaints the Continue row IN PLACE (no page rebuild)
             .onReceive(session.objectWillChange) { _ in
                 Task { await refreshCW() }
+            }
+            // 🔴 live re-poll: banner appears/disappears without needing a reload or pull-to-refresh
+            .onReceive(creatorTick) { _ in
+                Task { creator = await session.creatorLive() }
             }
             .refreshable { await load() }
             .sheet(item: $resume) { item in
