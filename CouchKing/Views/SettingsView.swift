@@ -187,16 +187,17 @@ struct SettingsView: View {
     /// "Access through … · N days left" / plain signed-in.
     private var accessLine: String {
         if !session.signedIn { return "Tap to sign in" }
-        if session.accessDaysLeft > 3650 { return "Lifetime access" }
+        let dev = session.accessDevices > 0 ? " · 🖥️ \(session.accessDevices) device\(session.accessDevices == 1 ? "" : "s")" : ""
+        if session.accessDaysLeft > 3650 { return "Lifetime access" + dev }
         // ≤ 0 days = EXPIRED/REVOKED — no ambiguous "expires today" (revoked should read
         // as gone, not like they still have access today)
         if !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0 {
             return "⛔ Subscription expired — renew to keep watching"
         }
         if !session.accessExpiry.isEmpty {
-            return "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left"
+            return "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left" + dev
         }
-        return "Signed in"
+        return "Signed in" + dev
     }
 }
 

@@ -44,6 +44,7 @@ struct PlayerView: View {
     @State var lastBeatPos = -1       // zombie guard: only a MOVING position beats
     @State var vodMiss = 0            // consecutive "no slot" beat answers (3 = kicked)
     @State var vodKicked = false      // device limit took the slot mid-play → alert + close
+    @State var pauseStart: TimeInterval = 0   // when the current continuous pause began; 0 = playing
     @State var startStamped = false
     @State var firstReported = false
     @State var finishedHandled = false
@@ -1672,21 +1673,28 @@ struct PlayerView: View {
         // never track progress on the "getting this ready" loop — its clock was being saved
         // as the EPISODE's position (local + server), so the real file resumed minutes in
         // (AJ Oct 5 "3 minutes into the getting-ready screen = show starts at 3 minutes")
-        guard !placeholder, !notice, player.rate > 0, durMs > 0, !finishedHandled else { return }
-        // streaming-slot beat (AJ Oct 16, Live TV parity): claims/refreshes this device's
-        // VOD slot every 15s while actually playing — Live TV has its own slot system.
-        // 3 consecutive "no slot" answers (~45s, so a brief carrier IP flap never kicks the
-        // only watcher) = another device took over → stop with the banner (mid-play
-        // enforcement, the VOD version of Live TV's 429 mid-stream).
-        if beatCount % 15 == 0 && !isLive && !request.offline {
-            Task {
-                let ok = await session.beat()
-                await MainActor.run {
-                    if ok { vodMiss = 0 }
-                    else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; player.pause() } }
+        // STREAMING-SLOT BEAT (AJ Oct 16 Live TV parity; Dec 13 "paused still counts, sync all platforms"):
+        // hold this device's VOD slot every 15s while the player is open — PLAYING *or PAUSED* — so a
+        // paused stream still counts toward the device limit (parity with TV 2.0.342 + web). A stream
+        // paused >30 min = walked away → stop holding (resuming reclaims). Live has its own slot system;
+        // real exit sends stop=release. 3 "no slot" answers (~45s) mid-play = another device took over → kick.
+        if beatCount % 15 == 0 && !isLive && !request.offline && !placeholder && !notice && durMs > 0 && !finishedHandled {
+            if player.rate > 0 { pauseStart = 0 }
+            else if pauseStart == 0 { pauseStart = Date().timeIntervalSinceReferenceDate }
+            let pausedTooLong = pauseStart != 0 && (Date().timeIntervalSinceReferenceDate - pauseStart) > 1800
+            if !pausedTooLong {
+                Task {
+                    let ok = await session.beat()
+                    await MainActor.run {
+                        if ok { vodMiss = 0 }
+                        else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; player.pause() } }
+                    }
                 }
             }
         }
+        // progress/position tracking only while actually PLAYING — the "getting this ready" loop's
+        // clock must never save as the episode's position (AJ Oct 5 "3 min into ready = starts at 3 min")
+        guard !placeholder, !notice, player.rate > 0, durMs > 0, !finishedHandled else { return }
         if !startStamped {
             startStamped = true
             savePos(max(posMs, 500), durMs, push: true)

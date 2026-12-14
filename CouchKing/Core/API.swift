@@ -43,7 +43,7 @@ struct API {
     /// media fetches don't go through stampDevice). No-op for any other url; never doubles up.
     static func withDevice(_ url: URL) -> URL {
         let p = url.path
-        guard p.contains("/tbplay/") || p.contains("/play/"),
+        guard p.contains("/tbplay/") || p.contains("/play/") || p.contains("/live/"),
               var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = c.percentEncodedQuery ?? ""
         guard !q.split(separator: "&").contains(where: { $0.hasPrefix("d=") }) else { return url }
