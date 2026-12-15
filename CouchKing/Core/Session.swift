@@ -363,6 +363,12 @@ final class Session: ObservableObject {
     func push() {
         persist()
         guard signedIn else { return }
+        // Dec 15 profile separation: the export body (every profile's states[pid] blob + the
+        // activeProfile marker) is captured HERE, synchronously on the MainActor. switchProfile
+        // is MainActor-isolated too and only moves the marker — content never leaves its
+        // states[pid] slot — so a racing switch can't pair one profile's content with another's
+        // id (Android Store.kt had that window; its switchProfile/exportState are @Synchronized
+        // for the same reason). Keep the capture before any await.
         var out = state
         out["v"] = 2
         out["activeProfile"] = currentProfile   // per-profile settings guard (server 2.0.93+)
@@ -400,11 +406,14 @@ final class Session: ObservableObject {
     }
 
     /// The ACTIVE profile's content blob (ratings, lists, prefs live here).
+    /// Dec 15 profile separation: a profile whose states[pid] entry is missing starts EMPTY —
+    /// never fall back to the top-level legacy lists (historically the household union) or the
+    /// whole account blob; falling back meant the next setPstate pushed everyone's content back
+    /// up as this profile's own. Top-level is only the truth in profile-less legacy mode.
     func pstate() -> [String: Any] {
-        guard !currentProfile.isEmpty,
-              let states = state["states"] as? [String: Any],
-              let ps = states[currentProfile] as? [String: Any] else { return state }
-        return ps
+        guard !currentProfile.isEmpty else { return state }   // legacy profile-less mode
+        let states = state["states"] as? [String: Any] ?? [:]
+        return states[currentProfile] as? [String: Any] ?? [:]
     }
 
     /// `push: false` = local-only save (the player's 30s resume beat; the account blob
@@ -520,6 +529,9 @@ final class Session: ObservableObject {
     /// Switch the active person: per-profile content leaves memory immediately (rows,
     /// CW, prefs all re-derive from the new pstate) and Home repaints (Android switchProfile /
     /// clearProfileContent). Empty id = back to the "Who's watching?" gate.
+    /// Dec 15 profile separation: this is a marker-only move on the MainActor — no content is
+    /// swapped (it stays keyed under states[pid]), and push() snapshots state+marker in one
+    /// synchronous MainActor hop, so switch and export are atomic (see push()).
     func switchProfile(_ id: String) {
         currentProfile = id
         UserDefaults.standard.set(id, forKey: "curProfile")
