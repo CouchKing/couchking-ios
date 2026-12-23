@@ -295,9 +295,29 @@ enum Curated {
         return nil
     }
 
+    /// ONE request for the whole list (Dec 23, same as TV + web): /ckmeta/titles answers
+    /// type + name + poster for every id at once, so a cold Home no longer fires 2-3
+    /// metadata calls per title. Ids it does not know fall through to resolve() as before.
+    @MainActor
+    private static func prime(_ ids: [String]) async {
+        let need = ids.filter { cache[$0] == nil }
+        guard need.count > 1 else { return }
+        guard let r = try? await API.json("/ckmeta/titles?ids=" + need.joined(separator: ","),
+                                          base: "https://couchking.app"),
+              let t = r["t"] as? [String: Any] else { return }
+        for id in need {
+            guard let o = t[id] as? [String: Any], let name = o["name"] as? String, !name.isEmpty else { continue }
+            let type = (o["type"] as? String) ?? "movie"
+            var d: [String: Any] = ["id": id, "name": name, "type": type]
+            if let p = o["poster"] as? String { d["poster"] = p }
+            if let m = Meta(d, type: type) { cache[id] = m }
+        }
+    }
+
     /// The whole row, in list order (concurrent resolves, missing ids dropped).
     static func row(_ c: AddonCatalog) async -> [Meta] {
-        await withTaskGroup(of: (Int, Meta?).self) { g in
+        await prime(c.curated)
+        return await withTaskGroup(of: (Int, Meta?).self) { g in
             for (i, id) in c.curated.enumerated() { g.addTask { (i, await resolve(id, type: c.type)) } }
             var out: [(Int, Meta)] = []
             for await (i, m) in g { if let m { out.append((i, m)) } }
