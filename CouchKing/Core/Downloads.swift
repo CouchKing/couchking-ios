@@ -90,6 +90,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var resumeData: [String: Data] = [:]                // cheap resume after a drop
     private var retryN: [String: Int] = [:]                     // auto-resume attempts since last progress
     private var lastPub: [String: Int64] = [:]                  // progress publish throttle
+    private var phN: [String: Int] = [:]                        // "server sent a notice clip" re-asks (main-thread only)
     private let dirURL: URL
     private var indexURL: URL { dirURL.appendingPathComponent("index.json") }
 
@@ -266,6 +267,21 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return nil
     }
 
+    /// The url a TRANSFER actually requests: the stored /tbplay url + `dl=1`. The server's
+    /// /tbplay skips its concurrent-device gate only for requests marked dl=1 (server Dec 13);
+    /// without the mark a download started while the household was at its device limit got
+    /// 302'd to the "too many devices" notice clip — and that clip was saved as the movie.
+    /// Applied at request time (not stored) so items queued by older builds get it on retry.
+    private func transferURL(_ s: String) -> URL? {
+        guard let u = URL(string: s) else { return nil }
+        guard u.path.contains("/tbplay/"),
+              var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return u }
+        let q = c.percentEncodedQuery ?? ""
+        if q.hasPrefix("dl=") || q.contains("&dl=") { return u }
+        c.percentEncodedQuery = q.isEmpty ? "dl=1" : q + "&dl=1"
+        return c.url ?? u
+    }
+
     /// bytes arrives as number OR string depending on the resolver row — take both (Android).
     private static func num(_ v: Any?) -> Int64 {
         if let n = v as? Int64 { return n }
@@ -336,14 +352,14 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         //    file, whose path carries the name): AVPlayer cares about the extension at play
         //    time, and the tab warns on MKV (AVFoundation can't open Matroska locally) --
         var ext = "mp4"
-        if let u = URL(string: o.url), let chain = await API.redirectChain(u),
+        if let u = transferURL(o.url), let chain = await API.redirectChain(u),
            let last = chain.last, let lu = URL(string: last) {
             let e = lu.pathExtension.lowercased()
             if ["mp4", "m4v", "mov", "mkv", "avi", "webm", "ts"].contains(e) { ext = e }
         }
         let rel = "\(imdb)/\(key).\(ext)"
 
-        guard let u = URL(string: o.url) else { fail(key, "bad stream url"); return }
+        guard let u = transferURL(o.url) else { fail(key, "bad stream url"); return }
         guard let i = items.firstIndex(where: { $0.key == key }) else { return }   // deleted meanwhile
         items[i].subFiles = subRel
         items[i].introFrom = w.introFrom; items[i].introTo = w.introTo
@@ -352,6 +368,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         items[i].file = rel
         items[i].state = "downloading"
         retryN[key] = nil; resumeData[key] = nil   // fresh download — clear any stale retry state
+        phN[key] = nil
         persist()
 
         let task = bg.downloadTask(with: URLRequest(url: u))
@@ -367,6 +384,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         tasks[it.key] = nil
         progress[it.key] = nil
         resumeData[it.key] = nil
+        phN[it.key] = nil
         wipeFiles(it)
         items.removeAll { $0.key == it.key }
         persist()
@@ -382,9 +400,10 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         if let rd = resumeData[it.key] {
             task = bg.downloadTask(withResumeData: rd)
             resumeData[it.key] = nil
-        } else if let u = URL(string: it.url), !it.file.isEmpty {
+        } else if let u = transferURL(it.url), !it.file.isEmpty {
             task = bg.downloadTask(with: URLRequest(url: u))
         } else { return }
+        phN[it.key] = nil
         task.taskDescription = it.key + "|" + it.file
         items[i].state = "downloading"; items[i].note = nil
         persist()
@@ -485,6 +504,16 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         } catch {}
         let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
         let expected = downloadTask.response?.expectedContentLength ?? -1
+        // NOTICE-CLIP GUARD (Dec 23): when a copy isn't servable the server never errors — it
+        // 302s to a short notice VIDEO (/files/<k>/_downloading.mp4 "getting it ready",
+        // _trouble.mp4, ck-toomany.mp4, ck-expired.mp4). That is a clean 200 with a matching
+        // Content-Length, so it sailed through the truncation guard and a 30-second clip was
+        // saved as the "downloaded" movie. The FINAL url (after redirects) names the clip.
+        let finalURL: URL? = downloadTask.response?.url ?? downloadTask.currentRequest?.url
+        let finalPath: String = finalURL?.path.lowercased() ?? ""
+        let clip: String = finalPath.contains("/files/")
+            ? (["_downloading", "_trouble", "ck-toomany", "ck-expired"].first(where: { finalPath.contains($0) }) ?? "")
+            : ""
         DispatchQueue.main.async {
             self.tasks[key] = nil
             self.progress[key] = nil
@@ -502,8 +531,32 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
             // response's Content-Length, DON'T mark it done: retry (a fresh /tbplay re-resolves
             // and may serve the whole file as TorBox finishes caching) up to the cap, else fail
             // with a clear note so it never sits as a broken "ready" row.
-            if moved && (200..<300).contains(code) && size > 0 && (expected <= 0 || size >= expected - 2_000_000) {
+            if !clip.isEmpty {
+                try? FileManager.default.removeItem(at: dest)   // never keep a notice clip as the file
                 self.retryN[key] = nil; self.resumeData[key] = nil
+                let n = self.phN[key, default: 0]
+                // "getting it ready" = the server is caching the copy right now — re-ask every
+                // 30s for ~10 min (each ask re-resolves server-side); the other clips are
+                // verdicts, not waits, so they fail straight away with the reason.
+                if clip == "_downloading" && n < 20 {
+                    self.phN[key] = n + 1
+                    self.items[i].state = "downloading"
+                    self.items[i].note = "getting it ready on the server…"
+                    self.persist()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.autoResume(key) }
+                    return
+                }
+                self.phN[key] = nil
+                self.items[i].state = "failed"
+                switch clip {
+                case "ck-toomany": self.items[i].note = "too many devices streaming — try again"
+                case "ck-expired": self.items[i].note = "membership expired"
+                case "_trouble": self.items[i].note = "this copy is having trouble — try again later"
+                default: self.items[i].note = "still getting ready on the server — try again in a few minutes"
+                }
+            } else if moved && (200..<300).contains(code) && size > 0 && (expected <= 0 || size >= expected - 2_000_000) {
+                self.retryN[key] = nil; self.resumeData[key] = nil
+                self.phN[key] = nil
                 self.items[i].state = "done"
                 self.items[i].sizeBytes = size
                 self.items[i].ts = self.nowMs()
@@ -573,7 +626,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let task: URLSessionDownloadTask
         if let rd = resumeData[key] {
             task = bg.downloadTask(withResumeData: rd); resumeData[key] = nil
-        } else if let u = URL(string: it.url), !it.file.isEmpty {
+        } else if let u = transferURL(it.url), !it.file.isEmpty {
             task = bg.downloadTask(with: URLRequest(url: u))
         } else {
             items[i].state = "failed"; items[i].note = "network dropped"; persist(); return

@@ -87,8 +87,30 @@ struct BrowseView: View {
             .pickerStyle(.segmented).padding(.horizontal, Platform.gutter)
             .onChange(of: type) { _ in
                 if type == "anime" { loadAnime(); return }
+                genre = ""
                 loadStacked()
             }
+            // GENRE + YEAR (AJ Dec 23 "on discover there are none of the options to sort"):
+            // the Oct 27 stacked layout dropped these menus; they now filter every row.
+            #if !os(tvOS)
+            if type != "anime" {
+                HStack(spacing: 8) {
+                    Menu {
+                        Button("All genres") { genre = ""; loadStacked() }
+                        ForEach(genres, id: \.self) { g in Button(g) { genre = g; loadStacked() } }
+                    } label: { dropdown(genre.isEmpty ? "All genres" : genre) }
+                    Menu {
+                        Button("All years") { year = 0; loadStacked() }
+                        ForEach(Array(stride(from: Calendar.current.component(.year, from: Date()), through: 1950, by: -1)), id: \.self) { y in
+                            Button(String(y)) { year = y; loadStacked() }
+                        }
+                    } label: { dropdown(year == 0 ? "All years" : String(year)) }
+                    Spacer()
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, Platform.gutter)
+            }
+            #endif
             if type == "anime" {
                 // Anime = TMDB Animation ∩ Japanese origin (Android "Anime" tab rows)
                 ScrollView {
@@ -140,22 +162,43 @@ struct BrowseView: View {
 
     /// Build movie/series Discover as stacked Home-style rows — one per catalog (AJ Oct 27).
     private func loadStacked() {
-        let myType = type, myCats = cats, myGen = gen
+        gen += 1
+        let myType = type, myCats = cats, myGen = gen, g = genre, y = year
         stacked = []
         Task {
             let kind = myType == "series" ? "tv" : "movie"
+            let gid: Int? = g.isEmpty ? nil : TMDB.genreId(g, kind: kind)
+            let filtered = gid != nil || y > 0
+            // genre/year suffix for a TMDB discover path
+            func filt(_ base: String) -> String {
+                var p = base
+                if let gid { p += (p.contains("?") ? "&" : "?") + "with_genres=\(gid)" }
+                if y > 0 { p += (p.contains("?") ? "&" : "?") + (kind == "tv" ? "first_air_date_year=\(y)" : "primary_release_year=\(y)") }
+                return p
+            }
             var out: [(String, [Meta])] = []
+            if filtered {
+                let top = await TMDB.rowPage(kind: kind, filt("discover/\(kind)?sort_by=popularity.desc&vote_count.gte=40"), page: 1)
+                guard myGen == gen, type == myType else { return }
+                let label = (g.isEmpty ? "Popular" : g) + (y > 0 ? " · \(y)" : "")
+                if !top.isEmpty { out.append((label, top)); stacked = out }
+            }
             for c in myCats where !c.forYou {   // For You lives on Home, not the browse grid
                 let items: [Meta]
                 if let path = c.tmdb {
-                    items = await TMDB.rowPage(kind: kind, path, page: 1)
+                    // TMDB's trending/ ignores filters; only discover rows can honor them
+                    if filtered && !path.hasPrefix("discover/") { continue }
+                    items = await TMDB.rowPage(kind: kind, filtered ? filt(path) : path, page: 1)
                 } else {
+                    if y > 0 { continue }   // Cinemeta catalogs can't year-filter
                     items = await Catalog.cinemetaPage(type: myType, id: c.cine.isEmpty ? "top" : c.cine,
-                                                       genre: nil, page: 0)
+                                                       genre: g.isEmpty ? nil : g, page: 0)
                 }
                 guard myGen == gen, type == myType else { return }
                 if !items.isEmpty { out.append((c.label, items)); stacked = out }
             }
+            // nothing matched: stop the spinner with an honest empty row instead of loading forever
+            if out.isEmpty, myGen == gen { stacked = [("Nothing found for this filter", [])] }
         }
     }
 

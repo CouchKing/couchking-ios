@@ -1119,22 +1119,24 @@ struct PlayerView: View {
     /// "Getting this ready…" card while the placeholder clip loops (Android placeholder
     /// branch) — brand logo + explicit "from the beginning" promise (AJ Oct 5).
     var placeholderBanner: some View {
+        // Dec 23 (AJ "the percentage and mbps should be above the logo"): card at the TOP,
+        // big status line first, logo under it (Android TV 2.0.345 parity).
         VStack {
-            Spacer()
             VStack(spacing: 10) {
-                Image("Logo").resizable().aspectRatio(contentMode: .fit).frame(height: 44)
                 HStack(spacing: 8) {
                     ProgressView().tint(.white)
                     Text(phStat.isEmpty
                          ? "Getting this ready — it'll play from the beginning the moment it's ready. Hang tight!"
                          : phStat)
-                        .font(.caption).foregroundStyle(.white)
+                        .font(phStat.isEmpty ? .caption : .title3.bold()).foregroundStyle(.white)
                         .multilineTextAlignment(.leading)
                 }
+                Image("Logo").resizable().aspectRatio(contentMode: .fit).frame(height: 44)
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
             .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
-            .padding(.bottom, 96)
+            .padding(.top, 56)
+            Spacer()
         }
     }
 
@@ -1324,7 +1326,7 @@ struct PlayerView: View {
         let item = AVPlayerItem(url: playURL)   // playURL = request.url + &d=<device id>
         player.replaceCurrentItem(with: item)
         observeItem(item)
-        if placeholder { startPlaceholderPoll() }
+        if placeholder { startPlaceholderPoll(); startPlaceholderStat() }   // Dec 23: this path showed no %/speed
         else if !isLive && !request.offline { Task { await probeMedia() } }
         // audio: the audioLang pref picks the default track (Android audioLang), English fallback
         Task {
@@ -2148,8 +2150,7 @@ struct PlayerView: View {
                     let pct = Int((j["pct"] as? Double) ?? Double(j["pct"] as? Int ?? 0))
                     let eta = (j["etaSec"] as? Int) ?? -1
                     let spd = (j["speedBps"] as? Int) ?? 0
-                    let spdTxt = spd >= 1_000_000 ? String(format: " · %.1f MB/s", Double(spd) / 1_000_000)
-                               : spd >= 50_000 ? " · \(spd / 1_000) KB/s" : ""
+                    let spdTxt = spd >= 50_000 ? String(format: " · %.1f Mbps", Double(spd) * 8 / 1_000_000) : ""
                     let etaTxt = (1...89).contains(eta) ? " · about \(eta)s left"
                                : (90...1800).contains(eta) ? " · about \((eta + 30) / 60) min left" : ""
                     let line: String
@@ -2176,7 +2177,7 @@ struct PlayerView: View {
                     // near the finish, tighten the poll (Android 2.0.316: 5s → 2s at
                     // pct ≥ 85 or eta ≤ 20) so "ready" lands the moment it's true.
                     let nearDone = (st == "caching" && (pct >= 85 || (1...20).contains(eta))) || st == "finishing"
-                    try? await Task.sleep(for: .seconds(nearDone ? 2 : 5))
+                    try? await Task.sleep(for: .seconds(nearDone ? 2 : 3))
                 } else {
                     try? await Task.sleep(for: .seconds(5))
                 }
@@ -2401,6 +2402,7 @@ struct PlayerView: View {
             seek(ms: 0); player.play()
             placeholder = true
             startPlaceholderPoll()
+            startPlaceholderStat()   // Dec 23: this path showed no %/speed
             return
         }
         finishEpisode()
