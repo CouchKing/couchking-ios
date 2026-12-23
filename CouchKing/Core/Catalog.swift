@@ -571,3 +571,14 @@ struct Catalog {
         return out
     }
 }
+
+/// Dec 23: metahub's "background" is a 1920x1080 JPEG of 0.5–1 MB. Our server hands out the same
+/// picture at 1280 wide WebP (40–180 KB). Anything that is not a metahub background passes through.
+enum SmallArt {
+    static func bg(_ u: String?) -> String? {
+        guard let u, u.contains("images.metahub.space/background/"),
+              let r = u.range(of: "/tt[0-9]+/img", options: .regularExpression) else { return u }
+        let tt = String(u[r].dropFirst().dropLast(4))
+        return "https://stream.couchking.app/tb/art/bg/\(tt).webp"
+    }
+}

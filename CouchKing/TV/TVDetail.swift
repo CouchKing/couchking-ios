@@ -22,7 +22,7 @@ struct TVDetail: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TVPageShell(backdrop: rich.background ?? meta.background ?? meta.poster)
+            TVPageShell(backdrop: SmallArt.bg(rich.background ?? meta.background) ?? meta.poster)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -433,7 +433,7 @@ struct TVEpisodePage: View {
     let episodes: [Episode]
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TVPageShell(backdrop: meta.background ?? ep.thumb ?? meta.poster)
+            TVPageShell(backdrop: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster)
             VStack(alignment: .leading, spacing: TV.dp(6)) {
                 Text(ep.name).font(.system(size: TV.sp(30), weight: .bold)).foregroundStyle(.white).lineLimit(2)
                 Text([meta.releaseInfo.map { String($0.prefix(4)) }, String(format: "S%02dE%02d", ep.season, ep.episode),

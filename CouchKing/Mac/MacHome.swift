@@ -84,7 +84,7 @@ struct MacHome: View {
         NavigationLink(value: h.meta) {
             ZStack(alignment: .bottomLeading) {
                 Desk.card
-                AsyncImage(url: URL(string: h.background)) { img in
+                AsyncImage(url: URL(string: SmallArt.bg(h.background) ?? "")) { img in
                     img.resizable().aspectRatio(contentMode: .fill)
                 } placeholder: { Desk.card }
                 .frame(maxWidth: .infinity, minHeight: 290, maxHeight: 290, alignment: .init(horizontal: .center, vertical: .top))

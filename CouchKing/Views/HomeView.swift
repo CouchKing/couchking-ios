@@ -297,7 +297,7 @@ struct HeroCard: View {
     let meta: Meta
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: meta.background ?? meta.poster ?? "")) { img in
+            AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? meta.poster ?? "")) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: { Theme.card }
             .frame(maxWidth: .infinity).frame(height: Platform.heroHeight).clipped()

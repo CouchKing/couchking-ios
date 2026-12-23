@@ -37,8 +37,8 @@ final class BoardModel: ObservableObject {
             guard !Task.isCancelled, self.meta?.id == m.id else { return }
             self.cache[m.id] = f
             self.full = f
-            self.backdrop = (f["background"] as? String) ?? m.background
-                ?? "https://images.metahub.space/background/medium/\(m.id)/img"
+            self.backdrop = SmallArt.bg((f["background"] as? String) ?? m.background
+                ?? "https://images.metahub.space/background/medium/\(m.id)/img")
             withAnimation(.easeOut(duration: 0.18)) { self.artAlpha = 1 }
         }
     }

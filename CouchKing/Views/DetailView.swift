@@ -118,7 +118,7 @@ struct DetailView: View {
 
     /// Backdrop image fading into the page, with the logo (or the name) sitting on it.
     @ViewBuilder private var backdrop: some View {
-        let bg = rich.background ?? meta.background
+        let bg = SmallArt.bg(rich.background ?? meta.background)
         ZStack(alignment: .bottomLeading) {
             AsyncImage(url: URL(string: bg ?? meta.poster ?? "")) { img in
                 img.resizable().aspectRatio(contentMode: .fill)

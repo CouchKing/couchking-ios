@@ -23,7 +23,7 @@ struct MacDetail: View {
     var body: some View {
         ScrollView {
             ZStack(alignment: .top) {
-                DeskBackdrop(url: rich.background ?? meta.background ?? meta.poster, height: 380, opacity: 0.35)
+                DeskBackdrop(url: SmallArt.bg(rich.background ?? meta.background) ?? meta.poster, height: 380, opacity: 0.35)
                 VStack(alignment: .leading, spacing: 0) {
                     DeskBack()
                     head.padding(.vertical, 16)
@@ -278,7 +278,7 @@ struct MacEpisodePage: View {
     var body: some View {
         ScrollView {
             ZStack(alignment: .top) {
-                DeskBackdrop(url: meta.background ?? ep.thumb ?? meta.poster, height: 380, opacity: 0.35)
+                DeskBackdrop(url: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster, height: 380, opacity: 0.35)
                 VStack(alignment: .leading, spacing: 0) {
                     DeskBack()
                     VStack(alignment: .leading, spacing: 0) {
