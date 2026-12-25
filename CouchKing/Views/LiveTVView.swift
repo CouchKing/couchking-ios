@@ -288,18 +288,47 @@ struct LiveTVView: View {
     func sortedSection(_ list: [LiveChannel]) -> [LiveChannel] {
         guard ["Sports", "NFL", "NBA", "MLB", "NHL", "WNBA"].contains(chip) else { return list }
         let mainRx = try? NSRegularExpression(pattern: "\\b(espn\\d?|fox ?sports ?\\d?|fs\\d|nbc ?sports?|cbs ?sports?|abc|tnt|tbs|nfl network|nba tv|mlb network|nhl network|btn|sec network|acc ?network|golf channel)\\b", options: .caseInsensitive)
-        let gameRx = try? NSRegularExpression(pattern: "\\bvs\\.?\\b|\\s@\\s|\\bat\\b|\\blive\\b", options: .caseInsensitive)
+        let teamRx = try? NSRegularExpression(pattern: "^(NFL|NBA|MLB|NHL|WNBA):", options: .caseInsensitive)
         func hit(_ rx: NSRegularExpression?, _ s: String) -> Bool {
             guard let rx = rx else { return false }
             return rx.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
         }
-        func liveNow(_ c: LiveChannel) -> Bool { c.now(now).map { hit(gameRx, $0.t) } ?? false }
-        func rank(_ c: LiveChannel) -> Int { (liveNow(c) ? 0 : 2) + (hit(mainRx, c.name) ? 0 : 1) }
-        return list.sorted { a, b in
-            let ra = rank(a), rb = rank(b)
-            if ra != rb { return ra < rb }
-            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        // Dec 25 (AJ "what's live now should go to the top… both sides… the big networks"):
+        // "live" comes from the server's lv flag — the old title guess ("vs", "@") also matched
+        // every "Next: A @ B" row, so nothing really floated. A league chip also pulls in other
+        // channels carrying that league's live game (ESPN during an NBA game); Sports pulls in
+        // every live game. Both team feeds sit together, then the networks, then the rest in
+        // the server's order (soonest game first). Same rule as Android TV + web.
+        let pulled = guide.channels.filter {
+            $0.lv && $0.section != chip && $0.section != "Recently Watched" && (chip == "Sports" || $0.lg == chip)
         }
+        var seen = Set<String>()
+        var all: [LiveChannel] = []
+        for c in pulled + list where seen.insert(c.id).inserted { all.append(c) }
+        var idx: [String: Int] = [:]
+        for (i, c) in all.enumerated() { idx[c.id] = i }
+        func gk(_ c: LiveChannel) -> String {
+            let t = c.now(now)?.t ?? ""
+            return String(t.drop(while: { !($0.isASCII && ($0.isLetter || $0.isNumber)) }))
+        }
+        var gOrder: [String] = []
+        for c in all where c.lv { let k = gk(c); if !gOrder.contains(k) { gOrder.append(k) } }
+        let liveL = all.filter { $0.lv }.sorted { a, b in
+            let ga = gOrder.firstIndex(of: gk(a)) ?? 0, gb = gOrder.firstIndex(of: gk(b)) ?? 0
+            if ga != gb { return ga < gb }
+            let ta = hit(teamRx, a.name) ? 0 : 1, tb = hit(teamRx, b.name) ? 0 : 1
+            if ta != tb { return ta < tb }
+            return (idx[a.id] ?? 0) < (idx[b.id] ?? 0)
+        }
+        var rest = all.filter { !$0.lv }
+        if chip == "Sports" {
+            rest.sort { a, b in
+                let ma = hit(mainRx, a.name) ? 0 : 1, mb = hit(mainRx, b.name) ? 0 : 1
+                if ma != mb { return ma < mb }
+                return (idx[a.id] ?? 0) < (idx[b.id] ?? 0)
+            }
+        }
+        return liveL + rest
     }
 
     @ViewBuilder func channelList(_ list: [LiveChannel], empty: String) -> some View {

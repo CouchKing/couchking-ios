@@ -14,8 +14,13 @@ struct LiveProg: Hashable {
 struct LiveChannel: Identifiable, Hashable {
     let id: String, name: String, logo: String, genre: String, section: String
     let progs: [LiveProg]
+    /// Server flags (Dec 25): `lv` = a game is on this channel right now; `lg` = its league
+    /// ("NBA", "NFL", … or "" when unknown). Drives the live-first order in the sports chips.
+    let lv: Bool, lg: String
     init?(_ o: [String: Any]) {
         guard let id = o["id"] as? String, !id.isEmpty else { return nil }
+        lv = (o["lv"] as? Int ?? 0) == 1
+        lg = o["lg"] as? String ?? ""
         self.id = id
         name = o["name"] as? String ?? id
         logo = o["logo"] as? String ?? ""
