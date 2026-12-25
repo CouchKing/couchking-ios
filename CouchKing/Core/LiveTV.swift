@@ -96,6 +96,9 @@ struct LiveGuide {
 
 struct LiveGame: Identifiable, Hashable {
     let t: String, ch: String, chid: String, logo: String, s: Int, e: Int, when: String, rg: String
+    /// Live score ("MIA 30 – BOS 44") and clock ("2nd 7:17") while a game is in progress; both
+    /// empty before tip-off or when the server has no score (Android gameScore/gameClock parity).
+    let score: String, clock: String
     var id: String { chid + "|" + String(s) }
     init?(_ o: [String: Any]) {
         guard let chid = o["chid"] as? String else { return nil }
@@ -104,6 +107,15 @@ struct LiveGame: Identifiable, Hashable {
         logo = o["logo"] as? String ?? ""
         s = StateMerge.stamp(o["s"]); e = StateMerge.stamp(o["e"])
         when = o["when"] as? String ?? ""; rg = o["rg"] as? String ?? "US"
+        let tm = o["tm"] as? [[String: Any]] ?? []
+        let sc = tm.map { ($0["a"] as? String ?? "", $0["sc"] as? String ?? "") }
+        if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {
+            score = "\(sc[0].0) \(sc[0].1) – \(sc[1].0) \(sc[1].1)"
+            let st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            if let r = st.range(of: " - ") {   // ESPN "7:17 - 2nd" → "2nd 7:17"
+                clock = String(st[r.upperBound...]) + " " + String(st[..<r.lowerBound])
+            } else { clock = st }
+        } else { score = ""; clock = "" }
     }
     var meta: Meta {
         var m = Meta(id: chid, type: "tv", name: t.isEmpty ? ch : t, poster: logo.isEmpty ? nil : logo)

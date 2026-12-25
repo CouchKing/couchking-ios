@@ -235,11 +235,11 @@ struct LiveTVView: View {
                                 } placeholder: { Image(systemName: "sportscourt").foregroundStyle(.secondary) }
                                 .frame(width: 36, height: 28)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text((hasRem ? "🔔 " : "") + g.t).font(.caption.bold()).lineLimit(1)
+                                    Text((hasRem ? "🔔 " : "") + (live && !g.score.isEmpty ? g.score : g.t)).font(.caption.bold()).lineLimit(1)
                                     // WHEN leads and is bright — long channel names were eating
                                     // the kickoff time ("can't see when they're playing")
                                     if live {
-                                        Text(g.ch).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                        Text((g.score.isEmpty || g.clock.isEmpty ? "" : g.clock + " · ") + g.ch).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                     } else {
                                         HStack(spacing: 4) {
                                             Text(g.when).font(.caption2.bold()).foregroundStyle(Theme.gold)
