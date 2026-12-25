@@ -16,6 +16,15 @@ struct ProfilePickerView: View {
     // each, "＋ Add profile" while < 5, long-press a face to edit or remove it.
     @State private var edit: Profile?
     @State private var adding = false
+    #if os(iOS)
+    @State private var pinAsk: KidPinRequest?
+    /// Run `go` — after the PIN when this iPhone is locked into a Kids profile and `go` leaves it.
+    private func kidGate(_ target: String?, _ go: @escaping () -> Void) {
+        if let kp = session.kidLock, target != kp.id { pinAsk = KidPinRequest(profile: kp, go: go) } else { go() }
+    }
+    #else
+    private func kidGate(_ target: String?, _ go: @escaping () -> Void) { go() }
+    #endif
     private var phonePicker: some View {
         NavigationStack {
             ScrollView {
@@ -24,23 +33,27 @@ struct ProfilePickerView: View {
                     Text("Who's watching?").font(.system(size: 28, weight: .bold)).padding(.top, 22).padding(.bottom, 26)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
                         ForEach(session.profiles) { p in
-                            Button { CrashGuard.crumb("profile-pick"); session.switchProfile(p.id); session.push() } label: {
+                            Button { kidGate(p.id) { CrashGuard.crumb("profile-pick"); session.switchProfile(p.id); session.push() } } label: {
                                 VStack(spacing: 8) {
                                     FaceCircle(profile: p, size: 92)
                                     Text(p.name).font(.system(size: 15)).foregroundStyle(.primary).lineLimit(1)
+                                    if p.kid {
+                                        Text(p.pin.isEmpty ? "KIDS" : "KIDS 🔒").font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(Theme.dim)
+                                    }
                                 }
                                 .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button("Edit profile", systemImage: "pencil") { edit = p }
+                                Button("Edit profile", systemImage: "pencil") { kidGate(nil) { edit = p } }
                                 if session.profiles.count > 1 {
-                                    Button("Delete profile", systemImage: "trash", role: .destructive) { session.deleteProfile(p.id) }
+                                    Button("Delete profile", systemImage: "trash", role: .destructive) { kidGate(nil) { session.deleteProfile(p.id) } }
                                 }
                             }
                         }
                         if session.profiles.count < 5 {
-                            Button { adding = true } label: {
+                            Button { kidGate(nil) { adding = true } } label: {
                                 VStack(spacing: 8) {
                                     Text("＋").font(.system(size: 38)).foregroundStyle(Theme.dim)
                                         .frame(width: 92, height: 92)
@@ -63,6 +76,9 @@ struct ProfilePickerView: View {
             .background(Theme.bg)
             .sheet(item: $edit) { p in NavigationStack { ProfileEditView(profile: p) } }
             .sheet(isPresented: $adding) { NavigationStack { ProfileEditView(profile: nil) } }
+            #if os(iOS)
+            .sheet(item: $pinAsk) { r in KidPinSheet(request: r) }
+            #endif
         }
     }
 }

@@ -49,7 +49,7 @@ struct DetailView: View {
                 // More Like This (Android 2.0.310 / web parity): below everything, the same
                 // row the Home shelves use — tapping pushes that title's own detail page
                 // through the stack's existing Meta destination. Hidden until items land.
-                if !moreLike.isEmpty {
+                if !moreLike.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles
                     PosterRow(title: "More Like This", metas: moreLike).padding(.bottom, 20)
                 }
             }
@@ -158,7 +158,7 @@ struct DetailView: View {
     /// Genres as chips → Discover pre-filtered to that genre (Android genre chips deep-link).
     @ViewBuilder private var genreChips: some View {
         let genres = rich.genres.prefix(4)
-        if !genres.isEmpty {
+        if !genres.isEmpty && !session.kidMode {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(genres), id: \.self) { g in
@@ -221,6 +221,7 @@ struct DetailView: View {
                     // cast chips → person page (TMDB person search by name, IOS_CONTRACTS §1)
                     ForEach(Array(cast), id: \.self) { nm in
                         Button {
+                            if session.kidMode { return }
                             Task { if let p = await TMDB.people(nm).first { person = p } }
                         } label: {
                             Text(nm).font(.caption)

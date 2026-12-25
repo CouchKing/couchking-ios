@@ -629,12 +629,18 @@ final class Session: ObservableObject {
 
 struct Profile: Identifiable {
     let id: String, name: String, avatar: String, color: String
+    /// 🧒 Kids profile (Android 2.0.369 / web parity): only kid-rated titles; `pin` (optional,
+    /// 4 digits) is asked when LEAVING the profile.
+    let kid: Bool
+    let pin: String
     init?(_ o: [String: Any]) {
         guard let id = o["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
         name = o["name"] as? String ?? "Profile"
         avatar = o["avatar"] as? String ?? ""
         color = o["color"] as? String ?? ""
+        kid = o["kid"] as? Bool ?? false
+        pin = o["pin"] as? String ?? ""
     }
     /// The pickable avatar background colours (Android colorChoices / desktop COLOR_CHOICES).
     static var colors: [String] { ProfileChoices.colors }
@@ -752,6 +758,42 @@ extension Session {
         state["profiles"] = profs
         profiles = profs.compactMap(Profile.init)
         push()
+    }
+    // ---- 🧒 Kids profiles ----
+    var activeProfile: Profile? { profiles.first { $0.id == currentProfile } }
+    /// The active person is a Kids profile → the app shows the Kids page and nothing else.
+    var kidMode: Bool { signedIn && (activeProfile?.kid ?? false) }
+    func setKid(_ id: String, kid: Bool, pin: String) {
+        var profs = state["profiles"] as? [[String: Any]] ?? []
+        for i in profs.indices where profs[i]["id"] as? String == id {
+            profs[i]["kid"] = kid; profs[i]["pin"] = kid ? pin : ""
+            profs[i]["mt"] = Int(Date().timeIntervalSince1970 * 1000)
+        }
+        state["profiles"] = profs
+        profiles = profs.compactMap(Profile.init)
+        push()
+    }
+    /// The Kids profile this device is locked into (it has a PIN and was the last one in use).
+    /// A profile that was deleted, un-kidded or lost its PIN elsewhere no longer locks anything.
+    var kidLock: Profile? {
+        let id = UserDefaults.standard.string(forKey: "kidLockPid") ?? ""
+        guard !id.isEmpty, let p = profiles.first(where: { $0.id == id }), p.kid, !p.pin.isEmpty else { return nil }
+        return p
+    }
+    func setKidLock(_ id: String) { UserDefaults.standard.set(id, forKey: "kidLockPid") }
+    /// "Forgot PIN?": the account password proves it's the grown-up. nil = right password.
+    func checkPassword(_ password: String) async -> String? {
+        guard !password.isEmpty else { return "Type the account password" }
+        guard let (r, code) = try? await API.postStatus("/tvapp/auth", body: [
+            "email": email, "password": password, "mode": "signin", "appVer": Self.appVer]) else {
+            return "Couldn't check that right now — try again"
+        }
+        guard ((r["ok"] as? Bool) ?? false) || code == 200, let t = r["token"] as? String, !t.isEmpty else {
+            return code == 0 ? "Couldn't check that right now — try again" : "That's not the account password"
+        }
+        token = t
+        UserDefaults.standard.set(t, forKey: "token")
+        return nil
     }
     func deleteProfile(_ id: String) {
         var profs = state["profiles"] as? [[String: Any]] ?? []

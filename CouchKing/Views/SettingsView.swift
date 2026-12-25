@@ -509,6 +509,9 @@ struct ProfileEditView: View {
     @State private var name = ""
     @State private var avatar = ""
     @State private var color = ""
+    @State private var kid = false
+    @State private var pin = ""
+    @State private var pinError = ""
 
     var body: some View {
         Form {
@@ -556,6 +559,23 @@ struct ProfileEditView: View {
                     }
                 }
             }
+            if !first {
+                // 🧒 Kids profile + optional PIN (Android / web parity)
+                Section {
+                    Toggle("Kids profile", isOn: $kid)
+                    if kid {
+                        TextField("PIN — 4 numbers (optional)", text: $pin)
+                            #if os(iOS)
+                            .keyboardType(.numberPad)
+                            #endif
+                        if !pinError.isEmpty { Text(pinError).font(.footnote).foregroundStyle(.red) }
+                    }
+                } footer: {
+                    if kid {
+                        Text("Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile; leave it empty for no PIN.")
+                    }
+                }
+            }
             Section {
                 Button(first ? "Start watching" : (profile == nil ? "Create" : "Save")) { save() }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -568,17 +588,23 @@ struct ProfileEditView: View {
         }
         .navigationTitle(first ? "Create your profile" : (profile == nil ? "Add a profile" : "Edit profile"))
         .onAppear {
-            if let p = profile { name = p.name; avatar = p.avatar; color = p.color }
+            if let p = profile { name = p.name; avatar = p.avatar; color = p.color; kid = p.kid; pin = p.pin }
         }
     }
 
     private func save() {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty else { return }
+        let code = kid ? pin.trimmingCharacters(in: .whitespaces) : ""
+        if !code.isEmpty && !(code.count == 4 && code.allSatisfy { $0.isNumber }) {
+            pinError = "The PIN needs 4 numbers — or leave it empty for no PIN"; return
+        }
         if let p = profile {
             session.renameProfile(p.id, name: n, avatar: avatar, color: color)
+            if kid != p.kid || code != p.pin { session.setKid(p.id, kid: kid, pin: code) }
         } else {
             let id = session.addProfile(name: n, avatar: avatar, color: color)
+            if let id, kid { session.setKid(id, kid: true, pin: code) }
             if first, let id { session.switchProfile(id) }
         }
         if first { onDone?() } else { dismiss() }

@@ -104,7 +104,11 @@ struct RootView: View {
             } else if session.needsProfilePick {
                 ProfilePickerView()
             } else {
+                #if os(iOS)
+                if session.kidMode { KidsHomeView() } else { MainTabs() }   // Kids profile: one page, kid titles only
+                #else
                 MainTabs()
+                #endif
             }
         }
         // repaint the whole tree when the per-profile accent changes (load / switch / pick).
