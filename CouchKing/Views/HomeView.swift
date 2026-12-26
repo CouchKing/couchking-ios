@@ -631,11 +631,20 @@ struct FaceCircle: View {
     var size: CGFloat = 84
     var glyph: String? = nil      // override while editing (the form's live preview)
     var tint: String? = nil
+    var pic: String? = nil        // override while editing; otherwise the profile's own picture
     var body: some View {
         let g = glyph ?? profile?.glyph ?? "G"
-        Text(g.isEmpty ? "?" : g).font(.system(size: size * 0.42)).foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background((tint.flatMap { $0.isEmpty ? nil : Profile.tint($0) }) ?? Profile.hue(profile), in: Circle())
+        let p = pic ?? profile?.pic ?? ""
+        ZStack {
+            Text(g.isEmpty ? "?" : g).font(.system(size: size * 0.42)).foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background((tint.flatMap { $0.isEmpty ? nil : Profile.tint($0) }) ?? Profile.hue(profile), in: Circle())
+            // the picture covers the letter; a picture that fails to load leaves the letter showing
+            if !p.isEmpty {
+                ProfilePic(src: p).frame(width: size, height: size).clipShape(Circle())
+            }
+        }
+        .frame(width: size, height: size)
     }
 }
 

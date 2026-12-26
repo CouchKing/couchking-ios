@@ -509,17 +509,20 @@ struct ProfileEditView: View {
     @State private var name = ""
     @State private var avatar = ""
     @State private var color = ""
+    @State private var pic = ""
     @State private var kid = false
     @State private var pin = ""
     @State private var pinError = ""
+    @State private var loaded = false
 
     var body: some View {
         Form {
             Section {
                 HStack {
                     Spacer()
-                    FaceCircle(profile: nil, size: 84, glyph: avatar.isEmpty ? String(name.prefix(1)).uppercased() : avatar,
-                               tint: color)
+                    FaceCircle(profile: nil, size: 84,
+                               glyph: Profile.isLetterAvatar(avatar) ? Profile.letter(for: name) : avatar,
+                               tint: color, pic: pic)
                     Spacer()
                 }
                 .listRowBackground(Color.clear)
@@ -532,33 +535,18 @@ struct ProfileEditView: View {
                     .textInputAutocapitalization(.words)
                     #endif
             }
-            Section("Pick an avatar") {
-                // avatar AND color picker (Android addAvatarColorPicker) — the hue drives the tile everywhere
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 6)], spacing: 6) {
-                    ForEach(ProfileChoices.avatars, id: \.self) { a in
-                        Button { avatar = a } label: {
-                            Text(a).font(.system(size: 26))
-                                .frame(width: 44, height: 44)
-                                .background(a == avatar ? Theme.accent.opacity(0.45) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 10))
-                                .opacity(avatar.isEmpty || a == avatar ? 1 : 0.55)
-                        }
-                        .buttonStyle(.plain)
-                    }
+            #if os(iOS)
+            // No emoji / colour pickers any more (Android 2.0.382): a new profile shows its first
+            // letter on an automatic colour until a picture is chosen.
+            Section {
+                NavigationLink { ProfilePicChooser(pic: $pic) } label: {
+                    Label(pic.isEmpty ? "Choose picture" : "Change picture", systemImage: "photo.on.rectangle")
+                }
+                if !pic.isEmpty {
+                    Button("Remove picture", role: .destructive) { pic = "" }
                 }
             }
-            Section("Pick a color") {
-                HStack(spacing: 10) {
-                    ForEach(ProfileChoices.colors, id: \.self) { c in
-                        Button { color = c } label: {
-                            RoundedRectangle(cornerRadius: 10).fill(Profile.tint(c)).frame(width: 34, height: 34)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white, lineWidth: c == color ? 2.5 : 0))
-                                .opacity(color.isEmpty || c == color ? 1 : 0.5)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            #endif
             if !first {
                 // 🧒 Kids profile + optional PIN (Android / web parity)
                 Section {
@@ -588,7 +576,10 @@ struct ProfileEditView: View {
         }
         .navigationTitle(first ? "Create your profile" : (profile == nil ? "Add a profile" : "Edit profile"))
         .onAppear {
-            if let p = profile { name = p.name; avatar = p.avatar; color = p.color; kid = p.kid; pin = p.pin }
+            guard !loaded else { return }   // coming back from the picture chooser must not reset the form
+            loaded = true
+            if let p = profile { name = p.name; avatar = p.avatar; color = p.color; pic = p.pic; kid = p.kid; pin = p.pin }
+            else { color = ProfileChoices.colors[session.profiles.count % ProfileChoices.colors.count] }
         }
     }
 
@@ -599,11 +590,13 @@ struct ProfileEditView: View {
         if !code.isEmpty && !(code.count == 4 && code.allSatisfy { $0.isNumber }) {
             pinError = "The PIN needs 4 numbers — or leave it empty for no PIN"; return
         }
+        // a letter avatar follows the name; a chosen emoji (older profiles) is kept
+        let face = Profile.isLetterAvatar(avatar) ? Profile.letter(for: n) : avatar
         if let p = profile {
-            session.renameProfile(p.id, name: n, avatar: avatar, color: color)
+            session.renameProfile(p.id, name: n, avatar: face, color: color, pic: pic)
             if kid != p.kid || code != p.pin { session.setKid(p.id, kid: kid, pin: code) }
         } else {
-            let id = session.addProfile(name: n, avatar: avatar, color: color)
+            let id = session.addProfile(name: n, avatar: face, color: color, pic: pic)
             if let id, kid { session.setKid(id, kid: true, pin: code) }
             if first, let id { session.switchProfile(id) }
         }

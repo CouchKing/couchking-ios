@@ -633,6 +633,9 @@ struct Profile: Identifiable {
     /// 4 digits) is asked when LEAVING the profile.
     let kid: Bool
     let pin: String
+    /// Profile picture (Android 2.0.378 / web): an https image URL or a small
+    /// `data:image/jpeg;base64,…` photo that rides inside the synced profile. Empty = none.
+    let pic: String
     init?(_ o: [String: Any]) {
         guard let id = o["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
@@ -641,6 +644,15 @@ struct Profile: Identifiable {
         color = o["color"] as? String ?? ""
         kid = o["kid"] as? Bool ?? false
         pin = o["pin"] as? String ?? ""
+        pic = o["pic"] as? String ?? ""
+    }
+    /// A one-character letter/number avatar (or none) = the automatic "first letter of the name"
+    /// face, which follows the name when it changes. An emoji avatar is a deliberate pick.
+    static func isLetterAvatar(_ a: String) -> Bool {
+        a.count <= 1 && a.allSatisfy { $0.isLetter || $0.isNumber }
+    }
+    static func letter(for name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
     }
     /// The pickable avatar background colours (Android colorChoices / desktop COLOR_CHOICES).
     static var colors: [String] { ProfileChoices.colors }
@@ -735,11 +747,11 @@ extension Session {
 
     // ---- profiles CRUD (Android parity: max 5, tombstoned deletes) ----
     @discardableResult
-    func addProfile(name: String, avatar: String, color: String = "") -> String? {
+    func addProfile(name: String, avatar: String, color: String = "", pic: String = "") -> String? {
         guard profiles.count < 5 else { return nil }
         let id = "p" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36)
         var profs = state["profiles"] as? [[String: Any]] ?? []
-        profs.append(["id": id, "name": name, "avatar": avatar, "color": color,
+        profs.append(["id": id, "name": name, "avatar": avatar, "color": color, "pic": pic,
                       "mt": Int(Date().timeIntervalSince1970 * 1000)])
         state["profiles"] = profs
         var states = state["states"] as? [String: Any] ?? [:]
@@ -749,11 +761,12 @@ extension Session {
         push()
         return id
     }
-    func renameProfile(_ id: String, name: String, avatar: String, color: String? = nil) {
+    func renameProfile(_ id: String, name: String, avatar: String, color: String? = nil, pic: String? = nil) {
         var profs = state["profiles"] as? [[String: Any]] ?? []
         for i in profs.indices where profs[i]["id"] as? String == id {
             profs[i]["name"] = name; profs[i]["avatar"] = avatar
             if let color { profs[i]["color"] = color }
+            if let pic { profs[i]["pic"] = pic }
             profs[i]["mt"] = Int(Date().timeIntervalSince1970 * 1000)
         }
         state["profiles"] = profs
