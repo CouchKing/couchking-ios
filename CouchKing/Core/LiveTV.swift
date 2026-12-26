@@ -94,7 +94,16 @@ struct LiveGuide {
     }
 }
 
+/// One side of a game (games.json `tm`): `a` = short code ("BOS"), `n` = team name, `sc` = score
+/// ("" before the start).
+struct LiveTeam: Hashable {
+    let a: String, n: String, sc: String
+}
+
 struct LiveGame: Identifiable, Hashable {
+    /// Both sides (empty when the server couldn't tell who's playing) and the raw status line
+    /// ("7:17 - 2nd", "Halftime", "Final") — the On Now cards draw from these.
+    let teams: [LiveTeam], st: String
     let t: String, ch: String, chid: String, logo: String, s: Int, e: Int, when: String, rg: String
     /// Live score ("MIA 30 – BOS 44") and clock ("2nd 7:17") while a game is in progress; both
     /// empty before tip-off or when the server has no score (Android gameScore/gameClock parity).
@@ -108,6 +117,8 @@ struct LiveGame: Identifiable, Hashable {
         s = StateMerge.stamp(o["s"]); e = StateMerge.stamp(o["e"])
         when = o["when"] as? String ?? ""; rg = o["rg"] as? String ?? "US"
         let tm = o["tm"] as? [[String: Any]] ?? []
+        teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: $0["sc"] as? String ?? "") }
+        st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let sc = tm.map { ($0["a"] as? String ?? "", $0["sc"] as? String ?? "") }
         if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {
             score = "\(sc[0].0) \(sc[0].1) – \(sc[1].0) \(sc[1].1)"

@@ -10,7 +10,7 @@ struct LiveTVView: View {
     @EnvironmentObject var session: Session
     @Environment(\.scenePhase) private var scenePhase
     @State var region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
-    @State var chip = UserDefaults.standard.string(forKey: "liveChip") ?? "Guide"
+    @State var chip = LiveTVView.startChip
     @State var day = 0
     @State var guide = LiveGuide()
     @State var sports: [LiveSport] = []
@@ -28,17 +28,41 @@ struct LiveTVView: View {
     @State var reminders: Set<String> = []     // game ids this profile has a 🔔 on
     @State var showMultiview = false           // ⊞ up-to-4-channels grid (iPhone + Apple TV)
 
+    /// iPhone always opens Live TV on the Guide (AJ Dec 26, Android parity); Apple TV / Mac keep
+    /// the tab they were last on.
+    static var startChip: String {
+        #if os(iOS)
+        return "Guide"
+        #else
+        return UserDefaults.standard.string(forKey: "liveChip") ?? "Guide"
+        #endif
+    }
+    /// The sports master switch (Settings ▸ Live TV & Sports, synced pref `guideSports`, default
+    /// on). Off = no live games, no upcoming games, no sports sections or tabs anywhere.
+    var sportsOn: Bool { session.pref("guideSports", true) }
+    static let sportsSections: Set<String> = ["Sports", "NFL", "NBA", "NHL", "MLB", "WNBA"]
+    /// The guide as this profile should see it: sports channels drop out when sports are off.
+    var shownGuide: LiveGuide {
+        if sportsOn { return guide }
+        var g = guide
+        g.channels = g.channels.filter { !LiveTVView.sportsSections.contains($0.section) }
+        return g
+    }
+
     var searching: Bool { !q.trimmingCharacters(in: .whitespaces).isEmpty }
     var chips: [String] {
         var out = ["Guide", "★ Favorites"]
+        #if os(iOS)
+        out.insert("On Now", at: 0)   // what's on right now, at a glance — first button
+        #endif
         // 📅 Upcoming its own chip (AJ Dec 8 "do iphone as all" — web/Android parity): every
         // upcoming game across all sports, grouped by sport. iPhone ONLY — Apple TV / Mac already
         // show the LIVE/Upcoming strips pinned at the top of the live-TV view, so they don't need
         // (and don't render) a separate chip. US region only (games are US sports).
         #if os(iOS)
-        if region.isEmpty { out.append("📅 Upcoming") }
+        if region.isEmpty && sportsOn { out.append("📅 Upcoming") }
         #endif
-        out += guide.sections
+        out += shownGuide.sections
         if region.isEmpty { out += ["Local", "24/7"] }
         out.append("All Channels")
         return out
@@ -102,18 +126,19 @@ struct LiveTVView: View {
                         // stacked above it were the same games twice (AJ Nov 15 "wtf").
                         // top banner suppressed on Guide (canvas has its own red sections) AND on
                         // the dedicated 📅 Upcoming tab (it would double the upcoming strip).
-                        if !searching && !(chip == "Guide" && ckUseGuideV3) && chip != "📅 Upcoming" { gamesBanner }
+                        if !searching && !(chip == "Guide" && ckUseGuideV3) && chip != "📅 Upcoming" && chip != "On Now" { gamesBanner }
                         if !searching { chipsRow }
                         if searching { searchResults }
+                        else if chip == "On Now" { onNowPanel }
                         else if chip == "Guide" {
                             // GUIDE V3 (Nov 7): the canvas guide (TV/GuideCanvas+TV.swift) —
                             // flip ckUseGuideV3 off to get the old GuideGrid back untouched.
                             if ckUseGuideV3 {
-                                GuideV3Panel(guide: guide, day: $day, now: now,
+                                GuideV3Panel(guide: shownGuide, day: $day, now: now,
                                              onTune: { tuneChannel($0) },
                                              onFav: { toggleFav($0) })
                             } else {
-                                GuideGrid(guide: guide, day: $day, now: now,
+                                GuideGrid(guide: shownGuide, day: $day, now: now,
                                           onTune: { tuneChannel($0) },
                                           onFav: { toggleFav($0) })
                             }
@@ -166,6 +191,7 @@ struct LiveTVView: View {
     /// Region-aware games (web/Firestick keep()): Fútbol rides with the UK view; USA / UK / CA
     /// each see the games on their own channels — live strips and upcoming both.
     var regionSports: [LiveSport] {
+        guard sportsOn else { return [] }   // sports switched off in Settings = no games anywhere
         let want = region.isEmpty ? "US" : region
         return sports.compactMap { sp in
             let keep: (LiveGame) -> Bool = { g in sp.sport == "Fútbol" ? want == "UK" : g.rg == want }
@@ -478,7 +504,8 @@ struct LiveTVView: View {
                 guard !Task.isCancelled else { return }
                 now = LiveTV.nowMs()
                 n += 1
-                if n % 3 == 0 {
+                if chip == "On Now" { creator = await session.creatorLive() }   // AJ's stream pops in / drops off
+                if n % 3 == 0 || chip == "On Now" {   // scores move every minute while On Now is showing
                     sports = await LiveTV.games(session)
                     reminders = await LiveTV.reminders(session)
                 }
