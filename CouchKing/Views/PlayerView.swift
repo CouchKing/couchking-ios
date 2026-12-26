@@ -82,7 +82,7 @@ struct PlayerView: View {
     @State var showStats = false
     @State var stats = ""
     @State var showEpisodes = false
-    @State var showMultiviewFromPlayer = false   // ⊞ from the live player's control bar (iPhone/iPad)
+    @State var showMultiviewFromPlayer = false   // ⊞ from the live player's control bar (every platform)
     @State var firstFrame = false
     @State var failed = false
     @State var remuxed = false
@@ -299,6 +299,36 @@ struct PlayerView: View {
             SubtitlePanel(tracks: subTracks, index: $subIndex, onPick: { i in
                 userPickSub(i)
             })
+        }
+        #endif
+        #if os(macOS)
+        // ⊞ Multiview from the live player (iPhone parity): the desktop's 4-up grid as a large
+        // sheet over the paused channel; closing it carries on with what was playing
+        .sheet(isPresented: $showMultiviewFromPlayer, onDismiss: {
+            Platform.keepAwake(true)
+            player.play(); playing = true; scheduleHide()
+        }) {
+            MultiviewView(seed: request.meta).environmentObject(session)
+        }
+        // in-player episode list (the iPhone panel: ✓, progress bar, Playing badge, blur)
+        .sheet(isPresented: $showEpisodes) {
+            EpisodePanel(meta: request.meta, episodes: allEpisodes,
+                         currentId: posKey()) { ep in
+                showEpisodes = false
+                epTouched = true
+                Task { await playEpisode(ep, idle: 0) }
+            }
+            .environmentObject(session)
+            .frame(minWidth: 760, idealWidth: 900, minHeight: 300, idealHeight: 320)
+        }
+        #endif
+        #if os(tvOS)
+        // ⊞ Multiview from the live player (iPhone parity); MENU in the grid comes back here
+        .fullScreenCover(isPresented: $showMultiviewFromPlayer, onDismiss: {
+            Platform.keepAwake(true)
+            player.play(); playing = true; showControls()
+        }) {
+            MultiviewView(seed: request.meta).environmentObject(session)
         }
         #endif
         #if os(iOS)
@@ -2748,6 +2778,7 @@ struct SubtitlePanel: View {
 /// current episode highlighted and scrolled into view.
 struct EpisodePanel: View {
     @EnvironmentObject var session: Session
+    @Environment(\.dismiss) private var panelDismiss
     let meta: Meta
     let episodes: [Episode]
     let currentId: String
@@ -2832,6 +2863,12 @@ struct EpisodePanel: View {
             .background(Theme.bg)
             .navigationTitle(meta.name)
             .ckInlineTitle()
+            #if os(macOS)
+            // a Mac sheet has no swipe-down: Close (and Esc) dismisses it
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { panelDismiss() } }
+            }
+            #endif
             .onAppear {
                 season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0
             }

@@ -243,6 +243,15 @@ extension PlayerView {
             out.append(TVControl(id: "guide", caption: "Guide", icon: "list.bullet.below.rectangle") {
                 openGuideOverlay()
             })
+            // ⊞ Multiview lives in the player (owner rule; iPhone parity): pause this channel,
+            // open the grid with it in the first tile, carry on when the grid closes
+            if session.canStream {
+                out.append(TVControl(id: "multi", caption: "Multiview", icon: "square.grid.2x2") {
+                    hideTask?.cancel()
+                    player.pause(); playing = false
+                    showMultiviewFromPlayer = true
+                })
+            }
             return out
         }
         if request.season != nil {
@@ -605,9 +614,14 @@ struct TVEpisodeDrawer: View {
                                     .frame(width: TV.dp(128), height: TV.dp(72))
                                     .blur(radius: (!session.isWatched(ep.id) && session.pref("blurUnwatched", false)) ? 8 : 0)
                                     .clipped()
+                                    // full bar when watched, a part bar when started (iPhone panel)
                                     .overlay(alignment: .bottomLeading) {
-                                        if session.isWatched(ep.id) {
-                                            Rectangle().fill(TV.rgb(0x9F86FF)).frame(height: TV.dp(3))
+                                        let w = session.isWatched(ep.id), pr = started(ep.id)
+                                        if w || pr > 0.01 {
+                                            ZStack(alignment: .leading) {
+                                                Rectangle().fill(.black.opacity(0.5)).frame(width: TV.dp(128), height: TV.dp(3))
+                                                Rectangle().fill(TV.rgb(0x9F86FF)).frame(width: TV.dp(128) * (w ? 1 : pr), height: TV.dp(3))
+                                            }
                                         }
                                     }
                                     .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
@@ -617,6 +631,13 @@ struct TVEpisodeDrawer: View {
                                                 .padding(.horizontal, TV.dp(5)).padding(.vertical, TV.dp(1))
                                                 .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: TV.dp(9)))
                                                 .padding(TV.dp(4))
+                                        }
+                                    }
+                                    .overlay(alignment: .topLeading) {
+                                        if ep.id == currentId {
+                                            Text("▶ Playing").font(.system(size: TV.sp(9.5), weight: .bold)).foregroundStyle(.white)
+                                                .padding(.horizontal, TV.dp(6)).padding(.vertical, TV.dp(2))
+                                                .background(TV.accent, in: Capsule()).padding(TV.dp(4))
                                         }
                                     }
                                 Text(label(ep)).font(.system(size: TV.sp(15)))
@@ -636,6 +657,13 @@ struct TVEpisodeDrawer: View {
         }
         .padding(TV.dp(16))
         .onAppear { season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0 }
+    }
+    /// Resume fraction from the synced positions map ("pos|dur|ts"), as the title page does.
+    private func started(_ id: String) -> Double {
+        guard let s = (session.pstate()["positions"] as? [String: Any])?[id] as? String else { return 0 }
+        let p = s.split(separator: "|")
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return 0 }
+        return min(1, pos / dur)
     }
     private func label(_ ep: Episode) -> String {
         let mark = (ep.id == currentId ? "▶ " : "") + (session.isWatched(ep.id) ? "✓ " : "")

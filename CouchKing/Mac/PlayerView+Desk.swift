@@ -126,7 +126,21 @@ extension PlayerView {
                     deskCell("Forward \(step)s") { Button("⏩") { epTouched = true; remoteSeek(1) } }
                 }
                 if request.season != nil, let ep = nextEp {
-                    deskCell("Next") { Button("⏭") { epTouched = true; Task { await playEpisode(ep, idle: 0) } } }
+                    deskCell("Next") { Button("⏭") { epTouched = true; showNextUp = false; Task { await playEpisode(ep, idle: 0) } } }
+                }
+                // in-player episode list (iPhone panel parity: ✓, progress, Playing badge, blur)
+                if !isLive, request.season != nil, !allEpisodes.isEmpty {
+                    deskCell("Episodes") { Button("☰") { showEpisodes = true; showSubPanel = false; speedMenu = false } }
+                }
+                // ⊞ Multiview lives in the live player (owner rule; iPhone parity)
+                if isLive, session.canStream, !placeholder, !notice {
+                    deskCell("Multiview") {
+                        Button("⊞") {
+                            hideTask?.cancel()
+                            player.pause(); playing = false
+                            showMultiviewFromPlayer = true
+                        }
+                    }
                 }
                 if !isLive {
                     deskCell("Subtitles") {
