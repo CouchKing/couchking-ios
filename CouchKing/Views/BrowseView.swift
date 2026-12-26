@@ -84,7 +84,11 @@ struct BrowseView: View {
             Picker("", selection: $type) {
                 Text("Movies").tag("movie"); Text("Shows").tag("series"); Text("Anime").tag("anime")
             }
-            .pickerStyle(.segmented).padding(.horizontal, Platform.gutter)
+            .pickerStyle(.segmented)
+            // iPad: a compact control at the left, not three segments stretched across the screen
+            .frame(maxWidth: Platform.isPad ? 440 : .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Platform.gutter)
             .onChange(of: type) { _ in
                 if type == "anime" { loadAnime(); return }
                 genre = ""

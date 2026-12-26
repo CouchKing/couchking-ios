@@ -130,11 +130,12 @@ struct DetailView: View {
             if let logo = rich.logo, let u = URL(string: logo) {
                 AsyncImage(url: u) { img in
                     img.resizable().aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 220, maxHeight: 80, alignment: .leading)
-                } placeholder: { Text(meta.name).font(.title2.bold()) }
-                .padding(14)
+                        .frame(maxWidth: Platform.isPad ? 360 : 220, maxHeight: Platform.isPad ? 120 : 80, alignment: .leading)
+                } placeholder: { Text(meta.name).font(Platform.isPad ? Font.largeTitle.bold() : Font.title2.bold()) }
+                .padding(Platform.isPad ? Platform.gutter : 14)
             } else {
-                Text(meta.name).font(.title2.bold()).padding(14)
+                Text(meta.name).font(Platform.isPad ? Font.largeTitle.bold() : Font.title2.bold())
+                    .padding(Platform.isPad ? Platform.gutter : 14)
             }
         }
         .frame(height: Platform.backdropHeight)
