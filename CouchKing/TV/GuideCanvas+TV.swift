@@ -118,6 +118,12 @@ struct CKGuideModel {
     }
 }
 
+/// What a 🔴 live-game row shows in the cell that is on right now: the score line
+/// ("GB 13 – CHI 21 · 4th 3:45") and, when both are known, each team's logo.
+struct CKLiveCell: Equatable {
+    let title: String, logoA: String, logoB: String
+}
+
 // MARK: - the canvas (UIKit, CoreGraphics)
 
 // 10-foot scale: every canvas metric is phone-scale × ckGk — tvOS uses the repo's 1dp = 2pt
@@ -155,6 +161,13 @@ final class GuideCanvasUIView: UIView {
     var onTune: ((LiveChannel) -> Void)?
     var onFav: ((LiveChannel, Bool) -> Void)?          // desired new state
     var onCursor: ((LiveChannel, LiveProg?) -> Void)?
+    // 🔔 REMINDERS (Dec 26, Android GuideCanvas.onProgHold): a hold on a programme that hasn't
+    // started asks the host first (true = it set/cleared a reminder, so no ★ toggle).
+    // `reminders` holds the ids ("cklive:<channel>:<startMs>") that draw a bell.
+    var onProgHold: ((LiveChannel, LiveProg) -> Bool)?
+    var reminders: Set<String> = [] { didSet { if reminders != oldValue { setNeedsDisplay() } } }
+    // live score + team logos for the 🔴 rows, by channel id
+    var liveCells: [String: CKLiveCell] = [:] { didSet { if liveCells != oldValue { setNeedsDisplay() } } }
 
     // metrics (phone-scale × ckGk; the old GuideGrid used 4px/min · 56pt rows too)
     let pxPerMin: CGFloat = 4 * ckGk
@@ -177,6 +190,9 @@ final class GuideCanvasUIView: UIView {
     private let nowLineCol = ckRGB(0xE94B6A)
     private let redCol = ckRGB(0xE64545)
     private let timeCol = ckRGB(0x8E88AA)
+    private let amberCol = ckRGB(0xF5B83D)
+    private let amberTxt = ckRGB(0x1B1400)
+    private let finalCol = ckRGB(0x3A3557)
     var accent = ckRGB(0x7B5BF5) { didSet { setNeedsDisplay() } }
 
     private let titleFont = UIFont.boldSystemFont(ofSize: 12 * ckGk)
@@ -184,6 +200,7 @@ final class GuideCanvasUIView: UIView {
     private let chFont = UIFont.systemFont(ofSize: 12 * ckGk)
     private let secFont = UIFont.boldSystemFont(ofSize: 10 * ckGk)
     private let rulerFont = UIFont.systemFont(ofSize: 11 * ckGk)
+    private let pillFont = UIFont.systemFont(ofSize: 9 * ckGk, weight: .heavy)
 
     private static let clockFmt: DateFormatter = {
         let f = DateFormatter(); f.timeZone = LiveTV.et; f.dateFormat = "h:mm a"; return f
@@ -357,8 +374,7 @@ final class GuideCanvasUIView: UIView {
         guard tapAt(p.x, p.y, tune: false),
               rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        keepRowOnSubmit = true   // the ★ resubmit keeps the ROW, not the channel (AJ Nov 15)
-        onFav?(c, !favs.contains(c.id))
+        hold(c)
     }
 
     /// Map a touch point to the cursor (row + entry); optionally tune. false = header/gap band.
@@ -417,7 +433,18 @@ final class GuideCanvasUIView: UIView {
     /// Long-press OK / ⏯: ★ toggle — the resubmit keeps the ROW, not the channel (AJ Nov 15).
     func dpadFav() {
         guard rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
-        keepRowOnSubmit = true
+        hold(c)
+    }
+
+    /// A hold (touch long-press / long OK): on a programme that hasn't started — or anywhere on
+    /// an Upcoming game row — it is a 🔔 reminder toggle; everywhere else (the channel column,
+    /// what's on now, the past) it stays the ★ favorite toggle.
+    private func hold(_ c: LiveChannel) {
+        let now = LiveTV.nowMs()
+        let tgt: LiveProg? = c.section == "Upcoming" ? c.progs.last
+            : (!inChannelCol && c.progs.indices.contains(curEntry) ? c.progs[curEntry] : nil)
+        if let tgt, tgt.s > now, onProgHold?(c, tgt) == true { setNeedsDisplay(); return }
+        keepRowOnSubmit = true   // the ★ resubmit keeps the ROW, not the channel (AJ Nov 15)
         onFav?(c, !favs.contains(c.id))
     }
 
@@ -481,6 +508,28 @@ final class GuideCanvasUIView: UIView {
             }
         }
         return nil
+    }
+
+    // ── team logos for the live-score cells: by URL, same async decode → cache → repaint ──
+    private var urlLogos: [String: UIImage] = [:]
+    private var urlPending = Set<String>()
+    private func urlLogo(_ u: String) -> UIImage? {
+        if let img = urlLogos[u] { return img }
+        guard !u.isEmpty, !urlPending.contains(u), let url = URL(string: u) else { return nil }
+        urlPending.insert(u)
+        if urlLogos.count > 200 { urlLogos.removeAll() }
+        Task { [weak self] in
+            guard let d = try? await URLSession.shared.data(from: url).0, let img = UIImage(data: d) else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.urlLogos[u] = img
+                self.setNeedsDisplay()
+            }
+        }
+        return nil
+    }
+    private func textW(_ s: String, _ font: UIFont) -> CGFloat {
+        ceil((s as NSString).size(withAttributes: [.font: font]).width) + 1
     }
 
     // ── text: single line, tail-truncated, inside a rect ──
@@ -577,10 +626,29 @@ final class GuideCanvasUIView: UIView {
                     let x1 = xOfTime(min(p.e, winEnd))
                     if x1 < chColW { continue }
                     if x0 > w { break }
-                    drawCell(x0: x0, x1: x1, y0: y0, title: p.t, startMs: p.s,
-                             live: p.s <= now && p.e > now, past: p.e <= now,
+                    let liveNow = p.s <= now && p.e > now
+                    var title = p.t
+                    var teams: CKLiveCell? = nil
+                    if p.s > now, !reminders.isEmpty, reminders.contains(LiveTV.progRemID(c, p)) {
+                        title = "🔔 " + p.t   // a reminder is set on this programme
+                    } else if p.t.hasPrefix("📅 ") {
+                        // Upcoming rows: the lead-in cell counts down the last hour
+                        if p.e > now && p.e - now <= 3_600_000 {
+                            title = "📅 Starts in \((p.e - now + 59_999) / 60_000) min \u{00B7} " + String(p.t.dropFirst(2))
+                        }
+                        // …and carries the bell too — the game's own cell is usually off-screen
+                        if !reminders.isEmpty, let g = c.progs.last, g.s > now, reminders.contains(LiveTV.progRemID(c, g)) {
+                            title = "🔔 " + title
+                        }
+                    } else if red && liveNow, let lc = liveCells[c.id] {
+                        title = "🔴 " + lc.title   // live score rides the cell that is on right now
+                        teams = lc
+                    }
+                    drawCell(x0: x0, x1: x1, y0: y0, title: title, startMs: p.s,
+                             live: liveNow, past: p.e <= now,
                              focused: focusRow && !inChannelCol && pi == curEntry, showTime: true, red: red,
-                             cellLive: cellLive, cellLiveRed: cellLiveRed, cellFocus: cellFocus, focusStroke: focusStroke)
+                             cellLive: cellLive, cellLiveRed: cellLiveRed, cellFocus: cellFocus, focusStroke: focusStroke,
+                             teams: teams)
                 }
             }
             ctx.restoreGState()
@@ -598,7 +666,8 @@ final class GuideCanvasUIView: UIView {
 
     private func drawCell(x0: CGFloat, x1: CGFloat, y0: CGFloat, title: String, startMs: Int,
                           live: Bool, past: Bool, focused: Bool, showTime: Bool, red: Bool,
-                          cellLive: UIColor, cellLiveRed: UIColor, cellFocus: UIColor, focusStroke: UIColor) {
+                          cellLive: UIColor, cellLiveRed: UIColor, cellFocus: UIColor, focusStroke: UIColor,
+                          teams: CKLiveCell? = nil) {
         let l = x0 + ckGk, r = x1 - ckGk
         guard r - l >= 3 * ckGk else { return }
         let rect = CGRect(x: l, y: y0, width: r - l, height: rowH)
@@ -613,8 +682,49 @@ final class GuideCanvasUIView: UIView {
         let textL = max(l, chColW) + 6 * ckGk
         let avail = r - textL - 6 * ckGk
         guard avail >= 30 * ckGk else { return }
-        drawText(title, in: CGRect(x: textL, y: y0 + 9 * ckGk, width: avail, height: 15 * ckGk),
-                 font: titleFont, color: focused || live ? fgCol : past ? pastTxt : dimCol)
+        let titleCol = focused || live ? fgCol : past ? pastTxt : dimCol
+        // LIVE SCORE CELLS ("🔴 GB 13 – CHI 21 · 4th 3:45"): the dot becomes a state pill so
+        // live / halftime / final read differently at a glance, and each team's logo sits right
+        // before ITS OWN name + score.
+        var t = title, tL = textL, tAvail = avail
+        if title.hasPrefix("🔴 ") {
+            t = String(title.dropFirst(2))
+            let low = t.lowercased()
+            let pill: String, pc: UIColor, ptc: UIColor
+            if low.contains("halftime") || low.hasSuffix("half") { pill = "HALFTIME"; pc = amberCol; ptc = amberTxt }
+            else if low.contains("end of") || low.contains("intermission") || low.contains("delay") { pill = "BREAK"; pc = amberCol; ptc = amberTxt }
+            else if low.contains("final") { pill = "FINAL"; pc = finalCol; ptc = fgCol }
+            else { pill = "LIVE"; pc = redCol; ptc = fgCol }
+            let pw = textW(pill, pillFont) + 12 * ckGk
+            if tAvail > pw + 40 * ckGk {
+                pc.setFill()
+                UIBezierPath(roundedRect: CGRect(x: tL, y: y0 + 9 * ckGk, width: pw, height: 15 * ckGk),
+                             cornerRadius: 7.5 * ckGk).fill()
+                drawText(pill, in: CGRect(x: tL + 6 * ckGk, y: y0 + 11 * ckGk, width: pw - 6 * ckGk, height: 12 * ckGk),
+                         font: pillFont, color: ptc)
+                tL += pw + 6 * ckGk; tAvail -= pw + 6 * ckGk
+            }
+            if let ct = teams, !ct.logoA.isEmpty, !ct.logoB.isEmpty, let cut = t.range(of: " \u{2013} "),
+               tAvail > 40 * ckGk + 120 * ckGk {
+                let ls = 18 * ckGk
+                let parts = [(ct.logoA, String(t[..<cut.lowerBound]) + " \u{2013} "), (ct.logoB, String(t[cut.upperBound...]))]
+                for (u, txt) in parts {
+                    if let bm = urlLogo(u), bm.size.width > 0, bm.size.height > 0 {
+                        let k = min(ls / bm.size.width, ls / bm.size.height)   // fit, never stretch
+                        let dw = bm.size.width * k, dh = bm.size.height * k
+                        bm.draw(in: CGRect(x: tL + (ls - dw) / 2, y: y0 + 7.5 * ckGk + (ls - dh) / 2, width: dw, height: dh))
+                        tL += ls + 5 * ckGk; tAvail -= ls + 5 * ckGk
+                    }
+                    let tw = min(textW(txt, titleFont), max(0, tAvail))
+                    drawText(txt, in: CGRect(x: tL, y: y0 + 9 * ckGk, width: tw, height: 15 * ckGk), font: titleFont, color: titleCol)
+                    tL += tw + 4 * ckGk; tAvail -= tw + 4 * ckGk
+                }
+                t = ""
+            }
+        }
+        if !t.isEmpty {
+            drawText(t, in: CGRect(x: tL, y: y0 + 9 * ckGk, width: tAvail, height: 15 * ckGk), font: titleFont, color: titleCol)
+        }
         if showTime {
             drawText(Self.clock(startMs), in: CGRect(x: textL, y: y0 + 27 * ckGk, width: avail, height: 13 * ckGk),
                      font: timeFont, color: past ? pastTxt : timeCol)
@@ -628,6 +738,9 @@ struct GuideCanvasRep: UIViewRepresentable {
     let model: CKGuideModel
     let now: Int
     var proxy: GuideCanvasProxy? = nil   // tvOS d-pad bridge (nil on the phone)
+    var reminders: Set<String> = []
+    var liveCells: [String: CKLiveCell] = [:]
+    var onProgHold: ((LiveChannel, LiveProg) -> Bool)? = nil
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel, Bool) -> Void
     let onCursor: (LiveChannel, LiveProg?) -> Void
@@ -651,6 +764,9 @@ struct GuideCanvasRep: UIViewRepresentable {
         v.onTune = onTune
         v.onFav = onFav
         v.onCursor = onCursor
+        v.onProgHold = onProgHold
+        v.reminders = reminders
+        v.liveCells = liveCells
     }
 }
 
@@ -686,6 +802,12 @@ struct GuideCanvasView: View {
     // 🔴 per-sport LIVE sections (games.json, 60s refresh, sig-gated — finished games fall off)
     @State private var topRows: [CKGuideRow] = []
     @State private var topSig = ""
+    // live score + team logos for the 🔴 rows (same 60s refresh), by channel id
+    @State private var liveCells: [String: CKLiveCell] = [:]
+    // 🔔 hold a programme that hasn't started = reminder (shared per-profile set)
+    @ObservedObject private var rem = LiveReminderStore.shared
+    @State private var flash = ""
+    @State private var flashGen = 0
     // detail-card cursor + lazy description (epgdesc.json, 250ms debounce, per-channel cache)
     @State private var selCh: LiveChannel?
     @State private var selProg: LiveProg?
@@ -719,6 +841,8 @@ struct GuideCanvasView: View {
                 .frame(minHeight: cornerReserve.height, alignment: .top)
             }
             GuideCanvasRep(model: model, now: now, proxy: proxy,
+                           reminders: rem.ids, liveCells: liveCells,
+                           onProgHold: { ch, p in holdProg(ch, p); return true },
                            onTune: { ch in onTune(ch) },
                            onFav: { ch, _ in onFav(ch) },
                            onCursor: { ch, p in
@@ -726,11 +850,22 @@ struct GuideCanvasView: View {
                                selCh = ch; selProg = p
                            })
                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .bottom) {
+                    if !flash.isEmpty {   // what the hold just did ("🔔 Reminder set — …")
+                        Text(flash).font(.system(size: 13 * gk, weight: .semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14 * gk).padding(.vertical, 9 * gk)
+                            .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12 * gk))
+                            .padding(12 * gk)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
         // restart the 🔴 loop whenever a fresh guide lands (its `at` stamp moves) so the loop
         // never maps games onto a stale channel list
         .task(id: "\(guide.at)|\(guide.channels.count)") {
             await refreshTop()
+            await rem.load(session)   // bells set on other devices show here too
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled else { return }
@@ -784,6 +919,22 @@ struct GuideCanvasView: View {
         return name + "   \(LiveTV.clock(p.s)) – \(LiveTV.clock(p.e))"
     }
 
+    /// Hold on a programme that hasn't started (or an Upcoming game row): flip its reminder and
+    /// say what happened. Same record as the game reminders, so every device shows the bell.
+    private func holdProg(_ c: LiveChannel, _ p: LiveProg) {
+        let ttl = p.t.replacingOccurrences(of: "^[^A-Za-z0-9]+", with: "", options: .regularExpression)
+        let game = c.section == "Upcoming"
+        Task { @MainActor in
+            guard let msg = await rem.toggle(session, id: LiveTV.progRemID(c, p), title: ttl, startMs: p.s,
+                                             kind: game ? "game" : "show", ch: ckCleanChannelName(c.name)) else { return }
+            flashGen += 1
+            let gen = flashGen
+            flash = msg
+            try? await Task.sleep(for: .seconds(3.5))
+            if gen == flashGen { flash = "" }
+        }
+    }
+
     /// Android refreshTopSections: only games CURRENTLY live, one row per channel, under a red
     /// "🔴 <emoji> <SPORT> — LIVE" header; sig-gated so the grid only resubmits on change.
     /// (NO upcoming games inside the guide — AJ Nov 7 "no no no"; the 📅 chip owns those.)
@@ -793,9 +944,23 @@ struct GuideCanvasView: View {
         guard session.pref("guideSports", true) else {
             if !topRows.isEmpty || !topSig.isEmpty { topRows = []; topSig = "" }
             if !upRows.isEmpty || !upSig.isEmpty { upRows = []; upSig = "" }
+            if !liveCells.isEmpty { liveCells = [:] }
             return
         }
         let sports = await LiveTV.games(session)
+        // the live score (and both logos) for each game's channel — only with scores switched on
+        var cells: [String: CKLiveCell] = [:]
+        if session.pref("liveScores", true) {
+            for g in sports.flatMap(\.live) where !g.score.isEmpty {
+                let cid = g.chid.replacingOccurrences(of: "cklive:", with: "")
+                guard cells[cid] == nil else { continue }
+                let la = g.teams.first?.logoURL?.absoluteString ?? "", lb = g.teams.last?.logoURL?.absoluteString ?? ""
+                let both = g.teams.count == 2 && !la.isEmpty && !lb.isEmpty
+                cells[cid] = CKLiveCell(title: g.score + (g.clock.isEmpty ? "" : " \u{00B7} " + g.clock),
+                                        logoA: both ? la : "", logoB: both ? lb : "")
+            }
+        }
+        if cells != liveCells { liveCells = cells }
         if full {
             // UPCOMING as a real guide section (Android refreshTopSections): US games starting
             // within 36h, soonest first, max 40. Each row = "📅 when · channel" up to kickoff,
