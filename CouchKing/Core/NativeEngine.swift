@@ -333,6 +333,7 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-border-style", background ? "background-box" : "outline-and-shadow")
         mpv_set_property_string(h, "sub-back-color", background ? "#99000000" : "#00000000")
         mpv_set_property_string(h, "sub-outline-size", outline ? "3" : "0")
+        mpv_set_property_string(h, "sub-border-size", outline ? "3" : "0")   // the same setting's older name
         mpv_set_property_string(h, "sub-shadow-offset", outline ? "1" : "0")
         mpv_set_property_string(h, "sub-pos", position >= 2 ? "82" : (position == 1 ? "91" : "100"))
     }

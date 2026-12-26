@@ -141,8 +141,8 @@ extension PlayerView {
         subTracks.removeAll { $0["nsid"] != nil }
         if wasNative { subIndex = -1 }
         else if let keepUrl { subIndex = subTracks.firstIndex { $0["url"] as? String == keepUrl } ?? -1 }
+        guard !request.offline else { failed = true; selfTestReport("failed: " + why); return }
         selfTestReport("failed: " + why)
-        guard !request.offline else { failed = true; return }
         firstFrame = false
         playRemux(fromMs: at)
         Task {
@@ -216,6 +216,14 @@ extension PlayerView {
     func selfTestReport(_ state: String) {
         guard NativeEngine.selfTestURL != nil else { return }
         selfTestTicks += 1
+        // exercise the controls once it is really playing: a second audio track, an in-file
+        // subtitle track, then a jump forward — the report shows whether each one took
+        if state == "playing", firstFrame, selfTestStep == 0, posMs > 6000 {
+            selfTestStep = 1
+            if nativeAudio.count > 1 { pickNativeAudio(nativeAudio[1]) }
+            if let i = subTracks.firstIndex(where: { $0["nsid"] != nil }) { pickSub(i) }
+            seek(ms: 30_000)
+        }
         guard selfTestTicks % 4 == 0 || state.hasPrefix("failed") else { return }
         let s = native?.snapshot() ?? NativeSnapshot()
         let o: [String: Any] = [
@@ -225,6 +233,8 @@ extension PlayerView {
             "audio": nativeAudio.map { $0.audioLabel },
             "subs": subTracks.map { ($0["name"] as? String) ?? ($0["lang"] as? String) ?? "?" },
             "subIndex": subIndex, "stats": native?.statsLine() ?? "",
+            "step": selfTestStep, "audioSelected": nativeAudioSelected, "seeking": seeking,
+            "cutReopens": cutReopens, "playing": playing,
         ]
         guard let d = try? JSONSerialization.data(withJSONObject: o),
               let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }

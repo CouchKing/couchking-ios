@@ -167,6 +167,7 @@ struct PlayerView: View {
     @State var nativeAudio: [NativeTrack] = []
     @State var nativeWaitTicks = 0
     @State var selfTestTicks = 0
+    @State var selfTestStep = 0
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
     enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide }
     @FocusState var pfocus: PFocus?
