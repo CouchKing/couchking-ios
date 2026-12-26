@@ -33,7 +33,7 @@ struct SettingsView: View {
     #if os(iOS)
     private var content: some View {
         List {
-            Section {
+            Section("ACCOUNT") {
                 userCard
                 if session.signedIn {
                     SettingRow(label: syncMsg.isEmpty ? "Sync library now" : syncMsg) {
@@ -50,76 +50,80 @@ struct SettingsView: View {
                     if !err.isEmpty { Text(err).font(.caption).foregroundStyle(.red) }
                 }
             }
-            Section("SETTINGS") {
-                if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
-                    SettingRow(label: "Profile", value: p.name) { session.switchProfile("") }   // "Who's watching?" — switch, edit, add
+            // Grouped like Android 2.0.385+ (AJ Dec 26): Account first, then Profile · Home ·
+            // Live TV & Sports · Playback · Look · Notifications · Help & About, with real switches.
+            if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
+                Section("PROFILE") {
+                    Button { session.switchProfile("") } label: {   // "Who's watching?" — switch, edit, add
+                        HStack(spacing: 12) {
+                            FaceCircle(profile: p, size: 36)
+                            SettingRowLabel(label: p.name, value: "Switch or edit")
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.dim)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
+            }
+            Section("HOME") {
                 NavigationLink { ShelfPickerView() } label: {
                     SettingRowLabel(label: "Shelves", value: "\(session.shelfLabels().count) shelves")
                 }
                 NavigationLink { ShelfReorderView() } label: {
                     SettingRowLabel(label: "Reorder shelves", value: "Set the order they show on Home")
                 }
-                Group {
-                    SettingRow(label: "Blur unwatched episode images", value: session.pref("blurUnwatched", false) ? "On" : "Off") {
-                        session.setPref("blurUnwatched", !session.pref("blurUnwatched", false))
-                    }
-                    SettingRow(label: "Show titles under posters", value: session.pref("showTitles", true) ? "On" : "Off") {
-                        session.setPref("showTitles", !session.pref("showTitles", true))
-                    }
-                    SettingRow(label: "Hide watched titles", value: session.pref("hideWatched", false) ? "On" : "Off") {
-                        session.setPref("hideWatched", !session.pref("hideWatched", false))
-                    }
-                    // guide 🔴 live-sports sections are per-profile optional (AJ Nov 15 "incase
-                    // people dont want all those at the top all the time") — Live-TV plans only:
-                    // VOD-only plans never see a toggle for a guide their plan locks. Display-only
-                    // either way; live access is decided server-side on every request.
-                    if session.liveTvOn && session.canStream {
-                        SettingRow(label: "Live sports in Guide", value: session.pref("guideSports", true) ? "On" : "Off") {
-                            session.setPref("guideSports", !session.pref("guideSports", true))
-                        }
-                    }
-                    // Top 10 Today row toggle — addon users only (a home row the shell never has)
+                // Top 10 Today row toggle — addon users only (a home row the shell never has)
+                if session.hasAddon { SettingSwitch(label: "Top 10 Today on Home", key: "top10Row", def: true) }
+                SettingSwitch(label: "Hide watched titles", key: "hideWatched", def: false)
+                SettingRow(label: "Open on", value: landingValue) {
+                    let opts = landingOptions
+                    let cur = session.pref("landingTab", "Home")
+                    let i = opts.firstIndex(of: cur) ?? 0
+                    session.setPref("landingTab", opts[(i + 1) % opts.count])
+                }
+            }
+            // The sports master switch (AJ Dec 26 "like a switch in settings remove sports"): off =
+            // no live games, no upcoming games, no sports sections or tabs, nothing sporty on On Now.
+            // Live-TV plans only — display-only either way; access is decided server-side.
+            if session.liveTvOn && session.canStream {
+                Section {
+                    SettingSwitch(label: "Sports", key: "guideSports", def: true)
+                } header: { Text("LIVE TV & SPORTS") } footer: {
+                    Text("Games, scores and sports channels. Turn off to hide them everywhere in Live TV.")
+                }
+            }
+            // Player settings only exist when there's something to PLAY; guests never see the
+            // addon system at all (store-shell rule)
+            if session.hasAddon || session.signedIn {
+                Section("PLAYBACK") {
                     if session.hasAddon {
-                        SettingRow(label: "Top 10 Today on Home", value: session.pref("top10Row", true) ? "On" : "Off") {
-                            session.setPref("top10Row", !session.pref("top10Row", true))
+                        NavigationLink { PlayerSettingsView() } label: { SettingRowLabel(label: "Player", value: "Subtitles, audio, autoplay") }
+                    }
+                    if session.signedIn {
+                        NavigationLink { AddonsView() } label: {
+                            SettingRowLabel(label: "Addons", value: "\(session.addons.count) added")
                         }
                     }
-                    NavigationLink { AccentPickerView() } label: {
-                        SettingRowLabel(label: "Accent color", value: session.pref("accentName", "Royal (default)"))
-                    }
-                    SettingRow(label: "Open on", value: landingValue) {
-                        let opts = landingOptions
-                        let cur = session.pref("landingTab", "Home")
-                        let i = opts.firstIndex(of: cur) ?? 0
-                        session.setPref("landingTab", opts[(i + 1) % opts.count])
-                    }
                 }
-                // Player settings only exist when there's something to PLAY
-                if session.hasAddon {
-                    NavigationLink { PlayerSettingsView() } label: { SettingRowLabel(label: "Player", value: "") }
+            }
+            Section("LOOK") {
+                NavigationLink { AccentPickerView() } label: {
+                    SettingRowLabel(label: "Accent color", value: session.pref("accentName", "Royal (default)"))
                 }
-                // guests never see the addon system at all (store-shell rule) — the row
-                // exists only for signed-in accounts
-                if session.signedIn {
-                    NavigationLink { AddonsView() } label: {
-                        SettingRowLabel(label: "Addons", value: "\(session.addons.count) added")
-                    }
-                }
-                NavigationLink { LegalView() } label: { SettingRowLabel(label: "Legal & About", value: "") }
+                SettingSwitch(label: "Show titles under posters", key: "showTitles", def: true)
+                SettingSwitch(label: "Blur unwatched episode images", key: "blurUnwatched", def: false)
             }
             // New-episode push: writes the synced `notifNewEps` pref the server gates push on,
             // and asks iOS for notification permission the moment it's switched on.
             Section("NOTIFICATIONS") {
-                SettingRow(label: "New episode notifications", value: session.pref("notifNewEps", false) ? "On" : "Off") {
-                    let on = !session.pref("notifNewEps", false)
-                    session.setPref("notifNewEps", on)
+                SettingSwitch(label: "New episode notifications", key: "notifNewEps", def: false) { on in
                     if on { Push.register() }
                 }
             }
-            // 🛟 the very bottom (AJ Oct 17): say or type what's wrong, it reaches us right away
-            Section {
+            // 🛟 say or type what's wrong, it reaches us right away (AJ Oct 17)
+            Section("HELP & ABOUT") {
                 SettingRow(label: "🛟 Report a problem", value: "Say or type it") { showReport = true }
+                NavigationLink { LegalView() } label: { SettingRowLabel(label: "Legal & About", value: "") }
             }
         }
         .listStyle(.insetGrouped)
@@ -213,6 +217,23 @@ struct SettingRowLabel: View {
                 Text(value).font(.system(size: 14)).foregroundStyle(Theme.dim).lineLimit(1).multilineTextAlignment(.trailing)
             }
         }
+    }
+}
+
+/// A real on/off switch bound to a per-profile synced pref (writes the profile state + pushes
+/// right away, so the next sync pull can't flip it back).
+struct SettingSwitch: View {
+    @EnvironmentObject var session: Session
+    let label: String, key: String, def: Bool
+    var onChange: ((Bool) -> Void)? = nil
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { session.pref(key, def) },
+            set: { session.setPref(key, $0); onChange?($0) }
+        )) {
+            Text(label).font(.system(size: 16)).foregroundStyle(.primary)
+        }
+        .tint(Theme.accent)
     }
 }
 
