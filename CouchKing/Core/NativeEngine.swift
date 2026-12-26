@@ -1,0 +1,559 @@
+import Foundation
+#if os(iOS)
+import UIKit
+import SwiftUI
+#endif
+#if os(iOS) && canImport(Libmpv)
+import Libmpv
+#endif
+
+// NATIVE PLAYER ENGINE (iPhone / iPad) — plays the ORIGINAL file the way the Android
+// (ExoPlayer) and desktop (mpv) apps do: MKV / HEVC / AC3 / E-AC3 / DTS, every audio track,
+// the file's own subtitle tracks. No server remux, so seeking is a plain range request and a
+// dropped connection can pick back up.
+//
+// libmpv (MPVKit, LGPL build) rendering into a CAMetalLayer. PlayerView keeps every control,
+// rule and beat it already has and simply drives this instead of AVPlayer when the source is
+// one AVPlayer can't open. Live TV never comes here.
+//
+// What this engine cannot do: Picture-in-Picture and AirPlay video (both are AVPlayer
+// features) — the player hides those two buttons while it is the one playing.
+
+/// One audio or subtitle track inside the file.
+struct NativeTrack: Identifiable, Equatable {
+    let id: Int            // the engine's track id (what gets selected)
+    let kind: String       // "audio" | "sub"
+    let lang: String
+    let title: String
+    let codec: String
+    let selected: Bool
+    let forced: Bool
+    let channels: Int
+
+    /// "English · 5.1 · EAC3" style label for the audio menu.
+    var audioLabel: String {
+        var parts: [String] = []
+        let l = NativeTrack.langName(lang)
+        if !title.isEmpty { parts.append(title) } else if !l.isEmpty { parts.append(l) } else { parts.append("Track \(id)") }
+        if !title.isEmpty, !l.isEmpty, !title.lowercased().contains(l.lowercased()) { parts.insert(l, at: 0) }
+        if channels >= 8 { parts.append("7.1") } else if channels >= 6 { parts.append("5.1") }
+        else if channels == 2 { parts.append("Stereo") }
+        if !codec.isEmpty { parts.append(codec.uppercased()) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func langName(_ code: String) -> String {
+        let c = code.lowercased()
+        if c.isEmpty || c == "und" { return "" }
+        let known = ["en": "English", "eng": "English", "es": "Spanish", "spa": "Spanish",
+                     "fr": "French", "fre": "French", "fra": "French", "de": "German",
+                     "ger": "German", "deu": "German", "it": "Italian", "ita": "Italian",
+                     "pt": "Portuguese", "por": "Portuguese", "ja": "Japanese", "jpn": "Japanese",
+                     "ko": "Korean", "kor": "Korean", "zh": "Chinese", "chi": "Chinese",
+                     "zho": "Chinese", "ru": "Russian", "rus": "Russian"]
+        return known[c] ?? code
+    }
+}
+
+/// What the player reads four times a second.
+struct NativeSnapshot {
+    var posMs = 0
+    var durMs = 0
+    var paused = false
+    var buffering = false   // waiting on the network, or a seek still landing
+    var loaded = false      // the file opened (tracks + duration known)
+    var started = false     // the first picture after the open / a seek is on screen
+    var eof = false
+}
+
+#if os(iOS) && canImport(Libmpv)
+
+/// MoltenVK workarounds carried over from the engine's own sample app.
+final class CKMetalLayer: CAMetalLayer {
+    // MoltenVK sets the drawable to 1x1 to force a present to finish — that flickers and
+    // can leave the picture stuck at 1x1
+    override var drawableSize: CGSize {
+        get { super.drawableSize }
+        set { if Int(newValue.width) > 1 && Int(newValue.height) > 1 { super.drawableSize = newValue } }
+    }
+    // the render thread flips this; the screen only honours it from the main thread
+    override var wantsExtendedDynamicRangeContent: Bool {
+        get { super.wantsExtendedDynamicRangeContent }
+        set {
+            if Thread.isMainThread { super.wantsExtendedDynamicRangeContent = newValue }
+            else { DispatchQueue.main.sync { super.wantsExtendedDynamicRangeContent = newValue } }
+        }
+    }
+}
+
+/// The picture: a plain view whose Metal layer the engine draws into.
+final class NativeVideoView: UIView {
+    let metalLayer = CKMetalLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        isUserInteractionEnabled = false
+        metalLayer.frame = bounds
+        metalLayer.contentsScale = UIScreen.main.nativeScale
+        metalLayer.framebufferOnly = true
+        metalLayer.backgroundColor = UIColor.black.cgColor
+        layer.addSublayer(metalLayer)
+        fit()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() { super.layoutSubviews(); fit() }
+    private func fit() {
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = bounds
+        let sc = metalLayer.contentsScale
+        // the engine sizes its picture from drawableSize — keep it in step with rotation
+        metalLayer.drawableSize = CGSize(width: bounds.width * sc, height: bounds.height * sc)
+        CATransaction.commit()
+    }
+}
+
+/// The engine handle as the event queue sees it — read and cleared on that queue only, so
+/// a late wake-up after shutdown finds nothing to talk to.
+private final class NativeHandleBox {
+    var h: OpaquePointer?
+}
+
+/// What the engine's wake-up callback points at. It outlives the handle, and only ever
+/// queues work — it never touches the engine object directly.
+private final class NativeWaker {
+    let queue: DispatchQueue
+    var drain: (() -> Void)?
+    init(queue: DispatchQueue) { self.queue = queue }
+    func wake() { queue.async { [weak self] in self?.drain?() } }
+}
+
+final class NativeEngine {
+    static let available = true
+
+    // ---- crash trip-wire -------------------------------------------------------------
+    // Nothing here is run on a real phone before it ships, so the engine guards itself: a
+    // flag goes up when a file starts opening and comes down when its first picture shows
+    // (or the player closes / the open fails cleanly). An app that died in between finds
+    // the flag still up on its next launch — twice in a row on the same build and this
+    // device goes back to the old path on its own.
+    private static let kOpening = "ckNativeOpening"
+    private static let kCrashes = "ckNativeCrashes"
+    private static let kBuild = "ckNativeBuild"
+    static private(set) var tripped: Bool = {
+        let d = UserDefaults.standard
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        if d.string(forKey: kBuild) != build {       // a new build starts with a clean slate
+            d.set(build, forKey: kBuild); d.set(0, forKey: kCrashes); d.set(false, forKey: kOpening)
+            return false
+        }
+        if d.bool(forKey: kOpening) {
+            d.set(false, forKey: kOpening)
+            d.set(d.integer(forKey: kCrashes) + 1, forKey: kCrashes)
+        }
+        return d.integer(forKey: kCrashes) >= 2
+    }()
+    /// Turning the Settings switch back on gives the engine another go on this device.
+    static func resetTrip() { UserDefaults.standard.set(0, forKey: kCrashes); tripped = false }
+    private static func markOpening(_ on: Bool) { UserDefaults.standard.set(on, forKey: kOpening) }
+    private static func markGood() {
+        UserDefaults.standard.set(false, forKey: kOpening)
+        UserDefaults.standard.set(0, forKey: kCrashes)
+    }
+
+    /// CI smoke test: `CK_NATIVE_SELFTEST=<media url>` in the environment opens the player on
+    /// that url at launch and writes what happened to Documents/native-selftest.json.
+    static let selfTestURL: URL? = {
+        guard let s = ProcessInfo.processInfo.environment["CK_NATIVE_SELFTEST"], !s.isEmpty else { return nil }
+        return URL(string: s)
+    }()
+
+    // ---- state -----------------------------------------------------------------------
+    let view: NativeVideoView
+    private var mpv: OpaquePointer?            // main-thread handle; nil once shut down
+    private let box = NativeHandleBox()        // the same handle, owned by `queue`
+    private let queue: DispatchQueue
+    private let waker: NativeWaker
+    private let lock = NSLock()
+    private var snap = NativeSnapshot()
+    private var pendingSeekMs = -1             // a seek asked for before the file opened
+    private var endedFlag = false
+    private var errorText: String?
+    private var tracksDirty = false
+    private var tracksStore: [NativeTrack] = []
+    private var notes: [NSObjectProtocol] = []
+    private var wasPlayingInBackground = false
+    private var lastScale = ""
+    private var lastStyle = ""
+    private var lastDelay = 0
+    private(set) var ready = false
+
+    init() {
+        view = NativeVideoView(frame: UIScreen.main.bounds)
+        let q = DispatchQueue(label: "ck.native.engine", qos: .userInitiated)
+        queue = q
+        waker = NativeWaker(queue: q)
+        guard let h = mpv_create() else { return }
+        var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(view.metalLayer).toOpaque()))
+        mpv_set_option(h, "wid", MPV_FORMAT_INT64, &wid)
+        let opts: [(String, String)] = [
+            ("vo", "gpu-next"), ("gpu-api", "vulkan"), ("gpu-context", "moltenvk"),
+            ("hwdec", "videotoolbox"),            // hardware decode, software when it can't
+            ("profile", "fast"),                  // phone-sized rendering: smooth 4K, kind to the battery
+            ("keep-open", "yes"),                 // the end of the file is reported, not auto-closed
+            ("idle", "yes"),
+            ("cache", "yes"),
+            ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "50MiB"),
+            ("demuxer-readahead-secs", "30"),
+            ("network-timeout", "30"),
+            // a dropped connection reconnects at the byte it stopped on
+            ("stream-lavf-o", "reconnect=1,reconnect_on_network_error=1,reconnect_streamed=1,reconnect_delay_max=8"),
+            ("sid", "no"), ("sub-auto", "no"), ("subs-fallback", "no"),   // the player picks subtitles itself
+            ("osd-level", "0"), ("input-default-bindings", "no"), ("input-vo-keyboard", "no"),
+            ("audio-channels", "stereo"),         // phone speakers / headphones: clean downmix of 5.1 / 7.1
+            ("volume-max", "100"),
+        ]
+        for (k, v) in opts { mpv_set_option_string(h, k, v) }
+        mpv_request_log_messages(h, "no")
+        guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return }
+        mpv = h
+        box.h = h
+        ready = true
+        mpv_observe_property(h, 0, "time-pos", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(h, 0, "duration", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(h, 0, "pause", MPV_FORMAT_FLAG)
+        mpv_observe_property(h, 0, "paused-for-cache", MPV_FORMAT_FLAG)
+        mpv_observe_property(h, 0, "seeking", MPV_FORMAT_FLAG)
+        mpv_observe_property(h, 0, "eof-reached", MPV_FORMAT_FLAG)
+        mpv_observe_property(h, 0, "track-list", MPV_FORMAT_NONE)
+        waker.drain = { [weak self] in self?.drain() }   // set once, before any event can fire
+        // the callback only ever touches the waker, which outlives the engine handle
+        mpv_set_wakeup_callback(h, { ctx in
+            guard let ctx else { return }
+            Unmanaged<NativeWaker>.fromOpaque(ctx).takeUnretainedValue().wake()
+        }, Unmanaged.passUnretained(waker).toOpaque())
+
+        // No GPU work is allowed in the background: drop the picture and pause on the way
+        // out, bring the picture back (and carry on if it was playing) on the way in.
+        let nc = NotificationCenter.default
+        notes.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let h = self.mpv else { return }
+            self.wasPlayingInBackground = !self.snapshot().paused && self.snapshot().loaded
+            mpv_set_property_string(h, "pause", "yes")
+            mpv_set_property_string(h, "vid", "no")
+        })
+        notes.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let h = self.mpv else { return }
+            mpv_set_property_string(h, "vid", "auto")
+            if self.wasPlayingInBackground { mpv_set_property_string(h, "pause", "no") }
+            self.wasPlayingInBackground = false
+        })
+    }
+
+    deinit { shutdown() }
+
+    // ---- transport -------------------------------------------------------------------
+
+    /// Open a url (or a downloaded file) at a position. `audioLang` is the profile's audio
+    /// language pref ("en", "any", …).
+    func open(url: URL, startMs: Int, audioLang: String, headers: [String: String] = [:]) {
+        guard let h = mpv else { return }
+        lock.lock()
+        snap = NativeSnapshot(); snap.posMs = max(0, startMs)
+        pendingSeekMs = -1; endedFlag = false; errorText = nil
+        tracksDirty = false; tracksStore = []
+        lock.unlock()
+        NativeEngine.markOpening(true)
+        let target = url.isFileURL ? url.path : url.absoluteString
+        mpv_set_property_string(h, "start", startMs > 1000 ? String(format: "%.3f", Double(startMs) / 1000) : "none")
+        let langs: [String: String] = ["en": "en,eng", "es": "es,spa", "fr": "fr,fre,fra", "de": "de,ger,deu",
+                                       "it": "it,ita", "pt": "pt,por", "ja": "ja,jpn"]
+        mpv_set_property_string(h, "alang", langs[audioLang] ?? "")
+        mpv_set_property_string(h, "aid", "auto")
+        mpv_set_property_string(h, "sid", "no")
+        mpv_set_property_string(h, "vid", "auto")
+        if !url.isFileURL {
+            let hs = headers.map { "\($0.key): \($0.value)" }.joined(separator: ",")
+            mpv_set_property_string(h, "http-header-fields", hs)
+        }
+        mpv_set_property_string(h, "pause", "no")
+        command(["loadfile", target, "replace"])
+    }
+
+    func play() { if let h = mpv { mpv_set_property_string(h, "pause", "no") } }
+    func pause() { if let h = mpv { mpv_set_property_string(h, "pause", "yes") } }
+
+    func seek(ms: Int) {
+        let t = max(0, ms)
+        lock.lock()
+        let loaded = snap.loaded
+        snap.posMs = t
+        if loaded { snap.buffering = true; snap.eof = false } else { pendingSeekMs = t }
+        lock.unlock()
+        if loaded { command(["seek", String(format: "%.3f", Double(t) / 1000), "absolute"]) }
+    }
+
+    func setRate(_ r: Float) { if let h = mpv { mpv_set_property_string(h, "speed", String(format: "%.2f", r)) } }
+
+    /// Drop the current file but keep the engine warm for the next episode.
+    func stopFile() {
+        NativeEngine.markOpening(false)
+        command(["stop"])
+        lock.lock(); snap = NativeSnapshot(); endedFlag = false; errorText = nil; lock.unlock()
+    }
+
+    func snapshot() -> NativeSnapshot { lock.lock(); defer { lock.unlock() }; return snap }
+    func takeEnded() -> Bool { lock.lock(); defer { lock.unlock() }; let v = endedFlag; endedFlag = false; return v }
+    func takeError() -> String? { lock.lock(); defer { lock.unlock() }; let v = errorText; errorText = nil; return v }
+    func takeTracksChanged() -> Bool { lock.lock(); defer { lock.unlock() }; let v = tracksDirty; tracksDirty = false; return v }
+    func tracks() -> [NativeTrack] { lock.lock(); defer { lock.unlock() }; return tracksStore }
+
+    // ---- tracks / look ---------------------------------------------------------------
+
+    func selectAudio(_ id: Int) { if let h = mpv { mpv_set_property_string(h, "aid", String(id)) } }
+    /// nil = no in-file subtitle track shown.
+    func selectSub(_ id: Int?) {
+        guard let h = mpv else { return }
+        mpv_set_property_string(h, "sid", id.map(String.init) ?? "no")
+        if id != nil { mpv_set_property_string(h, "sub-visibility", "yes") }
+    }
+    /// Same sign as the player's own nudge: positive = subtitles later.
+    func setSubDelay(ms: Int) {
+        guard ms != lastDelay, let h = mpv else { return }
+        lastDelay = ms
+        mpv_set_property_string(h, "sub-delay", String(format: "%.3f", Double(ms) / 1000))
+    }
+    /// The profile's subtitle look applied to in-file text tracks.
+    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {
+        let sig = "\(scale)|\(background)|\(outline)|\(position)"
+        guard sig != lastStyle, let h = mpv else { return }
+        lastStyle = sig
+        mpv_set_property_string(h, "sub-scale", String(format: "%.2f", scale))
+        mpv_set_property_string(h, "sub-border-style", background ? "background-box" : "outline-and-shadow")
+        mpv_set_property_string(h, "sub-back-color", background ? "#99000000" : "#00000000")
+        mpv_set_property_string(h, "sub-outline-size", outline ? "3" : "0")
+        mpv_set_property_string(h, "sub-shadow-offset", outline ? "1" : "0")
+        mpv_set_property_string(h, "sub-pos", position >= 2 ? "82" : (position == 1 ? "91" : "100"))
+    }
+    /// fit / fill (stretch) / zoom (crop) — the player's Screen button.
+    func setScale(_ mode: String) {
+        guard mode != lastScale, let h = mpv else { return }
+        lastScale = mode
+        mpv_set_property_string(h, "keepaspect", mode == "fill" ? "no" : "yes")
+        mpv_set_property_string(h, "panscan", mode == "zoom" ? "1.0" : "0.0")
+    }
+
+    /// One line for the stats overlay.
+    func statsLine() -> String {
+        guard let h = mpv else { return "" }
+        func s(_ n: String) -> String {
+            guard let c = mpv_get_property_string(h, n) else { return "" }
+            defer { mpv_free(c) }
+            return String(cString: c)
+        }
+        let fps = Double(s("container-fps")) ?? 0
+        let kbps = (Double(s("video-bitrate")) ?? 0) / 1000
+        let hw = s("hwdec-current")
+        return "\(s("width"))×\(s("height"))  " + String(format: "%.1f fps  ", fps)
+            + "dropped \(s("frame-drop-count"))  " + String(format: "%.0f kbps  ", kbps)
+            + s("video-codec") + (hw.isEmpty || hw == "no" ? "  software" : "  hardware")
+    }
+
+    // ---- teardown --------------------------------------------------------------------
+
+    /// Safe to call twice. The handle is destroyed off the main thread; the view (and its
+    /// Metal layer) is held until the engine has let go of it.
+    func shutdown() {
+        guard let h = mpv else { return }
+        mpv = nil
+        ready = false
+        NativeEngine.markOpening(false)
+        for n in notes { NotificationCenter.default.removeObserver(n) }
+        notes = []
+        let keepView = view
+        let keepWaker = waker
+        let keepBox = box
+        queue.async {
+            keepBox.h = nil
+            mpv_set_wakeup_callback(h, nil, nil)
+            mpv_terminate_destroy(h)
+            DispatchQueue.main.async { _ = keepView; _ = keepWaker }
+        }
+    }
+
+    // ---- internals -------------------------------------------------------------------
+
+    private func command(_ args: [String]) {
+        guard let h = mpv else { return }
+        var cargs: [UnsafePointer<CChar>?] = args.map { UnsafePointer<CChar>(strdup($0)) }
+        cargs.append(nil)
+        defer { for p in cargs { if let p { free(UnsafeMutablePointer(mutating: p)) } } }
+        mpv_command_async(h, 0, &cargs)
+    }
+
+    /// Runs on `queue` only.
+    private func drain() {
+        while let h = box.h {
+            guard let ev = mpv_wait_event(h, 0) else { break }
+            let id = ev.pointee.event_id
+            if id == MPV_EVENT_NONE { break }
+            switch id {
+            case MPV_EVENT_PROPERTY_CHANGE:
+                guard let raw = ev.pointee.data else { break }
+                let p = raw.assumingMemoryBound(to: mpv_event_property.self).pointee
+                guard let cname = p.name else { break }
+                property(String(cString: cname), p, h)
+            case MPV_EVENT_FILE_LOADED:
+                lock.lock()
+                snap.loaded = true
+                let ps = pendingSeekMs; pendingSeekMs = -1
+                lock.unlock()
+                readTracks(h)
+                if ps >= 0 {
+                    DispatchQueue.main.async { [weak self] in self?.seek(ms: ps) }
+                }
+            case MPV_EVENT_PLAYBACK_RESTART:
+                lock.lock(); let first = !snap.started; snap.started = true; snap.buffering = false; lock.unlock()
+                if first { NativeEngine.markGood() }
+            case MPV_EVENT_END_FILE:
+                guard let raw = ev.pointee.data else { break }
+                let e = raw.assumingMemoryBound(to: mpv_event_end_file.self).pointee
+                if e.reason == MPV_END_FILE_REASON_ERROR {
+                    let why = String(cString: mpv_error_string(e.error))
+                    NativeEngine.markOpening(false)
+                    lock.lock(); errorText = why.isEmpty ? "open failed" : why; lock.unlock()
+                }
+            case MPV_EVENT_SHUTDOWN:
+                return
+            default:
+                break
+            }
+        }
+    }
+
+    private func property(_ name: String, _ p: mpv_event_property, _ h: OpaquePointer) {
+        func dbl() -> Double? {
+            guard p.format == MPV_FORMAT_DOUBLE, let d = p.data else { return nil }
+            let v = d.assumingMemoryBound(to: Double.self).pointee
+            return v.isFinite ? v : nil
+        }
+        func flag() -> Bool? {
+            guard p.format == MPV_FORMAT_FLAG, let d = p.data else { return nil }
+            return d.assumingMemoryBound(to: Int32.self).pointee != 0
+        }
+        switch name {
+        case "time-pos":
+            if let v = dbl(), v >= 0 { lock.lock(); if snap.loaded { snap.posMs = Int(v * 1000) }; lock.unlock() }
+        case "duration":
+            if let v = dbl(), v > 0 { lock.lock(); snap.durMs = Int(v * 1000); lock.unlock() }
+        case "pause":
+            if let v = flag() { lock.lock(); snap.paused = v; lock.unlock() }
+        case "paused-for-cache":
+            if let v = flag() { lock.lock(); snap.buffering = v; lock.unlock() }
+        case "seeking":
+            if let v = flag() { lock.lock(); snap.buffering = v; lock.unlock() }
+        case "eof-reached":
+            if let v = flag() {
+                lock.lock()
+                let rising = v && !snap.eof
+                snap.eof = v
+                if rising && snap.loaded { endedFlag = true }
+                lock.unlock()
+            }
+        case "track-list":
+            readTracks(h)
+        default:
+            break
+        }
+    }
+
+    /// Runs on `queue`: the file's audio + subtitle tracks.
+    private func readTracks(_ h: OpaquePointer) {
+        func s(_ n: String) -> String {
+            guard let c = mpv_get_property_string(h, n) else { return "" }
+            defer { mpv_free(c) }
+            return String(cString: c)
+        }
+        let count = Int(s("track-list/count")) ?? 0
+        var out: [NativeTrack] = []
+        if count > 0 {
+            for i in 0..<min(count, 64) {
+                let base = "track-list/\(i)/"
+                let type = s(base + "type")
+                guard type == "audio" || type == "sub" else { continue }
+                guard let id = Int(s(base + "id")) else { continue }
+                out.append(NativeTrack(id: id, kind: type, lang: s(base + "lang"), title: s(base + "title"),
+                                       codec: s(base + "codec"), selected: s(base + "selected") == "yes",
+                                       forced: s(base + "forced") == "yes",
+                                       channels: Int(s(base + "demux-channel-count")) ?? 0))
+            }
+        }
+        lock.lock()
+        if out != tracksStore { tracksStore = out; tracksDirty = true }
+        lock.unlock()
+    }
+}
+
+/// The engine's picture in SwiftUI. The view belongs to the engine, so it survives an
+/// episode change untouched.
+struct NativeSurface: UIViewRepresentable {
+    let engine: NativeEngine
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .black
+        host.isUserInteractionEnabled = false
+        attach(host)
+        return host
+    }
+    func updateUIView(_ host: UIView, context: Context) { attach(host) }
+    private func attach(_ host: UIView) {
+        let v = engine.view
+        if v.superview !== host {
+            v.removeFromSuperview()
+            v.frame = host.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.addSubview(v)
+        }
+    }
+}
+
+#else
+
+#if os(iOS)
+/// Never shown (no engine in this build) — keeps the player's layout code compiling.
+struct NativeSurface: View {
+    let engine: NativeEngine
+    var body: some View { Color.clear }
+}
+#endif
+
+/// Platforms without the engine (Apple TV, Mac): never available, so every call site falls
+/// through to AVPlayer exactly as before.
+final class NativeEngine {
+    static let available = false
+    static let tripped = false
+    static let selfTestURL: URL? = nil
+    static func resetTrip() {}
+    let ready = false
+    func open(url: URL, startMs: Int, audioLang: String, headers: [String: String] = [:]) {}
+    func play() {}
+    func pause() {}
+    func seek(ms: Int) {}
+    func setRate(_ r: Float) {}
+    func stopFile() {}
+    func snapshot() -> NativeSnapshot { NativeSnapshot() }
+    func takeEnded() -> Bool { false }
+    func takeError() -> String? { nil }
+    func takeTracksChanged() -> Bool { false }
+    func tracks() -> [NativeTrack] { [] }
+    func selectAudio(_ id: Int) {}
+    func selectSub(_ id: Int?) {}
+    func setSubDelay(ms: Int) {}
+    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {}
+    func setScale(_ mode: String) {}
+    func statsLine() -> String { "" }
+    func shutdown() {}
+}
+
+#endif

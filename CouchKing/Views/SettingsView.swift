@@ -379,6 +379,17 @@ struct PlayerSettingsView: View {
                     let i = steps.firstIndex(of: seek) ?? 1
                     session.setPref("seekStep", steps[(i + 1) % steps.count])
                 }
+                // Plays the original file (MKV, every audio / subtitle track) instead of asking
+                // the server to convert it. Off = the old way. Flipping it back on also clears
+                // the automatic safety trip on this device.
+                if NativeEngine.available {
+                    let nativeOn: Bool = session.pref("nativePlayer", true)
+                    SettingRow(label: "New player engine",
+                               value: !nativeOn ? "Off" : (NativeEngine.tripped ? "Paused on this device" : "On")) {
+                        session.setPref("nativePlayer", !nativeOn)
+                        if !nativeOn { NativeEngine.resetTrip() }
+                    }
+                }
             }
         }
         #if os(iOS)

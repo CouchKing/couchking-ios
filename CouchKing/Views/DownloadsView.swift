@@ -149,8 +149,11 @@ struct DownloadsView: View {
         case "done":
             // MKV warning: AVFoundation can't open Matroska locally (online it rides the
             // server remux — offline there is no server). Gold so it's visible, not scary.
-            Text("\(Downloads.gb(it.sizeBytes)) GB" + (it.isMKV ? " · MKV — may not play on iPhone" : ""))
-                .font(.caption).foregroundStyle(it.isMKV ? Theme.gold : Theme.dim)
+            // (shown only when the new player engine is off — with it on, MKV plays offline)
+            let mkvWarn = it.isMKV && !(NativeEngine.available && !NativeEngine.tripped
+                                        && session.pref("nativePlayer", true))
+            Text("\(Downloads.gb(it.sizeBytes)) GB" + (mkvWarn ? " · MKV — may not play on iPhone" : ""))
+                .font(.caption).foregroundStyle(mkvWarn ? Theme.gold : Theme.dim)
         case "queued":
             Text("Waiting…").font(.caption).foregroundStyle(Theme.dim)
         case "downloading":

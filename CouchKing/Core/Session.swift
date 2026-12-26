@@ -450,7 +450,8 @@ final class Session: ObservableObject {
         var body: [String: Any] = ["k": k, "u": profileSeg, "i": id,
                                    "s": season.map(String.init) ?? "",
                                    "e": episode.map(String.init) ?? "",
-                                   "pos": pos, "dur": dur]
+                                   "pos": pos, "dur": dur,
+                                   "d": API.deviceId]   // which device this beat is from
         if stop { body["stop"] = 1 }   // sit-down over → server frees this device's streaming slot
         Task { _ = try? await API.postJSON("/player/progress", body: body) }
     }

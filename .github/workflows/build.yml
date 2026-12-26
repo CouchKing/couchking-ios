@@ -47,6 +47,29 @@ jobs:
           xcrun simctl launch "$UDID" app.couchking.ios
           sleep 12
           xcrun simctl io "$UDID" screenshot shot-home.png
+      - name: Native engine smoke test (plays a real MKV in the simulator)
+        continue-on-error: true   # a signal to read, like the screenshots — never blocks the artifacts
+        timeout-minutes: 8
+        run: |
+          set -x
+          APP=$(find dd -name "CouchKing.app" -path "*iphonesimulator*" -type d | head -1)
+          UDID=$(xcrun simctl list devices booted | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' | head -1)
+          if [ -z "$UDID" ]; then
+            DT=$(xcrun simctl list devicetypes | grep -oE 'com.apple.CoreSimulator.SimDeviceType.iPhone-[0-9]+' | sort -t- -k2 -n | tail -1)
+            UDID=$(xcrun simctl create ck-native "$DT")
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" "$APP"
+          fi
+          xcrun simctl terminate "$UDID" app.couchking.ios || true
+          SIMCTL_CHILD_CK_NATIVE_SELFTEST="https://github.com/mpvkit/video-test/raw/master/resources/pgs_subtitle.mkv" \
+            xcrun simctl launch "$UDID" app.couchking.ios
+          sleep 45
+          xcrun simctl io "$UDID" screenshot shot-native.png || true
+          DATA=$(xcrun simctl get_app_container "$UDID" app.couchking.ios data)
+          cp "$DATA/Documents/native-selftest.json" native-selftest.json
+          cat native-selftest.json; echo
+          python3 -c "import json; j=json.load(open('native-selftest.json')); assert j['native'] and j['firstFrame'] and j['posMs'] > 3000, j; print('NATIVE ENGINE OK pos', j['posMs'], 'dur', j['durMs'])"
       - name: Unsigned device build (Sideloadly/AltStore-installable IPA)
         run: |
           # RELEASE config — a debug build splits into a stub + .debug.dylib + preview dylib that
@@ -71,6 +94,8 @@ jobs:
           if-no-files-found: warn
           path: |
             shot-home.png
+            shot-native.png
+            native-selftest.json
             CouchKing-unsigned.ipa
             CouchKing-Simulator.app.zip
   # TestFlight lane — signs with the App Store Connect API key (cloud-managed signing, no

@@ -1,0 +1,233 @@
+import SwiftUI
+import AVKit
+
+// PlayerView ↔ the native engine (Core/NativeEngine.swift).
+//
+// The rule: anything that used to be handed to the server remux (/webhls) because AVPlayer
+// can't open it — MKV above all — is opened by the native engine on its ORIGINAL url
+// instead. MP4 / HLS that AVPlayer handles stay on AVPlayer, and so does Live TV, always.
+// If the engine fails to open a title, the same title falls back to the remux once, so
+// nobody ends up worse off than before. `nativePlayer` (per-profile pref, default on) turns
+// the whole thing off without a new build.
+extension NativeEngine {
+    /// The smoke test plays its sample like a download: no account, no server lanes.
+    static func selfTestRequest(_ url: URL) -> PlayRequest {
+        var r = PlayRequest(url: url, meta: Meta(id: "selftest", type: "movie", name: "Self test", poster: nil),
+                            season: nil, episode: nil)
+        r.offline = true
+        return r
+    }
+}
+
+extension PlayerView {
+    /// The engine, but only while it is the one playing.
+    var native: NativeEngine? { nativeOn ? nativeEngine : nil }
+
+    /// May this title use the native engine at all?
+    var nativeAllowed: Bool {
+        NativeEngine.available && !isLive && !nativeFailed && !NativeEngine.tripped
+            && session.pref("nativePlayer", true)
+    }
+
+    /// Containers AVPlayer can't open — known from the name alone, no need to wait for it to fail.
+    static func nonAVContainer(_ url: URL) -> Bool {
+        ["mkv", "webm", "avi", "wmv", "flv", "m2ts", "mts", "mpg", "mpeg", "ogm", "divx", "vob"]
+            .contains(url.pathExtension.lowercased())
+    }
+
+    // ---- one transport for both engines ----
+
+    var engPaused: Bool {
+        if let n = native { return n.snapshot().paused }
+        return player.timeControlStatus == .paused
+    }
+    /// Really moving right now (the old `player.rate > 0`).
+    var engRunning: Bool {
+        if let n = native { let s = n.snapshot(); return s.started && !s.paused && !s.buffering && !s.eof }
+        return player.rate > 0
+    }
+    /// Wants to play but is waiting on data.
+    var engWaiting: Bool {
+        if let n = native { let s = n.snapshot(); return s.loaded && !s.paused && s.buffering }
+        return player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    }
+    func engPlay() { if let n = native { n.play() } else { player.play() } }
+    func engPause() { if let n = native { n.pause() } else { player.pause() } }
+
+    // ---- open / fall back ----
+
+    /// The one door every "AVPlayer can't play this" path goes through: the native engine
+    /// when it is allowed, the server remux otherwise.
+    func openBest(fromMs: Int) {
+        if nativeAllowed { openNative(fromMs: fromMs) } else { playRemux(fromMs: fromMs) }
+    }
+
+    func openNative(fromMs: Int) {
+        // AVPlayer steps aside completely
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+        if let t = timeObserver { player.removeTimeObserver(t); timeObserver = nil }
+        player.pause(); player.replaceCurrentItem(with: nil)
+        pip.stop()
+        holdOut = nil; heldFrame = nil; lastPixelBuffer = nil
+        remuxed = false; remuxBaseMs = 0; pendingSeeks = 0; pendingSeekMs = -1
+        seeking = false; bufferTicks = 0
+
+        let e = nativeEngine ?? NativeEngine()
+        guard e.ready else {
+            // the engine could not even start on this device → the old path, for good
+            nativeFailed = true
+            e.shutdown()
+            nativeEngine = nil; nativeOn = false
+            playRemux(fromMs: fromMs)
+            return
+        }
+        nativeEngine = e
+        nativeOn = true
+        nativeWaitTicks = 0
+        nativeAudio = []
+        posMs = fromMs; lastTickPos = fromMs
+        if firstFrame { seeking = true }   // reopening mid-play: spinner until the picture is back
+        e.setRate(rate)
+        e.setScale(scaleMode)
+        e.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
+                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
+        e.setSubDelay(ms: subOffsetMs)
+        e.open(url: playURL, startMs: fromMs, audioLang: session.pref("audioLang", "en"),
+               headers: request.offline ? [:] : ["X-CK-Device": API.deviceId, "X-CK-Model": API.deviceModel])
+        nativeTimer?.invalidate()
+        nativeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            Task { @MainActor in nativeTick() }
+        }
+    }
+
+    /// Four times a second while the engine plays: failures, tracks, look, then the same
+    /// `tick` AVPlayer's time observer drives (skip pills, cues, beats, next-up).
+    func nativeTick() {
+        guard let n = native else { return }
+        if let why = n.takeError() { nativeDidFail(why); return }
+        let s = n.snapshot()
+        if !s.loaded {
+            // never opened in 40s (mpv's own network timeout is 30s) → treat as a failed open
+            nativeWaitTicks += 1
+            if nativeWaitTicks >= 160 { nativeDidFail("open timed out") }
+            selfTestReport("opening")
+            return
+        }
+        nativeWaitTicks = 0
+        if n.takeTracksChanged() { adoptNativeTracks(n) }
+        n.setScale(scaleMode)
+        n.setSubDelay(ms: subOffsetMs)
+        n.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
+                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
+        tick(s.posMs)
+        selfTestReport("playing")
+        if n.takeEnded() { onEnded() }
+    }
+
+    /// The engine gave up on this title: hand the same spot to the server remux (the old
+    /// path) — or, for a download, show the normal error card (there is no server offline).
+    func nativeDidFail(_ why: String) {
+        nativeFailed = true
+        let at = max(posMs, 0)
+        nativeTimer?.invalidate(); nativeTimer = nil
+        nativeEngine?.shutdown()
+        nativeEngine = nil; nativeOn = false
+        nativeAudio = []
+        // in-file subtitle tracks belonged to the engine — drop them (the probe below brings
+        // the server-read ones back)
+        let wasNative = subIndex >= 0 && subIndex < subTracks.count && subTracks[subIndex]["nsid"] != nil
+        let keepUrl = (subIndex >= 0 && subIndex < subTracks.count) ? subTracks[subIndex]["url"] as? String : nil
+        subTracks.removeAll { $0["nsid"] != nil }
+        if wasNative { subIndex = -1 }
+        else if let keepUrl { subIndex = subTracks.firstIndex { $0["url"] as? String == keepUrl } ?? -1 }
+        selfTestReport("failed: " + why)
+        guard !request.offline else { failed = true; return }
+        firstFrame = false
+        playRemux(fromMs: at)
+        Task {
+            await probeMedia()
+            if subIndex < 0, !subTracks.isEmpty, session.pref("subLang", "off") != "off" { pickSub(0) }
+        }
+    }
+
+    /// Stop the engine's current file (episode change / fallback) but keep it warm.
+    func nativeStandDown() {
+        nativeTimer?.invalidate(); nativeTimer = nil
+        if nativeOn { nativeEngine?.stopFile() }
+        nativeOn = false
+        nativeAudio = []
+    }
+
+    /// Player closing: the engine goes away entirely.
+    func nativeTeardown() {
+        nativeTimer?.invalidate(); nativeTimer = nil
+        nativeEngine?.shutdown()
+        nativeEngine = nil
+        nativeOn = false
+    }
+
+    // ---- tracks ----
+
+    /// The file's own audio tracks feed the Audio menu; its subtitle tracks join the ranked
+    /// subtitle list next to the downloaded / OpenSubtitles ones.
+    func adoptNativeTracks(_ n: NativeEngine) {
+        let all = n.tracks()
+        nativeAudio = all.filter { $0.kind == "audio" }
+        let embedded: [[String: Any]] = all.filter { $0.kind == "sub" }.map { t in
+            let rawLang = t.lang.lowercased()
+            // an untagged in-file track is the release's own English subs (same call the
+            // server probe makes)
+            let untagged = (rawLang.isEmpty || rawLang == "und") && t.title.isEmpty
+            let lang = untagged ? "eng" : (rawLang.isEmpty ? "und" : rawLang)
+            var name = "Embedded · " + (untagged ? "English (in-video)"
+                                        : (t.title.isEmpty ? (NativeTrack.langName(lang).isEmpty ? lang : NativeTrack.langName(lang)) : t.title))
+            if t.forced { name += " (forced)" }
+            return ["lang": lang, "name": name, "nsid": t.id]
+        }
+        // keep whatever is selected selected across the re-rank
+        let cur: [String: Any]? = (subIndex >= 0 && subIndex < subTracks.count) ? subTracks[subIndex] : nil
+        let others = subTracks.filter { $0["nsid"] == nil && $0["embedded"] == nil }
+        subTracks = Array(rankSubtitles(others + embedded).prefix(16))
+        if let cur {
+            if let sid = cur["nsid"] as? Int {
+                subIndex = subTracks.firstIndex { $0["nsid"] as? Int == sid } ?? -1
+            } else if let u = cur["url"] as? String {
+                subIndex = subTracks.firstIndex { $0["url"] as? String == u } ?? -1
+            } else { subIndex = -1 }
+            if subIndex < 0 { subCues = []; currentCue = ""; n.selectSub(nil) }
+        }
+        // nothing picked yet and subtitles are wanted → the best track becomes the default
+        if subIndex < 0, !subTracks.isEmpty, !placeholder, !notice,
+           session.pref("subLang", "off") != "off" { pickSub(0) }
+    }
+
+    var nativeAudioSelected: Int { nativeAudio.first(where: { $0.selected })?.id ?? -1 }
+
+    func pickNativeAudio(_ t: NativeTrack) {
+        native?.selectAudio(t.id)
+        flashLabel("Audio: \(t.audioLabel)")
+    }
+
+    // ---- CI smoke test ----
+
+    /// With CK_NATIVE_SELFTEST set (simulator, CI only) the player writes what it sees to
+    /// Documents/native-selftest.json so the build can prove a file really opened and moved.
+    func selfTestReport(_ state: String) {
+        guard NativeEngine.selfTestURL != nil else { return }
+        selfTestTicks += 1
+        guard selfTestTicks % 4 == 0 || state.hasPrefix("failed") else { return }
+        let s = native?.snapshot() ?? NativeSnapshot()
+        let o: [String: Any] = [
+            "state": state, "native": nativeOn, "remuxed": remuxed, "failed": failed,
+            "firstFrame": firstFrame, "posMs": posMs, "durMs": s.durMs, "loaded": s.loaded,
+            "started": s.started, "paused": s.paused, "buffering": s.buffering,
+            "audio": nativeAudio.map { $0.audioLabel },
+            "subs": subTracks.map { ($0["name"] as? String) ?? ($0["lang"] as? String) ?? "?" },
+            "subIndex": subIndex, "stats": native?.statsLine() ?? "",
+        ]
+        guard let d = try? JSONSerialization.data(withJSONObject: o),
+              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? d.write(to: dir.appendingPathComponent("native-selftest.json"))
+    }
+}

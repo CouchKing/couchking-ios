@@ -158,6 +158,15 @@ struct PlayerView: View {
     @State var speedMenu = false           // desktop / TV speed picker
     @State var audioMenu = false           // TV audio sheet
     @State var liveFav = false             // Live TV: ★ this channel
+    // ---- native engine (iPhone / iPad): plays the original file where AVPlayer can't —
+    // see PlayerView+Native.swift. nativeOn = it is the one playing right now. ----
+    @State var nativeEngine: NativeEngine?
+    @State var nativeOn = false
+    @State var nativeFailed = false        // the engine gave up on this title → remux instead
+    @State var nativeTimer: Timer?
+    @State var nativeAudio: [NativeTrack] = []
+    @State var nativeWaitTicks = 0
+    @State var selfTestTicks = 0
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
     enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide }
     @FocusState var pfocus: PFocus?
@@ -192,6 +201,16 @@ struct PlayerView: View {
                     .position(x: corner?.midX ?? geo.size.width / 2,
                               y: corner?.midY ?? geo.size.height / 2)
                     .animation(.easeOut(duration: 0.22), value: corner)
+                #if os(iOS)
+                // the native engine's picture sits over the (empty) AVPlayer layer while it plays
+                if let eng = nativeEngine, eng.ready {
+                    NativeSurface(engine: eng)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                        .opacity(nativeOn ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                #endif
             }
             .ignoresSafeArea()
             // tap on the picture = show/hide the controls (buttons above keep their own taps).
@@ -219,7 +238,9 @@ struct PlayerView: View {
             else if seeking && !failed {
                 // seek within the same title: freeze the last frame (+ small spinner), only
                 // fall back to the big loading card when no frame was captured
-                if let hf = heldFrame { seekHold(hf) } else { loadingScreen }
+                // (the native engine keeps its own last picture up — just the spinner)
+                if nativeOn { ProgressView().tint(.white).scaleEffect(1.2).allowsHitTesting(false) }
+                else if let hf = heldFrame { seekHold(hf) } else { loadingScreen }
             }
             overlay
             if placeholder { placeholderBanner }
@@ -788,7 +809,7 @@ struct PlayerView: View {
             }
             Spacer()
             // Picture-in-Picture pop-out (top corner, next to AirPlay)
-            if PiPModel.supported {
+            if PiPModel.supported && !nativeOn {
                 Button { epTouched = true; pip.toggle(); scheduleHide() } label: {
                     Image(systemName: pip.active ? "pip.exit" : "pip.enter").padding(10)
                         .background(.black.opacity(0.5), in: Circle())
@@ -797,7 +818,7 @@ struct PlayerView: View {
                 .opacity(pip.possible || pip.active ? 1 : 0.4)
                 .accessibilityLabel(pip.active ? "Exit picture in picture" : "Picture in picture")
             }
-            if !Platform.isTV {
+            if !Platform.isTV && !nativeOn {
                 AirPlayButton()
                     .frame(width: 40, height: 40)
                     .background(.black.opacity(0.5), in: Circle())
@@ -866,7 +887,15 @@ struct PlayerView: View {
                 if !isLive && !subTracks.isEmpty {   // live never shows subtitle controls
                     barButton("Captions", "captions.bubble") { showSubPanel = true; hideTask?.cancel() }
                 }
-                if audioOpts.count > 1 {
+                if nativeOn {
+                    if nativeAudio.count > 1 {
+                        Menu {
+                            ForEach(nativeAudio) { t in
+                                Button((t.id == nativeAudioSelected ? "✓ " : "") + t.audioLabel) { pickNativeAudio(t) }
+                            }
+                        } label: { barLabel("Audio", "waveform") }
+                    }
+                } else if audioOpts.count > 1 {
                     Menu {
                         ForEach(audioOpts.indices, id: \.self) { i in
                             Button(audioOpts[i].displayName) {
@@ -919,7 +948,7 @@ struct PlayerView: View {
                 if !isLive && !placeholder && !notice {
                     barButton("Restart", "arrow.counterclockwise") {
                         shuttleStop(resume: false)
-                        seek(ms: 0); player.play(); playing = true; scheduleHide()
+                        seek(ms: 0); engPlay(); playing = true; scheduleHide()
                     }
                 }
                 if !isLive { barButton("Stats", "chart.bar") { showStats.toggle() } }
@@ -987,7 +1016,7 @@ struct PlayerView: View {
         epTouched = true
         let lvl = max(-3, min(3, shuttleLevel + dir))
         if lvl == 0 { shuttleStop(resume: true); return }
-        if shuttleLevel == 0 { player.pause(); playing = false }
+        if shuttleLevel == 0 { engPause(); playing = false }
         shuttleLevel = lvl
         let n = abs(lvl)
         flashLabel(String(repeating: lvl > 0 ? "▶" : "◀", count: n) + "  \(shuttleRates[n - 1] / 1000)×")
@@ -1010,7 +1039,7 @@ struct PlayerView: View {
         shuttleTimer?.invalidate(); shuttleTimer = nil
         guard shuttleLevel != 0 else { return }
         shuttleLevel = 0
-        if resume { seek(ms: posMs); player.play(); playing = true; scheduleHide() }
+        if resume { seek(ms: posMs); engPlay(); playing = true; scheduleHide() }
     }
 
     func remoteSeek(_ dir: Int) {
@@ -1032,11 +1061,11 @@ struct PlayerView: View {
         epTouched = true
         // while the shuttle is scanning, ANY play/pause = "play from where I am" (AJ Oct 11)
         if shuttleLevel != 0 { shuttleStop(resume: true); return }
-        if player.timeControlStatus == .paused {
-            player.play()          // resumes at defaultRate, so the chosen speed sticks
+        if engPaused {
+            engPlay()              // AVPlayer resumes at defaultRate, so the chosen speed sticks
             playing = true
         } else {
-            player.pause()
+            engPause()
             playing = false
         }
         scheduleHide()
@@ -1267,10 +1296,10 @@ struct PlayerView: View {
         VStack(spacing: 14) {
             Text("⚠️").font(.system(size: 36))
             Text("Playback failed").font(.title3.bold())
-            Text(remuxed ? "The stream stopped and couldn't be recovered." : "Trying another route…")
+            Text(remuxed || request.offline ? "The stream stopped and couldn't be recovered." : "Trying another route…")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 12) {
-                Button("Retry") { failed = false; remuxed = false; firstFrame = false; playRemux(fromMs: posMs) }
+                Button("Retry") { failed = false; remuxed = false; firstFrame = false; nativeFailed = false; cutReopens = 0; openBest(fromMs: posMs) }
                     .font(.headline).padding(.horizontal, 22).padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
                 Button("Close") { close() }.foregroundStyle(.secondary)
@@ -1306,8 +1335,9 @@ struct PlayerView: View {
     /// Playback speed (Android showSpeedPicker) — defaultRate keeps it across pause/play (iOS 16+).
     func setRate(_ r: Float) {
         rate = r
+        if let n = native { n.setRate(r) }
         player.defaultRate = r
-        if player.timeControlStatus == .playing { player.rate = r }
+        if native == nil, player.timeControlStatus == .playing { player.rate = r }
         flashLabel(String(format: "%g×", r))
     }
 
@@ -1350,11 +1380,38 @@ struct PlayerView: View {
         }
         player.allowsExternalPlayback = true   // native AirPlay — sends the real video to the TV
         placeholder = request.placeholder
+        if placeholder { startPlaceholderPoll(); startPlaceholderStat() }   // Dec 23: this path showed no %/speed
+        else if !isLive && !request.offline { Task { await probeMedia() } }
+        // resume: local positions map first (synced), server pos as fallback — never in live mode
+        // or on a placeholder clip
+        var resume = 0
+        if !isLive && !placeholder {
+            let local = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String)?
+                .split(separator: "|").first.flatMap { Int($0) } ?? 0
+            resume = max(local, windows.resumeMs)
+        }
+        let r0 = resume
+        openResumeMs = r0
+        // KNOWN-BAD CONTAINER: don't waste up to 12s waiting for AVPlayer to fail on an MKV —
+        // open it where it can play, at the resume point: the native engine on the original
+        // file (iPhone / iPad, downloads included), else the /webhls remux (AJ: "playing and
+        // skipping around should be smooth").
+        let isMkv = request.url.path.lowercased().hasSuffix(".mkv")
+        let knownBad = request.offline ? (nativeAllowed && Self.nonAVContainer(request.url))
+                                       : (isMkv || (nativeAllowed && Self.nonAVContainer(request.url)))
+        if !isLive, !placeholder, knownBad {
+            openBest(fromMs: r0)
+            if r0 > 0 { sessionStartMs = r0 }
+            subTracks = rankSubtitles(request.subtitles)
+            await loadSubtitles()
+            await mergeV3Subs()
+            await fetchMetaExtras()
+            nextEp = request.offline ? nil : computeNextEpisode()
+            return
+        }
         let item = AVPlayerItem(url: playURL)   // playURL = request.url + &d=<device id>
         player.replaceCurrentItem(with: item)
         observeItem(item)
-        if placeholder { startPlaceholderPoll(); startPlaceholderStat() }   // Dec 23: this path showed no %/speed
-        else if !isLive && !request.offline { Task { await probeMedia() } }
         // audio: the audioLang pref picks the default track (Android audioLang), English fallback
         Task {
             guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
@@ -1370,33 +1427,6 @@ struct PlayerView: View {
             }
             if let pick { item.select(pick, in: group) }
             await MainActor.run { audioGroup = group; audioOpts = opts }
-        }
-        // resume: local positions map first (synced), server pos as fallback — never in live mode
-        // or on a placeholder clip
-        var resume = 0
-        if !isLive && !placeholder {
-            let local = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String)?
-                .split(separator: "|").first.flatMap { Int($0) } ?? 0
-            resume = max(local, windows.resumeMs)
-        }
-        let r0 = resume
-        openResumeMs = r0
-        // KNOWN-BAD CONTAINER: don't waste up to 12s waiting for AVPlayer to fail on an MKV —
-        // go straight to the /webhls remux at the resume point (AJ: "playing and skipping
-        // around should be smooth").
-        if !isLive, !placeholder, !request.offline, request.url.path.lowercased().hasSuffix(".mkv") {
-            playRemux(fromMs: r0)
-            if r0 > 0 { sessionStartMs = r0 }
-            timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 40),
-                                                          queue: .main) { t in
-                Task { @MainActor in tick(remuxBaseMs + Self.safeMs(t.seconds)) }
-            }
-            subTracks = rankSubtitles(request.subtitles)
-            await loadSubtitles()
-        await mergeV3Subs()
-            await fetchMetaExtras()
-        nextEp = computeNextEpisode()
-            return
         }
         // DON'T seek a not-ready item (the resume/fast-forward "stuck & crash" bug — seeking an
         // AVPlayerItem whose status is still .unknown, esp. an MKV AVPlayer can't even open,
@@ -1415,16 +1445,15 @@ struct PlayerView: View {
                     player.play()
                     return
                 }
-                if item.status == .failed { if !remuxed { playRemux(fromMs: r0) }; return }
+                if nativeOn || player.currentItem !== item { return }   // something else took over meanwhile
+                if item.status == .failed { if !remuxed { openBest(fromMs: r0) }; return }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            if !remuxed { playRemux(fromMs: r0) }    // never became ready → remux as a last resort
+            if nativeOn || player.currentItem !== item { return }
+            if !remuxed { openBest(fromMs: r0) }    // never became ready → last resort
         }
         // position ticker drives skip buttons + subtitle cues + the account heartbeat
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 40),
-                                                      queue: .main) { t in
-            Task { @MainActor in tick(remuxBaseMs + Self.safeMs(t.seconds)) }
-        }
+        ensureAVTicker()
         // LIVE: no subtitle tracks ever (Android 2.0.251/258 parity) — the player's own
         // legible selection is forced off in observeItem, and no track list = no Captions UI
         subTracks = isLive ? [] : rankSubtitles(request.subtitles)
@@ -1496,9 +1525,19 @@ struct PlayerView: View {
         }
     }
 
+    /// AVPlayer's 4Hz position ticker — added once, however playback got onto AVPlayer.
+    func ensureAVTicker() {
+        guard timeObserver == nil else { return }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 40),
+                                                      queue: .main) { t in
+            Task { @MainActor in tick(remuxBaseMs + Self.safeMs(t.seconds)) }
+        }
+    }
+
     @State var errorRetried = false
     func onError() {
-        if !remuxed { playRemux(fromMs: posMs); return }
+        if nativeOn { return }   // a late AVPlayer notification after the engine took over
+        if !remuxed { openBest(fromMs: posMs); return }
         if !errorRetried {
             // a fast double-seek kills the previous transcode session mid-handshake and the
             // player reports failure — one silent reopen at the same spot rescues it
@@ -1519,6 +1558,7 @@ struct PlayerView: View {
     /// Snapshot the frame currently on screen into heldFrame (best-effort, never throws the
     /// seek off course) — called right BEFORE a seek/reopen tears the picture down.
     func captureHold() {
+        if nativeOn { return }   // the engine holds its own last picture through a seek
         // if after everything there's STILL no frame to hold, the app phones home WHY —
         // one [seekhold] beacon per run (server TG-dedups 6h/model) ends the build-guessing
         defer { if heldFrame == nil { beaconHold() } }
@@ -1565,7 +1605,7 @@ struct PlayerView: View {
     func tick(_ ms: Int) {
         if shuttleLevel != 0 { return }   // the scan owns posMs — don't let the clock fight it
         // a seek requested while the item was loading — apply it now that frames flow
-        if pendingSeekMs >= 0, !remuxed, let it = player.currentItem, it.status == .readyToPlay {
+        if !nativeOn, pendingSeekMs >= 0, !remuxed, let it = player.currentItem, it.status == .readyToPlay {
             let t = pendingSeekMs; pendingSeekMs = -1
             player.seek(to: CMTime(seconds: Double(t) / 1000, preferredTimescale: 1000),
                         toleranceBefore: .zero, toleranceAfter: .zero)
@@ -1576,7 +1616,7 @@ struct PlayerView: View {
         // nil (the "doesn't hold the frame" bug). Poll at 4Hz AND stash the newest buffer —
         // captureHold then always has a frame no older than 250ms even if the on-demand
         // copy misses (dormancy restart, FairPlay edge, race with the seek teardown).
-        if let out = holdOut, let it = player.currentItem, it.status == .readyToPlay {
+        if !nativeOn, let out = holdOut, let it = player.currentItem, it.status == .readyToPlay {
             let t = it.currentTime()
             if out.hasNewPixelBuffer(forItemTime: t),
                let pb = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) {
@@ -1595,13 +1635,22 @@ struct PlayerView: View {
             }
         }
         let prev = lastTickPos
-        let nowPlaying = player.timeControlStatus != .paused
+        let nowPlaying = !engPaused
         if nowPlaying != playing {
             playing = nowPlaying
             if !nowPlaying { hideTask?.cancel(); controlsVisible = true }   // paused → controls stay up
         }
         posMs = ms
         lastTickPos = ms
+        if nativeOn {
+            // the engine keeps its last picture up through seeks and stalls: no held frame,
+            // just the first-picture latch and a spinner while it waits on data
+            if !firstFrame, engRunning { firstFrame = true; seeking = false; scheduleHide() }
+            if firstFrame {
+                if engWaiting { bufferTicks += 1; if bufferTicks >= 3 { seeking = true } }
+                else { bufferTicks = 0; seeking = false }
+            }
+        } else {
         if !firstFrame, player.rate > 0, ms > 0 { firstFrame = true; seeking = false; scheduleHide() }
         else if seeking, pendingSeeks == 0, player.timeControlStatus == .playing {
             // frame-proof clear lives in the keep-alive above; this is only the fallback for
@@ -1615,6 +1664,7 @@ struct PlayerView: View {
             bufferTicks += 1
             if bufferTicks >= 3 && !seeking { seeking = true }
         } else { bufferTicks = 0 }
+        }
         let cueMs = ms - subOffsetMs
         // never draw episode-timed cues over the waiting/notice clip (AJ Dec 7 "why do i
         // see subtitles playing but it says caching") — gating the draw beats clearing
@@ -1641,7 +1691,8 @@ struct PlayerView: View {
         // placeholder mode instead). Checked BEFORE the heartbeat ever sees a duration, so
         // the clip's clock can't reach progress/watched/next-up even when detection raced.
         if !notice, !noticeCleared, !request.offline {
-            let d = remuxed ? probedDurMs : Self.safeMs(player.currentItem?.duration.seconds ?? .nan)
+            let d = nativeOn ? (native?.snapshot().durMs ?? 0)
+                  : (remuxed ? probedDurMs : Self.safeMs(player.currentItem?.duration.seconds ?? .nan))
             if d > 0 { noticeCheck(d) }
         }
         if notice { return }
@@ -1696,7 +1747,8 @@ struct PlayerView: View {
     /// local resume bar every 30s, account blob every 90s — all gated on a MOVING position
     /// (the zombie guard: a stick frozen "playing" for 26h must never pin CW everywhere).
     func heartbeat() {
-        if remuxed { if probedDurMs > 0 { durMs = probedDurMs } }
+        if let n = native { let d = n.snapshot().durMs; if d > 0 { durMs = d } }
+        else if remuxed { if probedDurMs > 0 { durMs = probedDurMs } }
         else if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { durMs = Int(d * 1000) }
         beatCount += 1
         // never track progress on the "getting this ready" loop — its clock was being saved
@@ -1708,7 +1760,7 @@ struct PlayerView: View {
         // paused >30 min = walked away → stop holding (resuming reclaims). Live has its own slot system;
         // real exit sends stop=release. 3 "no slot" answers (~45s) mid-play = another device took over → kick.
         if beatCount % 15 == 0 && !isLive && !request.offline && !placeholder && !notice && durMs > 0 && !finishedHandled {
-            if player.rate > 0 { pauseStart = 0 }
+            if engRunning { pauseStart = 0 }
             else if pauseStart == 0 { pauseStart = Date().timeIntervalSinceReferenceDate }
             let pausedTooLong = pauseStart != 0 && (Date().timeIntervalSinceReferenceDate - pauseStart) > 1800
             if !pausedTooLong {
@@ -1716,14 +1768,14 @@ struct PlayerView: View {
                     let ok = await session.beat()
                     await MainActor.run {
                         if ok { vodMiss = 0 }
-                        else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; player.pause() } }
+                        else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; engPause() } }
                     }
                 }
             }
         }
         // progress/position tracking only while actually PLAYING — the "getting this ready" loop's
         // clock must never save as the episode's position (AJ Oct 5 "3 min into ready = starts at 3 min")
-        guard !placeholder, !notice, player.rate > 0, durMs > 0, !finishedHandled else { return }
+        guard !placeholder, !notice, engRunning, durMs > 0, !finishedHandled else { return }
         if !startStamped {
             startStamped = true
             savePos(max(posMs, 500), durMs, push: true)
@@ -1761,6 +1813,11 @@ struct PlayerView: View {
 
     /// Stats overlay (Android updateStats): resolution / fps / dropped frames / bitrate.
     func updateStats() {
+        if let n = native {
+            stats = n.statsLine() + "  native"
+            if !probeInfo.isEmpty { stats += "\n" + probeInfo }
+            return
+        }
         guard let item = player.currentItem else { return }
         let size = item.presentationSize
         var fps = 0.0
@@ -1908,13 +1965,15 @@ struct PlayerView: View {
         // OFFLINE: the remux lane is a SERVER transcode — there is no server for a local file.
         // An MKV AVPlayer can't open lands here and surfaces the error card instead of
         // hitting /webhls with a file:// url (the Downloads tab warns on MKV up front).
-        guard !request.offline else { failed = true; return }
-        guard !API.serviceBase.isEmpty else { failed = true; return }
+        guard !request.offline else { if nativeOn { nativeStandDown() }; failed = true; return }
+        guard !API.serviceBase.isEmpty else { if nativeOn { nativeStandDown() }; failed = true; return }
         let b64 = API.b64url(playURL.absoluteString)
         // /webhls, NOT /webplay: AVFoundation can't consume the piped fragmented-MP4 remux
         // (the exact reason the HLS lane exists — ck-web routes iOS the same way). 302 →
         // event playlist, video stream-copied, audio → AAC.
         guard let remux = URL(string: API.serviceBase + "/webhls?u=\(b64)&t=\(fromMs / 1000)") else { return }
+        if nativeOn { nativeStandDown() }   // the remux is AVPlayer's — the engine lets go first
+        ensureAVTicker()
         captureHold()
         remuxed = true; seeking = true
         pendingSeeks = 0   // the reopen replaces the item; stale completions must not pin `seeking`
@@ -1940,6 +1999,12 @@ struct PlayerView: View {
 
     func seek(ms: Int) {
         let target = max(0, ms)
+        if let n = native {
+            // the original file: a seek is one range request, wherever it lands
+            posMs = target
+            n.seek(ms: target)
+            return
+        }
         if remuxed {
             // inside what ffmpeg has ALREADY transcoded → instant in-playlist seek; only a
             // jump beyond the live edge reopens the session at the target (web parity)
@@ -1986,10 +2051,10 @@ struct PlayerView: View {
             if lang.hasPrefix("en") || name.contains("english") { sc += 100 }
             // in-video tracks are cut for the exact file being played = best sync — list
             // them above the external OpenSubtitles entries (matches Android's ordering)
-            if s["embedded"] != nil { sc += 10 }
+            if s["embedded"] != nil || s["nsid"] != nil { sc += 10 }
             // SDH/EMBEDDED-FIRST default (AJ Oct 22, reverses Sep 3): the release's own SDH
             // track ranks TOP (embedded SDH > embedded plain > external plain > external SDH)
-            if name.contains("sdh") || name.contains("hearing") { sc += s["embedded"] != nil ? 5 : -5 }
+            if name.contains("sdh") || name.contains("hearing") { sc += (s["embedded"] != nil || s["nsid"] != nil) ? 5 : -5 }
             if name.contains("forced") { sc -= 20 }
             return sc
         }
@@ -2066,11 +2131,19 @@ struct PlayerView: View {
     func pickSub(_ i: Int) {
         subIndex = i
         guard i >= 0, i < subTracks.count else {
+            native?.selectSub(nil)
             subCues = []; currentCue = ""; flashLabel("Subtitles off"); return
         }
         let t = subTracks[i]
         flashLabel("Subtitles: \(t["lang"] as? String ?? t["name"] as? String ?? "on")")
         subxTask?.cancel(); subxTask = nil
+        // a track inside the file, drawn by the native engine itself (text or picture subs)
+        if let sid = t["nsid"] as? Int {
+            subCues = []; currentCue = ""
+            native?.selectSub(sid)
+            return
+        }
+        native?.selectSub(nil)
         if let idx = t["embedded"] as? Int {
             subCues = []
             streamEmbedded(index: idx, track: i, fromMs: max(0, posMs - 30_000))
@@ -2126,12 +2199,14 @@ struct PlayerView: View {
               (r["duration"] as? Double ?? Double(r["duration"] as? Int ?? 0)) > 0 else { return }
         let dur = r["duration"] as? Double ?? Double(r["duration"] as? Int ?? 0)
         if let cont = r["container"] as? String, cont.contains("matroska"),
-           !remuxed, !firstFrame, !isLive {
-            playRemux(fromMs: max(posMs, openResumeMs))
+           !remuxed, !nativeOn, !firstFrame, !isLive {
+            openBest(fromMs: max(posMs, openResumeMs))
         }
         probeInfo = "\(r["vcodec"] as? String ?? "?") / \(r["acodec"] as? String ?? "?") · \(Int(dur / 60)) min"
         probedDurMs = Int(dur * 1000)
         if remuxed { durMs = probedDurMs }
+        // the native engine reads the file's own subtitle tracks itself — no server extraction
+        if nativeOn { return }
         var added: [[String: Any]] = []
         for s in r["subs"] as? [[String: Any]] ?? [] {
             guard let i = s["i"] as? Int else { continue }
@@ -2246,11 +2321,14 @@ struct PlayerView: View {
         if w.hasWindows { windows.adopt(w) }
         subTracks = rankSubtitles(s["subtitles"] as? [[String: Any]] ?? [])
         flashLabel("Here we go — starting from the beginning")
-        if url.path.lowercased().hasSuffix(".mkv") {
-            // known-bad container: straight to the remux at 0 (same shortcut the open uses)
-            // instead of letting AVPlayer fail and reopen at a stale clock
-            playRemux(fromMs: 0)
+        nativeFailed = false; cutReopens = 0
+        if url.path.lowercased().hasSuffix(".mkv") || (nativeAllowed && Self.nonAVContainer(url)) {
+            // known-bad container: straight to where it can play at 0 (same shortcut the open
+            // uses) instead of letting AVPlayer fail and reopen at a stale clock
+            openBest(fromMs: 0)
         } else {
+            if nativeOn { nativeStandDown() }
+            ensureAVTicker()
             let item = AVPlayerItem(url: API.withDevice(url))
             player.replaceCurrentItem(with: item)
             observeItem(item)
@@ -2331,9 +2409,10 @@ struct PlayerView: View {
         remuxed = false; remuxBaseMs = 0; durMs = 0; probedDurMs = 0
         startStamped = false; firstReported = false; lastBeatPos = -1
         flashLabel(target > 0 ? "Here we go — picking up where you left off" : "Here we go!")
-        if request.url.path.lowercased().hasSuffix(".mkv") {
-            playRemux(fromMs: target)   // known-bad container: straight to the remux, like the open
+        if request.url.path.lowercased().hasSuffix(".mkv") || (nativeAllowed && Self.nonAVContainer(request.url)) || nativeOn {
+            openBest(fromMs: target)   // known-bad container: straight to where it plays, like the open
         } else {
+            ensureAVTicker()
             pendingSeekMs = target > 0 ? target : -1   // the tick applies it the moment the item is ready
             let item = AVPlayerItem(url: playURL)
             player.replaceCurrentItem(with: item)
@@ -2405,6 +2484,8 @@ struct PlayerView: View {
         observers = []
         if let t = timeObserver { player.removeTimeObserver(t); timeObserver = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
+        nativeStandDown(); nativeFailed = false   // the engine stays warm for the next episode
+        audioGroup = nil; audioOpts = []
         // reset per-episode state
         reqOverride = r
         firstFrame = false; failed = false; remuxed = false; remuxBaseMs = 0; pendingSeeks = 0
@@ -2421,13 +2502,16 @@ struct PlayerView: View {
     }
 
     func onEnded() {
-        if placeholder { seek(ms: 0); player.play(); return }   // loop the clip until the real file lands
+        if placeholder { seek(ms: 0); engPlay(); return }   // loop the clip until the real file lands
         // notice clip: loop live-style — NEVER finish/mark-watched/advance off a message video
-        if notice { player.seek(to: .zero); player.play(); return }
+        if notice {
+            if let n = native { n.seek(ms: 0); n.play() } else { player.seek(to: .zero); player.play() }
+            return
+        }
         // SIGNATURE-DURATION FALLBACK (AJ Oct 16): the waiting clips are exactly ~30s/~300s —
         // if detection missed, ending one must loop + enter placeholder mode, never "finish"
         if (29_000...31_000).contains(durMs) || (295_000...305_000).contains(durMs), !isLive, !request.offline {
-            seek(ms: 0); player.play()
+            seek(ms: 0); engPlay()
             placeholder = true
             startPlaceholderPoll()
             startPlaceholderStat()   // Dec 23: this path showed no %/speed
@@ -2444,6 +2528,20 @@ struct PlayerView: View {
             let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
             if probedDurMs - pos > 180_000 && !pastCredits {
                 if cutReopens < 2 { cutReopens += 1; playRemux(fromMs: pos) } else { failed = true }
+                return
+            }
+        }
+        // Same rule for the native engine: the file's real length is known from its header, so
+        // stopping minutes short of it is a dropped connection (or a cut-off download), not
+        // the end. Reopen the original at that spot; after two tries hand it to the remux
+        // (a download just shows the error — there is no server offline).
+        if let n = native, !isLive {
+            let d = n.snapshot().durMs
+            let pos = max(n.snapshot().posMs, posMs)
+            let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
+            if d > 0, d - pos > 180_000, !pastCredits {
+                if cutReopens < 2 { cutReopens += 1; openNative(fromMs: pos) }
+                else { nativeDidFail("stream ended early") }
                 return
             }
         }
@@ -2477,9 +2575,12 @@ struct PlayerView: View {
     func stop() {
         Platform.keepAwake(false)
         Platform.lockLandscape(false)
-        let pos = max(remuxBaseMs + Self.safeMs(player.currentTime().seconds), posMs)
+        let ns = native?.snapshot()
+        let pos = ns != nil ? ((ns?.loaded ?? false) ? max(ns?.posMs ?? 0, posMs) : posMs)
+                            : max(remuxBaseMs + Self.safeMs(player.currentTime().seconds), posMs)
         posMs = pos
-        if remuxed { if probedDurMs > 0 { durMs = probedDurMs } }
+        if let ns { if ns.durMs > 0 { durMs = ns.durMs } }
+        else if remuxed { if probedDurMs > 0 { durMs = probedDurMs } }
         else if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { durMs = Int(d * 1000) }
         if !isLive && !placeholder && !notice && !finishedHandled {
             if qualifiesWatched {
@@ -2513,6 +2614,7 @@ struct PlayerView: View {
         observers = []
         player.pause()
         player.replaceCurrentItem(with: nil)
+        nativeTeardown()
         session.homeStale += 1   // Home re-pulls + repaints the Continue row on return
     }
 }

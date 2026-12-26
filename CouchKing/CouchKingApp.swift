@@ -25,7 +25,15 @@ struct CouchKingApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Group {
+                if let test = NativeEngine.selfTestURL {
+                    // build-machine smoke test only (CK_NATIVE_SELFTEST in the environment):
+                    // straight into the player on a sample file — see PlayerView+Native
+                    PlayerView(request: NativeEngine.selfTestRequest(test))
+                } else {
+                    RootView()
+                }
+            }
                 .environmentObject(session)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
