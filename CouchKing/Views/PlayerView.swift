@@ -166,6 +166,7 @@ struct PlayerView: View {
     @State var nativeTimer: Timer?
     @State var nativeAudio: [NativeTrack] = []
     @State var nativeWaitTicks = 0
+    @State var nowPlaying = NowPlayingBridge()   // lock-screen card + buttons while the engine plays
     @State var selfTestTicks = 0
     @State var selfTestStep = 0
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
@@ -295,7 +296,7 @@ struct PlayerView: View {
         #if os(tvOS) || os(macOS)
         .sheet(isPresented: $showSubPanel) {
             SubtitlePanel(tracks: subTracks, index: $subIndex, onPick: { i in
-                pickSub(i); session.setPref("subLang", i < 0 ? "off" : "en")
+                userPickSub(i)
             })
         }
         #endif
@@ -748,9 +749,9 @@ struct PlayerView: View {
                 Divider().overlay(Theme.card2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        subRow("Off", on: subIndex < 0) { pickSub(-1); session.setPref("subLang", "off") }
+                        subRow("Off", on: subIndex < 0) { userPickSub(-1) }
                         ForEach(subTracks.indices, id: \.self) { i in
-                            subRow(subLabel(i), on: subIndex == i) { pickSub(i); session.setPref("subLang", "en") }
+                            subRow(subLabel(i), on: subIndex == i) { userPickSub(i) }
                         }
                     }
                 }
@@ -900,8 +901,7 @@ struct PlayerView: View {
                     Menu {
                         ForEach(audioOpts.indices, id: \.self) { i in
                             Button(audioOpts[i].displayName) {
-                                if let g = audioGroup { player.currentItem?.select(audioOpts[i], in: g) }
-                                flashLabel("Audio: \(audioOpts[i].displayName)")
+                                userPickAudio(i)
                             }
                         }
                     } label: { barLabel("Audio", "waveform") }
@@ -1122,8 +1122,7 @@ struct PlayerView: View {
             Menu {
                 ForEach(audioOpts.indices, id: \.self) { i in
                     Button(audioOpts[i].displayName) {
-                        if let g = audioGroup { player.currentItem?.select(audioOpts[i], in: g) }
-                        flashLabel("Audio: \(audioOpts[i].displayName)")
+                        userPickAudio(i)
                     }
                 }
             } label: { Label("Audio", systemImage: "waveform") }
@@ -1417,10 +1416,9 @@ struct PlayerView: View {
         Task {
             guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
             let opts = group.options
-            let want = session.pref("audioLang", "en")
-            let match = { (o: AVMediaSelectionOption, code: String) -> Bool in
-                (o.locale?.language.languageCode?.identifier ?? "").hasPrefix(code)
-            }
+            // a show this profile picked an audio language for opens in it; else the global pref
+            let want = Lang.canon(audioLangWanted)
+            let match = { (o: AVMediaSelectionOption, code: String) -> Bool in o.ckLang == code }
             var pick: AVMediaSelectionOption? = nil
             if want != "any" {
                 pick = opts.first { match($0, want) } ?? opts.first { match($0, "en") }
@@ -2069,9 +2067,13 @@ struct PlayerView: View {
         func isForced(_ s: [String: Any]) -> Bool {
             ((s["name"] as? String ?? "") + (s["lang"] as? String ?? "")).lowercased().contains("forced")
         }
-        let english = subs.filter { isEnglish($0) && !isForced($0) }
+        // a show whose remembered subtitle language isn't English keeps that language in the
+        // list too (and on top), so the memory has something to pick on every episode
+        let want = Lang.canon(subLangWanted)
+        let mine: (([String: Any]) -> Bool) = { want != "off" && want != "en" && !want.isEmpty && Self.subTrackLang($0) == want }
+        let english = subs.filter { (isEnglish($0) || mine($0)) && !isForced($0) }
         let pool = english.isEmpty ? subs.filter { !isForced($0) } : english
-        return Array(pool.sorted { score($0) > score($1) }.prefix(12))
+        return Array(pool.sorted { score($0) + (mine($0) ? 200 : 0) > score($1) + (mine($1) ? 200 : 0) }.prefix(12))
     }
 
     /// OpenSubtitles v3 extras (Android Ck.v3Subs): the default subtitle service Android
@@ -2106,12 +2108,12 @@ struct PlayerView: View {
         let fresh = extra.filter { !have.contains($0["url"] as? String ?? "") }
         if !fresh.isEmpty {
             subTracks = Array((subTracks + fresh).prefix(24))
-            if subIndex < 0, session.pref("subLang", "off") != "off", subTracks.count == fresh.count { pickSub(0) }
+            if subIndex < 0, subsWanted, subTracks.count == fresh.count { pickSub(defaultSubIndex()) }
         }
     }
 
     func loadSubtitles() async {
-        guard session.pref("subLang", "off") != "off", !placeholder, !isLive else { subIndex = -1; return }
+        guard subsWanted, !placeholder, !isLive else { subIndex = -1; return }
         if subTracks.isEmpty, !request.offline, let base = session.addonBase(), !isLive {
             // the addon attaches ranked subtitle files to each stream response — refetch the
             // stream list for this item and take this stream's list
@@ -2125,7 +2127,7 @@ struct PlayerView: View {
             }
         }
         guard !subTracks.isEmpty else { return }
-        pickSub(0)
+        pickSub(defaultSubIndex())
     }
 
     /// Apply a track live (Android applySubtitle): -1 = off; flashes the label.
@@ -2227,7 +2229,7 @@ struct PlayerView: View {
         guard !added.isEmpty else { return }
         subTracks = Array(rankSubtitles(subTracks + added).prefix(12))
         // nothing picked yet (no addon subs) → the best embedded track becomes the default
-        if subIndex < 0, session.pref("subLang", "off") != "off", !subTracks.isEmpty { pickSub(0) }
+        if subIndex < 0, subsWanted, !subTracks.isEmpty { pickSub(defaultSubIndex()) }
     }
 
     // MARK: placeholder hot-swap (IOS_CONTRACTS §5)
@@ -2337,7 +2339,7 @@ struct PlayerView: View {
         }
         Task {
             await probeMedia()
-            if subIndex < 0, !subTracks.isEmpty, session.pref("subLang", "off") != "off" { pickSub(0) }
+            if subIndex < 0, !subTracks.isEmpty, subsWanted { pickSub(defaultSubIndex()) }
         }
     }
 
@@ -2547,6 +2549,12 @@ struct PlayerView: View {
             }
         }
         finishEpisode()
+        // Listening with the phone locked / the app left (native engine): don't roll into the
+        // next episode unseen — leave Next-Up waiting for the return, same as the pop-out.
+        if nativeOn, nativeEngine?.inBackground == true, nextEp != nil {
+            showNextUp = true; controlsVisible = true
+            return
+        }
         // Popped out: the next episode opens as a new player screen, which can't re-enter PiP
         // from the background — so close the pop-out and leave Next-Up waiting for the return.
         if pip.active {

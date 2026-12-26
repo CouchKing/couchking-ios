@@ -88,17 +88,38 @@ extension PlayerView {
         nativeAudio = []
         posMs = fromMs; lastTickPos = fromMs
         if firstFrame { seeking = true }   // reopening mid-play: spinner until the picture is back
+        e.backgroundAudio = session.pref("nativeBgAudio", true)
+        nativeNowPlayingStart()
         e.setRate(rate)
         e.setScale(scaleMode)
         e.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
                         outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
         e.setSubDelay(ms: subOffsetMs)
-        e.open(url: playURL, startMs: fromMs, audioLang: session.pref("audioLang", "en"),
+        e.open(url: playURL, startMs: fromMs, audioLang: audioLangWanted,
                headers: request.offline ? [:] : ["X-CK-Device": API.deviceId, "X-CK-Model": API.deviceModel])
         nativeTimer?.invalidate()
         nativeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
             Task { @MainActor in nativeTick() }
         }
+    }
+
+    /// The lock-screen / Control Center card for what the engine is playing, and its buttons
+    /// (play, pause, skip by the profile's seek step, drag the bar) — they drive the same
+    /// transport the on-screen controls do.
+    func nativeNowPlayingStart() {
+        var sub = ""
+        if let s = request.season, let e = request.episode { sub = "Season \(s) · Episode \(e)" }
+        nowPlaying.onPlay = { if engPaused { togglePlay() } }
+        nowPlaying.onPause = { if !engPaused { togglePlay() } }
+        nowPlaying.onToggle = { togglePlay() }
+        nowPlaying.onSkip = { dir in remoteSeek(dir) }
+        nowPlaying.onSeek = { ms in
+            guard nativeOn, !placeholder, !notice else { return }
+            epTouched = true
+            seek(ms: ms)
+        }
+        nowPlaying.start(title: request.meta.name, subtitle: sub, artwork: request.meta.poster,
+                         skipSecs: session.pref("seekStep", 10))
     }
 
     /// Four times a second while the engine plays: failures, tracks, look, then the same
@@ -121,6 +142,7 @@ extension PlayerView {
         n.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
                         outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
         tick(s.posMs)
+        nowPlaying.update(posMs: s.posMs, durMs: s.durMs, playing: s.started && !s.paused && !s.eof, rate: rate)
         selfTestReport("playing")
         if n.takeEnded() { onEnded() }
     }
@@ -130,6 +152,7 @@ extension PlayerView {
     func nativeDidFail(_ why: String) {
         nativeFailed = true
         let at = max(posMs, 0)
+        nowPlaying.stop()
         nativeTimer?.invalidate(); nativeTimer = nil
         nativeEngine?.shutdown()
         nativeEngine = nil; nativeOn = false
@@ -147,12 +170,13 @@ extension PlayerView {
         playRemux(fromMs: at)
         Task {
             await probeMedia()
-            if subIndex < 0, !subTracks.isEmpty, session.pref("subLang", "off") != "off" { pickSub(0) }
+            if subIndex < 0, !subTracks.isEmpty, subsWanted { pickSub(defaultSubIndex()) }
         }
     }
 
     /// Stop the engine's current file (episode change / fallback) but keep it warm.
     func nativeStandDown() {
+        nowPlaying.stop()
         nativeTimer?.invalidate(); nativeTimer = nil
         if nativeOn { nativeEngine?.stopFile() }
         nativeOn = false
@@ -161,6 +185,9 @@ extension PlayerView {
 
     /// Player closing: the engine goes away entirely.
     func nativeTeardown() {
+        nowPlaying.stop()
+        nowPlaying.onPlay = nil; nowPlaying.onPause = nil; nowPlaying.onToggle = nil
+        nowPlaying.onSkip = nil; nowPlaying.onSeek = nil
         nativeTimer?.invalidate(); nativeTimer = nil
         nativeEngine?.shutdown()
         nativeEngine = nil
@@ -199,12 +226,15 @@ extension PlayerView {
         }
         // nothing picked yet and subtitles are wanted → the best track becomes the default
         if subIndex < 0, !subTracks.isEmpty, !placeholder, !notice,
-           session.pref("subLang", "off") != "off" { pickSub(0) }
+           subsWanted { pickSub(defaultSubIndex()) }
+        else { upgradeSubToRemembered() }
     }
 
     var nativeAudioSelected: Int { nativeAudio.first(where: { $0.selected })?.id ?? -1 }
 
     func pickNativeAudio(_ t: NativeTrack) {
+        // watching a series: this show now opens in this audio language (selfTest has no show)
+        if let k = showKey, !Lang.canon(t.lang).isEmpty { session.setShowAV(k, audio: Lang.canon(t.lang)) }
         native?.selectAudio(t.id)
         flashLabel("Audio: \(t.audioLabel)")
     }

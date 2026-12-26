@@ -203,6 +203,11 @@ enum StateMerge {
         }
         out["ratings"] = ratings
 
+        // per-show audio / subtitle memory: the more recent choice wins per show
+        if let av = showAVUnion(a["showAV"] as? [String: Any], b["showAV"] as? [String: Any]) {
+            out["showAV"] = av
+        }
+
         // anything neither side types (future keys) rides along, remote copy preferred
         for src in [b, a] {
             for (k, v) in src where out[k] == nil { out[k] = v }

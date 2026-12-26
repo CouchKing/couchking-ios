@@ -354,10 +354,10 @@ extension PlayerView {
                     .padding(.bottom, TV.dp(8))
                 ScrollView {
                     VStack(alignment: .leading, spacing: TV.dp(2)) {
-                        tvCaptionRow("Off", on: subIndex < 0) { pickSub(-1) }
+                        tvCaptionRow("Off", on: subIndex < 0) { userPickSub(-1, global: false) }
                         ForEach(subTracks.indices, id: \.self) { i in
                             let t = subTracks[i]
-                            tvCaptionRow(t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { pickSub(i) }
+                            tvCaptionRow(t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
                         }
                     }
                 }
@@ -392,7 +392,7 @@ extension PlayerView {
     private var tvAudioSheet: some View {
         TVPickSheet(title: "Audio", options: audioOpts.indices.map { i in
             (audioOpts[i].displayName, player.currentItem?.currentMediaSelection.selectedMediaOption(in: audioGroup!) == audioOpts[i], {
-                if let g = audioGroup { player.currentItem?.select(audioOpts[i], in: g) }
+                userPickAudio(i, flash: false)
                 audioMenu = false; showControls()
             })
         })

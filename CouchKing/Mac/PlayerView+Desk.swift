@@ -223,10 +223,10 @@ extension PlayerView {
     private var deskSubPanel: some View {
         HStack { Spacer()
             DeskMenuCard(title: "Subtitles", width: 280, rightEdge: true) {
-                DeskMenuItem(text: "Subtitles off", on: subIndex < 0) { pickSub(-1) }
+                DeskMenuItem(text: "Subtitles off", on: subIndex < 0) { userPickSub(-1, global: false) }
                 ForEach(subTracks.indices, id: \.self) { i in
                     let t = subTracks[i]
-                    DeskMenuItem(text: t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { pickSub(i) }
+                    DeskMenuItem(text: t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
                 }
             }
         }

@@ -1,5 +1,6 @@
 import Foundation
 #if os(iOS)
+import AVFoundation
 import UIKit
 import SwiftUI
 #endif
@@ -184,6 +185,12 @@ final class NativeEngine {
     private var tracksStore: [NativeTrack] = []
     private var notes: [NSObjectProtocol] = []
     private var wasPlayingInBackground = false
+    private var interruptedWhilePlaying = false
+    /// The app is off screen (locked / home / another app). No picture work is allowed there.
+    private(set) var inBackground = false
+    /// Keep the sound going with the phone locked or the app left (the picture is dropped
+    /// and comes back on return). Off = the old behaviour: leaving pauses.
+    var backgroundAudio = true
     private var lastScale = ""
     private var lastStyle = ""
     private var lastDelay = 0
@@ -234,20 +241,57 @@ final class NativeEngine {
             Unmanaged<NativeWaker>.fromOpaque(ctx).takeUnretainedValue().wake()
         }, Unmanaged.passUnretained(waker).toOpaque())
 
-        // No GPU work is allowed in the background: drop the picture and pause on the way
-        // out, bring the picture back (and carry on if it was playing) on the way in.
+        // No GPU work is allowed in the background: the picture is dropped on the way out
+        // and brought back on the way in. The SOUND carries on (screen locked / app left),
+        // like any music or podcast app — unless `backgroundAudio` is off, in which case
+        // leaving pauses and coming back carries on, as it always did.
+        inBackground = UIApplication.shared.applicationState == .background
         let nc = NotificationCenter.default
         notes.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, let h = self.mpv else { return }
-            self.wasPlayingInBackground = !self.snapshot().paused && self.snapshot().loaded
-            mpv_set_property_string(h, "pause", "yes")
+            self.inBackground = true
+            if self.backgroundAudio {
+                self.wasPlayingInBackground = false
+            } else {
+                self.wasPlayingInBackground = !self.snapshot().paused && self.snapshot().loaded
+                mpv_set_property_string(h, "pause", "yes")
+            }
             mpv_set_property_string(h, "vid", "no")
         })
         notes.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, let h = self.mpv else { return }
+            self.inBackground = false
             mpv_set_property_string(h, "vid", "auto")
             if self.wasPlayingInBackground { mpv_set_property_string(h, "pause", "no") }
             self.wasPlayingInBackground = false
+        })
+        // A phone call / alarm / Siri takes the speaker: pause, and carry on afterwards when
+        // the system says that is what the person expects.
+        notes.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let h = self.mpv,
+                  let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if kind == .began {
+                // "you were suspended a while ago" is not a real interruption — nothing to pause
+                if n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt == AVAudioSession.InterruptionReason.appWasSuspended.rawValue { return }
+                let s = self.snapshot()
+                self.interruptedWhilePlaying = s.loaded && !s.paused
+                mpv_set_property_string(h, "pause", "yes")
+            } else {
+                let opts = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if self.interruptedWhilePlaying, opts.contains(.shouldResume) {
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    mpv_set_property_string(h, "pause", "no")
+                }
+                self.interruptedWhilePlaying = false
+            }
+        })
+        // Headphones unplugged / Bluetooth gone: pause instead of blaring out of the speaker.
+        notes.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let h = self.mpv,
+                  let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            mpv_set_property_string(h, "pause", "yes")
         })
     }
 
@@ -267,12 +311,12 @@ final class NativeEngine {
         NativeEngine.markOpening(true)
         let target = url.isFileURL ? url.path : url.absoluteString
         mpv_set_property_string(h, "start", startMs > 1000 ? String(format: "%.3f", Double(startMs) / 1000) : "none")
-        let langs: [String: String] = ["en": "en,eng", "es": "es,spa", "fr": "fr,fre,fra", "de": "de,ger,deu",
-                                       "it": "it,ita", "pt": "pt,por", "ja": "ja,jpn"]
-        mpv_set_property_string(h, "alang", langs[audioLang] ?? "")
+        mpv_set_property_string(h, "alang", Lang.variants(audioLang))   // "en" → "en,eng"; "any" → none
         mpv_set_property_string(h, "aid", "auto")
         mpv_set_property_string(h, "sid", "no")
-        mpv_set_property_string(h, "vid", "auto")
+        // opened while off screen (a dropped stream picked back up with the phone locked):
+        // sound only — the picture comes back with the app
+        mpv_set_property_string(h, "vid", inBackground ? "no" : "auto")
         if !url.isFileURL {
             let hs = headers.map { "\($0.key): \($0.value)" }.joined(separator: ",")
             mpv_set_property_string(h, "http-header-fields", hs)
@@ -537,6 +581,8 @@ final class NativeEngine {
     static let selfTestURL: URL? = nil
     static func resetTrip() {}
     let ready = false
+    let inBackground = false
+    var backgroundAudio = false
     func open(url: URL, startMs: Int, audioLang: String, headers: [String: String] = [:]) {}
     func play() {}
     func pause() {}

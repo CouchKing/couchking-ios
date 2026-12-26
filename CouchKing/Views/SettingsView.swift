@@ -389,6 +389,14 @@ struct PlayerSettingsView: View {
                         session.setPref("nativePlayer", !nativeOn)
                         if !nativeOn { NativeEngine.resetTrip() }
                     }
+                    // sound carries on with the phone locked / the app left (new engine only —
+                    // the standard player pops out into a small window instead)
+                    if nativeOn {
+                        let bg: Bool = session.pref("nativeBgAudio", true)
+                        SettingRow(label: "Keep playing when locked", value: bg ? "On" : "Off") {
+                            session.setPref("nativeBgAudio", !bg)
+                        }
+                    }
                 }
             }
         }

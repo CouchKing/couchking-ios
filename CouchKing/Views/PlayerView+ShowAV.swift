@@ -1,0 +1,80 @@
+import SwiftUI
+import AVKit
+
+// PlayerView ↔ the per-show audio / subtitle memory (Core/ShowAV.swift).
+extension PlayerView {
+    /// The series this episode belongs to — nil for movies, Live TV and anything without an
+    /// episode number (those follow the global default).
+    var showKey: String? {
+        guard !isLive, request.season != nil, request.episode != nil, !request.meta.id.isEmpty else { return nil }
+        return request.meta.id
+    }
+
+    /// Audio language to open in: this show's remembered pick, else the Settings default.
+    var audioLangWanted: String {
+        if let k = showKey, let a = session.showAV(k).audio { return a }
+        return session.pref("audioLang", "en")
+    }
+
+    /// "off", or the subtitle language to turn on: this show's remembered pick, else the
+    /// Settings default.
+    var subLangWanted: String {
+        if let k = showKey, let s = session.showAV(k).sub { return s }
+        return session.pref("subLang", "off")
+    }
+    var subsWanted: Bool { subLangWanted != "off" }
+
+    /// A subtitle track's language as a short code ("" unknown).
+    static func subTrackLang(_ t: [String: Any]) -> String {
+        let l = Lang.canon(t["lang"] as? String ?? "")
+        if !l.isEmpty { return l }
+        return (t["name"] as? String ?? "").lowercased().contains("english") ? "en" : ""
+    }
+
+    /// The track that comes on by itself: the best one in the wanted language, else the top
+    /// of the ranked list (what always came on before).
+    func defaultSubIndex() -> Int {
+        let want = Lang.canon(subLangWanted)
+        if !want.isEmpty, want != "off", let i = subTracks.firstIndex(where: { Self.subTrackLang($0) == want }) { return i }
+        return 0
+    }
+
+    /// A track in this show's remembered language turned up after another one was already
+    /// switched on by default (the file's own tracks are read a moment after the downloaded
+    /// ones) → move to it. Only ever acts on a show with a remembered language.
+    func upgradeSubToRemembered() {
+        guard let k = showKey, let s = session.showAV(k).sub, s != "off",
+              subIndex >= 0, subIndex < subTracks.count, !placeholder, !notice else { return }
+        let want = Lang.canon(s)
+        guard !want.isEmpty, Self.subTrackLang(subTracks[subIndex]) != want,
+              let i = subTracks.firstIndex(where: { Self.subTrackLang($0) == want }) else { return }
+        pickSub(i)
+    }
+
+    /// The viewer chose a subtitle track (or Off). In a series the choice is remembered for
+    /// that show; otherwise it becomes the global default where the platform always did that
+    /// (`global`).
+    func userPickSub(_ i: Int, global: Bool = true) {
+        pickSub(i)
+        if let k = showKey {
+            var lang = "off"
+            if i >= 0, i < subTracks.count {
+                lang = Self.subTrackLang(subTracks[i])
+                if lang.isEmpty { lang = "en" }   // an unlabelled track still means "subtitles on"
+            }
+            session.setShowAV(k, sub: lang)
+        } else if global {
+            session.setPref("subLang", i < 0 ? "off" : "en")
+        }
+    }
+
+    /// The viewer chose an audio track on the AVPlayer path. In a series the language is
+    /// remembered for that show.
+    func userPickAudio(_ i: Int, flash: Bool = true) {
+        guard i >= 0, i < audioOpts.count else { return }
+        let o = audioOpts[i]
+        if let g = audioGroup { player.currentItem?.select(o, in: g) }
+        if flash { flashLabel("Audio: \(o.displayName)") }
+        if let k = showKey, !o.ckLang.isEmpty { session.setShowAV(k, audio: o.ckLang) }
+    }
+}
