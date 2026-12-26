@@ -50,6 +50,8 @@ struct PlayerView: View {
     @State var finishedHandled = false
     // ---- "Are you still watching?" — 2 input-less auto-advances arm the modal ----
     @State var epTouched = false
+    @State var epOpenedAt = Date()    // when this episode started in this sitting (idle-episode rule)
+    @State var cutReopens = 0         // reopens after the stream ended short of the real end
     @State var showStillWatching = false
     @State var showReport = false
     @State var timeObserver: Any?
@@ -2393,6 +2395,7 @@ struct PlayerView: View {
     /// Swap the loaded episode without opening a new player screen (Android = same activity,
     /// new media). Tears the current session down, resets per-episode state, reopens.
     func reloadInPlace(_ r: PlayRequest) async {
+        epOpenedAt = Date(); cutReopens = 0
         // save where we were leaving before we drop the old item — never a message clip's clock
         if !isLive && !placeholder && !notice && durMs > 0 {
             savePos(posMs, durMs, push: true)
@@ -2430,6 +2433,20 @@ struct PlayerView: View {
             startPlaceholderStat()   // Dec 23: this path showed no %/speed
             return
         }
+        // CUT STREAM ≠ END OF EPISODE (AJ Dec 26 "Are you still watching" out of nowhere): when
+        // the source drops mid-file the remux playlist simply ends, and that used to count as
+        // the episode finishing → marked watched → auto-advance → an "untouched" episode toward
+        // the still-watching prompt. Ending more than 3 minutes short of the true length (and
+        // not past the credits mark) is a broken stream: pick the same episode back up where it
+        // stopped; after two tries show the normal error instead of skipping ahead.
+        if remuxed, !isLive, !request.offline, probedDurMs > 0 {
+            let pos = max(remuxBaseMs + Self.safeMs(player.currentTime().seconds), posMs)
+            let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
+            if probedDurMs - pos > 180_000 && !pastCredits {
+                if cutReopens < 2 { cutReopens += 1; playRemux(fromMs: pos) } else { failed = true }
+                return
+            }
+        }
         finishEpisode()
         // Popped out: the next episode opens as a new player screen, which can't re-enter PiP
         // from the background — so close the pop-out and leave Next-Up waiting for the return.
@@ -2441,7 +2458,10 @@ struct PlayerView: View {
         guard !isLive, session.pref("autoplayNext", true), request.season != nil,
               let ep = nextEp else { close(); return }
         // 2 consecutive fully-input-less auto-advances → ask before rolling a third
-        let idle = epTouched ? 0 : request.idleEps + 1
+        // …and only an episode that really ran in this sitting (10+ minutes on screen) counts;
+        // a short hop to the end neither adds to nor clears the tally
+        let ranHere = Date().timeIntervalSince(epOpenedAt) >= 600
+        let idle = epTouched ? 0 : request.idleEps + (ranHere ? 1 : 0)
         if idle >= 2 {
             showNextUp = false
             showStillWatching = true
