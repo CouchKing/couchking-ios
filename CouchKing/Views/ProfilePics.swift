@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -14,29 +15,122 @@ import PhotosUI
 // profile, so every device draws the same face.
 
 /// Draws a `pic` value filling its frame. Nothing is drawn when it can't be read, so whatever
-/// sits underneath (the letter on its colour) stays visible.
+/// sits underneath (the letter on its colour) stays visible. A picture with see-through areas
+/// (a character cut-out) gets a soft top-to-bottom gradient in its own main colour behind it, so
+/// nobody has to know which pictures are transparent or pick a colour for them.
 struct ProfilePic: View {
     let src: String
+    @State private var got: (String, PicLoaded)?
     var body: some View {
-        if src.hasPrefix("data:") {
-            if let img = ProfilePic.decode(src) { img.resizable().scaledToFill() }
-        } else if let u = URL(string: src) {
-            AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
-        }
+        let p = got?.0 == src ? got?.1 : PicStore.cached(src)
+        Color.clear
+            .overlay {
+                if let p {
+                    ZStack {
+                        if let top = p.top, let bot = p.bot {
+                            LinearGradient(colors: [top, bot], startPoint: .top, endPoint: .bottom)
+                        }
+                        Image(decorative: p.image, scale: 1).resizable().scaledToFill()
+                    }
+                }
+            }
+            .task(id: src) {
+                if let p = await PicStore.load(src) { got = (src, p) }
+            }
     }
-    static func decode(_ s: String) -> Image? {
-        guard let comma = s.firstIndex(of: ","),
-              let d = Data(base64Encoded: String(s[s.index(after: comma)...]), options: .ignoreUnknownCharacters)
-        else { return nil }
-        #if canImport(UIKit)
-        guard let ui = UIImage(data: d) else { return nil }
-        return Image(uiImage: ui)
-        #elseif canImport(AppKit)
-        guard let ns = NSImage(data: d) else { return nil }
-        return Image(nsImage: ns)
-        #else
-        return nil
-        #endif
+}
+
+/// A decoded picture and, when it has see-through areas, the two ends of its backdrop gradient.
+struct PicLoaded: @unchecked Sendable {
+    let image: CGImage
+    let top: Color?, bot: Color?
+}
+
+/// Loads, shrinks and keeps profile pictures (memory only; URLSession's own cache holds the bytes).
+enum PicStore {
+    private final class Box { let v: PicLoaded; init(_ v: PicLoaded) { self.v = v } }
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>(); c.countLimit = 400; return c
+    }()
+
+    static func cached(_ src: String) -> PicLoaded? { cache.object(forKey: src as NSString)?.v }
+
+    static func load(_ src: String) async -> PicLoaded? {
+        if let c = cached(src) { return c }
+        var data: Data?
+        if src.hasPrefix("data:") {
+            if let comma = src.firstIndex(of: ",") {
+                data = Data(base64Encoded: String(src[src.index(after: comma)...]), options: .ignoreUnknownCharacters)
+            }
+        } else if let u = URL(string: src) {
+            // NO Referer header — fan-wiki image hosts (static.wikia.nocookie.net) answer 404 to
+            // any request that carries one. URLSession never adds a Referer by itself and none
+            // is set here; keep it that way. The agent names the app: Wikimedia refuses blank
+            // or stock agents.
+            var req = URLRequest(url: u)
+            req.timeoutInterval = 20
+            req.setValue("CouchKing/2.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            if let r = try? await URLSession.shared.data(for: req),
+               ((r.1 as? HTTPURLResponse)?.statusCode ?? 200) == 200 { data = r.0 }
+        }
+        guard let data, let p = decode(data) else { return nil }
+        cache.setObject(Box(p), forKey: src as NSString)
+        return p
+    }
+
+    /// Decode at avatar size (≤ 360 px, upright) and work out the backdrop.
+    private static func decode(_ data: Data) -> PicLoaded? {
+        guard let srcRef = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: 360]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(srcRef, 0, opts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(srcRef, 0, nil) else { return nil }
+        let t = tint(cg)
+        return PicLoaded(image: cg, top: t?.0, bot: t?.1)
+    }
+
+    /// SEE-THROUGH pictures (Android picTint): shrink to 16×16; when at least ~5% of it is clear,
+    /// average the solid pixels, keep that hue (grey / white art → the app's purple), hold the
+    /// saturation between 0.35 and 0.6, and return a lighter top (0.62) and a darker bottom (0.26).
+    /// Opaque pictures cover any backdrop, so they get none.
+    static func tint(_ cg: CGImage) -> (Color, Color)? {
+        switch cg.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return nil
+        default: break
+        }
+        guard let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        guard let raw = ctx.data else { return nil }
+        let px = raw.bindMemory(to: UInt8.self, capacity: 16 * 16 * 4)
+        var clear = 0, n = 0
+        var r = 0.0, g = 0.0, b = 0.0
+        for i in 0..<256 {
+            let a = Double(px[i * 4 + 3])
+            if a < 40 { clear += 1 }
+            else if a > 200 {   // stored premultiplied — divide the alpha back out
+                n += 1
+                r += Double(px[i * 4]) * 255 / a; g += Double(px[i * 4 + 1]) * 255 / a; b += Double(px[i * 4 + 2]) * 255 / a
+            }
+        }
+        guard clear >= 13, n > 0 else { return nil }   // under ~5% transparent = a normal photo
+        let rf = min(1, r / Double(n) / 255), gf = min(1, g / Double(n) / 255), bf = min(1, b / Double(n) / 255)
+        let mx = max(rf, gf, bf), mn = min(rf, gf, bf), d = mx - mn
+        var h = 0.0   // degrees
+        if d > 0 {
+            if mx == rf { h = 60 * ((gf - bf) / d).truncatingRemainder(dividingBy: 6) }
+            else if mx == gf { h = 60 * ((bf - rf) / d + 2) }
+            else { h = 60 * ((rf - gf) / d + 4) }
+            if h < 0 { h += 360 }
+        }
+        var sat = mx == 0 ? 0 : d / mx
+        if sat < 0.12 { h = 255; sat = 0.35 }   // grey / white art → the app's purple
+        sat = min(0.6, max(0.35, sat))
+        return (Color(hue: h / 360, saturation: sat, brightness: 0.62),
+                Color(hue: h / 360, saturation: sat, brightness: 0.26))
     }
 }
 
@@ -65,6 +159,12 @@ struct ProfilePicChooser: View {
     @State private var searching = false
     @State private var photoError = ""
     @State private var rows: [ArtRow] = ProfilePicChooser.shelf.map { ArtRow(title: $0.0, items: []) }
+    @State private var charRows: [ArtRow] = []
+
+    /// CHARACTERS FIRST: server-built portrait rows (/tvapp/picrows.json) lead, in this order;
+    /// the poster and actor rows follow.
+    static let charTitles = ["Movie characters", "Superheroes", "TV characters", "Cartoons",
+                             "Animated movie characters", "Anime characters", "Game characters"]
 
     /// Row title → TMDB path (the website's list, in its order).
     static let shelf: [(String, String)] = [
@@ -73,8 +173,8 @@ struct ProfilePicChooser: View {
         ("Movies", "trending/movie/week"),
         ("Anime", "discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
         ("Anime movies", "discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
-        ("Superheroes", "discover/movie?with_keywords=9715&sort_by=popularity.desc"),
-        ("Cartoons", "discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc"),
+        ("Superhero movies", "discover/movie?with_keywords=9715&sort_by=popularity.desc"),
+        ("Cartoon shows", "discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc"),
         ("Kids & family", "discover/tv?with_genres=10762&sort_by=popularity.desc&with_original_language=en"),
         ("Animated movies", "discover/movie?with_genres=16&sort_by=popularity.desc&with_original_language=en&certification_country=US&certification.lte=PG"),
         ("Comedy", "discover/tv?with_genres=35&with_original_language=en&sort_by=vote_count.desc"),
@@ -103,11 +203,15 @@ struct ProfilePicChooser: View {
                         .background(Theme.card2, in: RoundedRectangle(cornerRadius: 10))
                     if searching { ProgressView() }
                 }
+                Text("Want a different picture? Search a name — like Jack Sparrow or Goku — to see more pictures of them.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !searched.isEmpty && !searching && chars.isEmpty && found.isEmpty {
                     Text("Nothing found for \u{201C}\(searched)\u{201D}").font(.footnote).foregroundStyle(.secondary)
                 }
                 strip("Characters", chars)
                 strip("Shows, movies & people", found)
+                ForEach(charRows) { r in strip(r.title, r.items) }
                 ForEach(rows) { r in strip(r.title, r.items) }
             }
             .padding(16)
@@ -119,6 +223,7 @@ struct ProfilePicChooser: View {
             guard let item else { return }
             Task { await usePhoto(item) }
         }
+        .task { await loadChars() }
         .task { await loadRows() }
     }
 
@@ -131,9 +236,8 @@ struct ProfilePicChooser: View {
                     LazyHStack(spacing: 10) {
                         ForEach(items) { it in
                             Button { pic = it.u; dismiss() } label: {
-                                AsyncImage(url: URL(string: it.u)) { img in img.resizable().scaledToFill() }
-                                    placeholder: { Theme.card2 }
-                                    .frame(width: 68, height: 68).clipShape(Circle())
+                                ProfilePic(src: it.u)
+                                    .frame(width: 68, height: 68).background(Theme.card2).clipShape(Circle())
                                     .overlay(Circle().stroke(.white, lineWidth: it.u == pic ? 2.5 : 0))
                             }
                             .buttonStyle(.plain)
@@ -163,6 +267,26 @@ struct ProfilePicChooser: View {
         }
         pic = "data:image/jpeg;base64," + jpg.base64EncodedString()
         dismiss()
+    }
+
+    /// The character rows, in `charTitles` order; a row the server didn't send is left out.
+    private func loadChars() async {
+        guard let j = try? await API.json("/tvapp/picrows.json"),
+              let rs = j["rows"] as? [[String: Any]] else { return }
+        var got: [String: [ArtPick]] = [:]
+        for r in rs {
+            guard let title = r["title"] as? String else { continue }
+            var seen = Set<String>(), out: [ArtPick] = []
+            for x in r["items"] as? [[String: Any]] ?? [] {
+                guard let u = x["img"] as? String, u.hasPrefix("http"), seen.insert(u).inserted else { continue }
+                out.append(ArtPick(n: x["n"] as? String ?? "", u: u))
+            }
+            got[title] = out
+        }
+        charRows = ProfilePicChooser.charTitles.compactMap { t in
+            guard let items = got[t], !items.isEmpty else { return nil }
+            return ArtRow(title: t, items: items)
+        }
     }
 
     private func loadRows() async {
