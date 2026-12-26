@@ -111,6 +111,7 @@ struct OnNowRow: Identifiable {
 /// A game: status pill (LIVE / HALFTIME / BREAK / FINAL, or the start time) + clock, both teams
 /// with their scores, and the channel it's on.
 struct OnNowGameCard: View {
+    @EnvironmentObject var session: Session
     let game: LiveGame
     let live: Bool
     let reminder: Bool
@@ -154,7 +155,7 @@ struct OnNowGameCard: View {
                         }
                         Text(t.n.isEmpty ? t.a : t.n).font(.system(size: 14)).lineLimit(1)
                         Spacer(minLength: 4)
-                        if live && !t.sc.isEmpty {
+                        if live && !t.sc.isEmpty && session.pref("liveScores", true) {
                             Text(t.sc).font(.system(size: 18, weight: .bold)).monospacedDigit()
                         }
                     }

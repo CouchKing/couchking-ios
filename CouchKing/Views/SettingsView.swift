@@ -110,6 +110,7 @@ struct SettingsView: View {
             if session.liveTvOn && session.canStream {
                 Section {
                     SettingSwitch(label: "Sports", key: "guideSports", def: true)
+                    SettingSwitch(label: "Live scores on games", key: "liveScores", def: true)
                 } header: { Text("LIVE TV & SPORTS") } footer: {
                     Text("Games, scores and sports channels. Turn off to hide them everywhere in Live TV.")
                 }

@@ -605,7 +605,20 @@ struct TVEpisodeDrawer: View {
                                     .frame(width: TV.dp(128), height: TV.dp(72))
                                     .blur(radius: (!session.isWatched(ep.id) && session.pref("blurUnwatched", false)) ? 8 : 0)
                                     .clipped()
+                                    .overlay(alignment: .bottomLeading) {
+                                        if session.isWatched(ep.id) {
+                                            Rectangle().fill(TV.rgb(0x9F86FF)).frame(height: TV.dp(3))
+                                        }
+                                    }
                                     .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
+                                    .overlay(alignment: .topTrailing) {
+                                        if session.isWatched(ep.id) {
+                                            Text("✓").font(.system(size: TV.sp(11), weight: .bold)).foregroundStyle(.white)
+                                                .padding(.horizontal, TV.dp(5)).padding(.vertical, TV.dp(1))
+                                                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: TV.dp(9)))
+                                                .padding(TV.dp(4))
+                                        }
+                                    }
                                 Text(label(ep)).font(.system(size: TV.sp(15)))
                                     .foregroundStyle(ep.id == currentId ? TV.rgb(0x9F86FF) : .white).lineLimit(3)
                                 Spacer(minLength: 0)

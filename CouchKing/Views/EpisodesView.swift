@@ -170,7 +170,8 @@ struct EpisodeRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("S\(ep.season) E\(ep.episode) · \(ep.name)").font(.subheadline.weight(.semibold)).lineLimit(2)
                         .foregroundStyle(current ? Theme.accent : .primary)
-                    if let o = ep.overview, !o.isEmpty {
+                    // blur-unwatched also holds back the write-up — it spoils as much as the still
+                    if let o = ep.overview, !o.isEmpty, watched || !session.pref("blurUnwatched", false) {
                         Text(o).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
                     }
                     if !ep.airDate.isEmpty {

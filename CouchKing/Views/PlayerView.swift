@@ -2620,6 +2620,13 @@ struct EpisodePanel: View {
     let onPick: (Episode) -> Void
     @State private var season = 0
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).filter { $0 > 0 }.sorted() }
+    /// Resume fraction from the synced positions map ("pos|dur|ts"), as the title page does.
+    private func panelProgress(_ id: String) -> Double {
+        guard let s = (session.pstate()["positions"] as? [String: Any])?[id] as? String else { return 0 }
+        let p = s.split(separator: "|")
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return 0 }
+        return min(1, pos / dur)
+    }
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
@@ -2643,7 +2650,34 @@ struct EpisodePanel: View {
                                         .frame(width: 150, height: 84)
                                         .blur(radius: (!session.isWatched(ep.id) && session.pref("blurUnwatched", false)) ? 8 : 0)
                                         .clipped()
+                                        // same marks as the title page's episode list: full bar
+                                        // + ✓ when watched, a part bar when started
+                                        .overlay(alignment: .bottomLeading) {
+                                            let w = session.isWatched(ep.id), pr = panelProgress(ep.id)
+                                            if w || pr > 0.01 {
+                                                ZStack(alignment: .leading) {
+                                                    Rectangle().fill(.black.opacity(0.5)).frame(width: 150, height: 3)
+                                                    Rectangle().fill(Theme.accent).frame(width: 150 * (w ? 1 : pr), height: 3)
+                                                }
+                                            }
+                                        }
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .overlay(alignment: .topTrailing) {
+                                            if session.isWatched(ep.id) {
+                                                Text("✓").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 9))
+                                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.gold, lineWidth: 1))
+                                                    .padding(5)
+                                            }
+                                        }
+                                        .overlay(alignment: .topLeading) {
+                                            if ep.id == currentId {
+                                                Text("▶ Playing").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                                    .background(Theme.accent, in: Capsule()).padding(5)
+                                            }
+                                        }
                                         .overlay(RoundedRectangle(cornerRadius: 8)
                                             .stroke(Theme.accent, lineWidth: ep.id == currentId ? 2 : 0))
                                         Text("E\(ep.episode) · \(ep.name)").font(.caption).lineLimit(1)
