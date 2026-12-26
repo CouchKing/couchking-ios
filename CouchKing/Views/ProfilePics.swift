@@ -62,7 +62,9 @@ enum PicStore {
             if let comma = src.firstIndex(of: ",") {
                 data = Data(base64Encoded: String(src[src.index(after: comma)...]), options: .ignoreUnknownCharacters)
             }
-        } else if let u = URL(string: src) {
+        // fan-wiki pictures: ask for the TOP crop, not the "smart" one, so heads stay inside the
+        // circle. Only the address that is fetched changes — the stored `pic` is left as it is.
+        } else if let u = URL(string: src.replacingOccurrences(of: "/smart/width/", with: "/top-crop/width/")) {
             // NO Referer header — fan-wiki image hosts (static.wikia.nocookie.net) answer 404 to
             // any request that carries one. URLSession never adds a Referer by itself and none
             // is set here; keep it that way. The agent names the app: Wikimedia refuses blank
