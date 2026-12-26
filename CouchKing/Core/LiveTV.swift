@@ -152,7 +152,7 @@ struct LiveGame: Identifiable, Hashable {
         let tm = o["tm"] as? [[String: Any]] ?? []
         teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: LiveGame.text($0["sc"]),
                                      logo: $0["logo"] as? String ?? "",
-                                     to: ($0["to"] as? Int) ?? ($0["to"] as? String).flatMap { Int($0) } ?? -1) }
+                                     to: LiveGame.count($0["to"])) }
         st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let sc = tm.map { ($0["a"] as? String ?? "", LiveGame.text($0["sc"])) }
         if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {
@@ -168,6 +168,12 @@ struct LiveGame: Identifiable, Hashable {
         if let s = v as? String { return s }
         if let n = v as? Int { return String(n) }
         return ""
+    }
+    /// A small count that may be missing (-1), a number or a numeric string.
+    static func count(_ v: Any?) -> Int {
+        if let n = v as? Int { return n }
+        if let s = v as? String, let n = Int(s) { return n }
+        return -1
     }
     /// The status line period-first: ESPN "7:17 - 2nd" → "2nd 7:17"; anything else as sent.
     var periodClock: String {
@@ -393,13 +399,14 @@ enum LiveTV {
 
     /// GET /tvapp/notif-feed — the set of game ids this profile currently has a reminder on.
     @MainActor
-    static func reminders(_ session: Session) async -> Set<String> {
+    /// nil = the request failed (keep whatever is showing).
+    static func reminders(_ session: Session) async -> Set<String>? {
         let e = session.email, t = session.token
-        guard !e.isEmpty, !t.isEmpty else { return [] }
+        guard !e.isEmpty, !t.isEmpty else { return nil }
         let pid = profile(session).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let ee = e.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? e
-        guard let r = try? await API.json("/tvapp/notif-feed?e=\(ee)&t=\(t)&pid=\(pid)") else { return [] }
-        let games = r["games"] as? [[String: Any]] ?? []
+        guard let r = try? await API.json("/tvapp/notif-feed?e=\(ee)&t=\(t)&pid=\(pid)"),
+              let games = r["games"] as? [[String: Any]] else { return nil }
         return Set(games.compactMap { $0["id"] as? String })
     }
 
@@ -485,8 +492,7 @@ final class LiveReminderStore: ObservableObject {
         let who = session.email + "|" + LiveTV.profile(session)
         if who != owner { owner = who; ids = [] }
         guard !session.email.isEmpty, !session.token.isEmpty else { return }
-        let fresh = await LiveTV.reminders(session)
-        guard who == owner else { return }
+        guard let fresh = await LiveTV.reminders(session), who == owner else { return }
         // never overwrite a bell that is mid-toggle
         if busy.isEmpty && fresh != ids { ids = fresh }
     }
