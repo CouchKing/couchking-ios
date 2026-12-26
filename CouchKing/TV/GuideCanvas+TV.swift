@@ -1,6 +1,9 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit   // Mac: the UIKit names this file uses are mapped in Mac/GuideCanvasKit+Mac.swift
+#endif
 
 // GUIDE V3 (Nov 7) — the iPhone TOUCH port of Android's canvas guide (couchking-tv
 // GuideCanvas.kt + GUIDE-V3-SPEC.md): every program cell is painted in ONE draw(_:) pass from
@@ -142,7 +145,14 @@ fileprivate func ckRGB(_ v: Int) -> UIColor {
     UIColor(red: CGFloat((v >> 16) & 255) / 255.0, green: CGFloat((v >> 8) & 255) / 255.0,
             blue: CGFloat(v & 255) / 255.0, alpha: 1)
 }
-fileprivate func ckBlend(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
+fileprivate func ckBlend(_ a0: UIColor, _ b0: UIColor, _ t: CGFloat) -> UIColor {
+    #if os(macOS)
+    // AppKit only hands out components for a colour that is already in an RGB space
+    let a = a0.usingColorSpace(.sRGB) ?? UIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+    let b = b0.usingColorSpace(.sRGB) ?? UIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+    #else
+    let a = a0, b = b0
+    #endif
     var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
     var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
     a.getRed(&ar, green: &ag, blue: &ab, alpha: &aa)
@@ -233,9 +243,13 @@ final class GuideCanvasUIView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        #if os(macOS)
+        wantsLayer = true
+        #else
         backgroundColor = bgCol
         isOpaque = true
         contentMode = .redraw   // rotation / layout changes repaint instead of stretching
+        #endif
         #if os(iOS)
         // touch is iPhone-only — tvOS feeds the dpad* funcs instead (AJ Nov 15)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
@@ -298,11 +312,19 @@ final class GuideCanvasUIView: UIView {
     /// Section titles in grid order (the Jump To list).
     var headers: [String] { rows.compactMap { $0.header } }
 
+    #if os(macOS)
+    override func layout() {
+        super.layout()
+        clampCamera()
+        setNeedsDisplay()
+    }
+    #else
     override func layoutSubviews() {
         super.layoutSubviews()
         clampCamera()
         setNeedsDisplay()
     }
+    #endif
 
     // ── mapping ──
     private var timelinePx: CGFloat { CGFloat(winEnd - dayStart) / 60_000 * pxPerMin }
@@ -344,6 +366,8 @@ final class GuideCanvasUIView: UIView {
         syncCursorToCamera()
         setNeedsDisplay()
     }
+    #endif
+    #if os(iOS) || os(macOS)
 
     /// PHONE-ONLY (Nov 27, "scrolling the guide the program info doesn't change"): on tvOS
     /// every d-pad move goes through moveRow/notifyCursor so the detail card follows the
@@ -364,6 +388,8 @@ final class GuideCanvasUIView: UIView {
         travelMs = entryStart(c, entry)
         notifyCursor()
     }
+    #endif
+    #if os(iOS)
     @objc private func onTap(_ g: UITapGestureRecognizer) {
         let p = g.location(in: self)
         tapAt(p.x, p.y, tune: true)
@@ -376,6 +402,8 @@ final class GuideCanvasUIView: UIView {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         hold(c)
     }
+    #endif
+    #if os(iOS) || os(macOS)
 
     /// Map a touch point to the cursor (row + entry); optionally tune. false = header/gap band.
     @discardableResult
@@ -397,6 +425,71 @@ final class GuideCanvasUIView: UIView {
         return true
     }
     #endif
+
+    // ── Mac pointer: the wheel / trackpad pans both axes (shift + wheel = sideways), the cell
+    // under the pointer becomes the cursor so the detail card follows it, click = watch,
+    // right-click = ★ favorite ──
+    #if os(macOS)
+    override var isFlipped: Bool { true }            // top-left origin, same as the phone canvas
+    override var acceptsFirstResponder: Bool { true }
+    private var hoverArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = hoverArea { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(a)
+        hoverArea = a
+    }
+    override func scrollWheel(with e: NSEvent) {
+        var dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+        if !e.hasPreciseScrollingDeltas { dx *= 14; dy *= 14 }
+        if e.modifierFlags.contains(.shift) && dx == 0 { dx = dy; dy = 0 }
+        shiftPx = min(max(0, shiftPx - dx), maxShift)
+        scrollYpx = min(max(0, scrollYpx - dy), maxScrollY)
+        let p = convert(e.locationInWindow, from: nil)
+        if !hover(p) { setNeedsDisplay() }
+    }
+    override func mouseMoved(with e: NSEvent) { hover(convert(e.locationInWindow, from: nil)) }
+    override func mouseDown(with e: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = convert(e.locationInWindow, from: nil)
+        tapAt(p.x, p.y, tune: true)
+    }
+    override func rightMouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        guard tapAt(p.x, p.y, tune: false),
+              rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
+        hold(c)
+    }
+    /// Arrow keys walk the grid like the TV remote; Return watches.
+    override func keyDown(with e: NSEvent) {
+        switch e.keyCode {
+        case 126: dpadVertical(-1)
+        case 125: dpadVertical(1)
+        case 123: dpadLeft()
+        case 124: dpadRight()
+        case 36, 76: dpadSelect()
+        default: super.keyDown(with: e)
+        }
+    }
+    /// Put the cursor on whatever is under the pointer; true when it moved (and repainted).
+    @discardableResult
+    private func hover(_ p: CGPoint) -> Bool {
+        guard bounds.contains(p), p.y >= rulerH, !rows.isEmpty else { return false }
+        let cy = p.y - rulerH + scrollYpx
+        guard let found = rows.indices.first(where: { cy >= rowY[$0] && cy < rowY[$0 + 1] }),
+              let c = rows[found].channel else { return false }
+        let col = p.x < chColW
+        let entry = col ? curEntry : entryAtTime(c, viewLeftMs() + Int((p.x - chColW) / pxPerMin * 60_000))
+        if found == curRow && col == inChannelCol && entry == curEntry { return false }
+        return tapAt(p.x, p.y, tune: false)
+    }
+    #endif
+
+    /// Where the cursor sits — the Apple TV Live page hands the remote back to the buttons around
+    /// the grid when it is pushed past an edge.
+    var cursorAtTop: Bool { nextChannelRow(curRow, -1) < 0 }
+    var cursorInChannelColumn: Bool { inChannelCol }
 
     // ── tvOS d-pad (Android GuideCanvas.sendKey port, AJ Nov 15): the host's focus surface
     // feeds arrows/OK straight in. ↑/↓ hop channel rows (headers skipped), ←/→ walk entries
@@ -814,6 +907,14 @@ struct GuideCanvasView: View {
     @State private var selDesc = ""
 
     private var model: CKGuideModel { built }
+    /// Reminders are a phone thing: on Apple TV and Mac a hold is always the ★ favorite toggle.
+    private var holdHandler: ((LiveChannel, LiveProg) -> Bool)? {
+        #if os(iOS)
+        return { ch, p in holdProg(ch, p); return true }
+        #else
+        return nil
+        #endif
+    }
     private func rebuild() async {
         let g = guide, top = topRows, ds = dayStart, we = winEnd, f = full, up = upRows, ex = extras
         let m = await Task.detached(priority: .userInitiated) {
@@ -842,7 +943,7 @@ struct GuideCanvasView: View {
             }
             GuideCanvasRep(model: model, now: now, proxy: proxy,
                            reminders: rem.ids, liveCells: liveCells,
-                           onProgHold: { ch, p in holdProg(ch, p); return true },
+                           onProgHold: holdHandler,
                            onTune: { ch in onTune(ch) },
                            onFav: { ch, _ in onFav(ch) },
                            onCursor: { ch, p in
@@ -1047,6 +1148,8 @@ struct GuideV3Panel: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var hSize
     private var wide: Bool { hSize == .regular }
+    #elseif os(macOS)
+    private var wide: Bool { true }    // the desktop always has room for the Jump To list
     #else
     private var wide: Bool { false }
     #endif
@@ -1168,4 +1271,3 @@ struct PunchedScrim: View {
         .onTapGesture {}   // swallow taps so the player's show/hide-controls catcher can't fire
     }
 }
-#endif

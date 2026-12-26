@@ -3,7 +3,7 @@
 // when live; the still frame/title/viewers come from the server's 60s-cached creator.json.
 // Parity with the TV/web/desktop clients (AJ Oct 17).
 import SwiftUI
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import WebKit
 #endif
 
@@ -51,18 +51,28 @@ struct CreatorBanner: View {
         .padding(.horizontal, 2).padding(.bottom, 10)
         #if os(iOS)
         .fullScreenCover(isPresented: $play) { CreatorPlayer(info: info) }
+        #elseif os(macOS)
+        // the Mac plays in-window: the same overlay the video player uses
+        .onChange(of: play) { on in
+            guard on else { return }
+            let host = MacOverlayHost.shared
+            host.present(AnyView(CreatorPlayer(info: info).environment(\.ckClose, { host.close() })),
+                         onClose: { play = false })
+        }
         #endif
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 
 /// Full-screen Twitch player with a chat toggle (phone gets chat; same embed page the other
 /// clients use). Close button top-right.
 struct CreatorPlayer: View {
     let info: CreatorLive
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.ckClose) private var ckClose
     @State private var chat = false
+    private func close() { if let ckClose { ckClose() } else { dismiss() } }
     private var url: URL? {
         let base = API.serviceBase
         let sep = info.embedPath.contains("?") ? "&" : "?"
@@ -80,11 +90,16 @@ struct CreatorPlayer: View {
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(chat ? Theme.accent : Theme.card).foregroundStyle(.white).clipShape(Capsule())
                     }
-                    Button { dismiss() } label: {
+                    Button { close() } label: {
                         Image(systemName: "xmark").font(.body.bold()).foregroundStyle(.white)
                             .padding(8).background(Theme.card).clipShape(Circle())
                     }
-                }.padding(.horizontal, 12).padding(.vertical, 8)
+                    #if os(macOS)
+                    .keyboardShortcut(.cancelAction)   // Esc closes
+                    #endif
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12).padding(.vertical, 8)
                 if let u = url { TwitchWebView(url: u).id(chat) } else { Spacer() }
             }
         }
@@ -92,6 +107,7 @@ struct CreatorPlayer: View {
 }
 
 /// Minimal WKWebView host for the Twitch embed page.
+#if os(iOS)
 struct TwitchWebView: UIViewRepresentable {
     let url: URL
     func makeUIView(context: Context) -> WKWebView {
@@ -108,4 +124,19 @@ struct TwitchWebView: UIViewRepresentable {
         if w.url != url { w.load(URLRequest(url: url)) }
     }
 }
+#else
+struct TwitchWebView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        let w = WKWebView(frame: .zero, configuration: cfg)
+        w.load(URLRequest(url: url))
+        return w
+    }
+    func updateNSView(_ w: WKWebView, context: Context) {
+        if w.url != url { w.load(URLRequest(url: url)) }
+    }
+}
+#endif
 #endif
