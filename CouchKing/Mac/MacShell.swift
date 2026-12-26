@@ -109,8 +109,7 @@ struct MacShell: View {
 
     @ViewBuilder private var profileIcon: some View {
         if let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
-            Text(p.avatar).font(.system(size: 14)).frame(width: 24, height: 24)
-                .background(Profile.tint(p.color), in: Circle())
+            FaceCircle(profile: p, size: 24)   // the profile picture, else its letter
         } else {
             Text("👤").font(.system(size: 18.4))
         }

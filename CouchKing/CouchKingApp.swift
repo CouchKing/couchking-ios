@@ -114,10 +114,13 @@ struct RootView: View {
             } else if session.needsProfilePick {
                 ProfilePickerView()
             } else {
+                // Kids profile: one page, kid titles only — on every platform
                 #if os(iOS)
-                if session.kidMode { KidsHomeView() } else { MainTabs() }   // Kids profile: one page, kid titles only
+                if session.kidMode { KidsHomeView() } else { MainTabs() }
+                #elseif os(tvOS)
+                if session.kidMode { TVKidsHome() } else { MainTabs() }
                 #else
-                MainTabs()
+                if session.kidMode { MacKidsHome() } else { MainTabs() }
                 #endif
             }
         }

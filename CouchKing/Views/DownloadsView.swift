@@ -27,6 +27,7 @@ struct DownloadsView: View {
                     toggleRow
                     if mine.isEmpty { empty } else { content }
                 }
+                .frame(maxWidth: Platform.isPad ? 760 : .infinity, alignment: .leading)   // iPad: a readable column
                 .padding(.horizontal, Platform.gutter).padding(.bottom, 20)
                 .frame(width: geo.size.width, alignment: .leading)
             }
@@ -68,7 +69,7 @@ struct DownloadsView: View {
     }
 
     private var empty: some View {
-        Text("Nothing saved yet.\n\nTap Download on a movie page or an episode to keep it on this phone — it plays with no internet at all.")
+        Text("Nothing saved yet.\n\nTap Download on a movie page or an episode to keep it on this \(Platform.isPad ? "iPad" : "phone") — it plays with no internet at all.")
             .font(.subheadline).foregroundStyle(Theme.dim).lineSpacing(4)
             .padding(.top, 18)
     }
@@ -152,7 +153,7 @@ struct DownloadsView: View {
             // (shown only when the new player engine is off — with it on, MKV plays offline)
             let mkvWarn = it.isMKV && !(NativeEngine.available && !NativeEngine.tripped
                                         && session.pref("nativePlayer", true))
-            Text("\(Downloads.gb(it.sizeBytes)) GB" + (mkvWarn ? " · MKV — may not play on iPhone" : ""))
+            Text("\(Downloads.gb(it.sizeBytes)) GB" + (mkvWarn ? " · MKV — may not play on \(Platform.isPad ? "iPad" : "iPhone")" : ""))
                 .font(.caption).foregroundStyle(mkvWarn ? Theme.gold : Theme.dim)
         case "queued":
             Text("Waiting…").font(.caption).foregroundStyle(Theme.dim)

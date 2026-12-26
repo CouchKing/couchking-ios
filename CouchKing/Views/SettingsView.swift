@@ -404,6 +404,7 @@ struct PlayerSettingsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         #endif
+        .ckPadColumn()
         .background(Theme.bg)
         .navigationTitle("Player")
     }
@@ -444,6 +445,7 @@ struct AccentPickerView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         #endif
+        .ckPadColumn()
         .background(Theme.bg)
         .navigationTitle("Accent color")
     }
@@ -497,6 +499,7 @@ struct AddonsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         #endif
+        .ckPadColumn()
         .background(Theme.bg)
         .navigationTitle("Addons")
         #if os(iOS)
@@ -753,7 +756,10 @@ struct SubtitleText: View {
 struct ShelfPickerView: View {
     @EnvironmentObject var session: Session
     var onDone: (() -> Void)? = nil
-    private let cols = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    // iPhone: two per line. iPad: as many ~200pt chips as fit, in a centred column.
+    private let cols = Platform.isPad
+        ? [GridItem(.adaptive(minimum: 200), spacing: 8)]
+        : [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
     var body: some View {
         let order = session.shelfLabels()
         ScrollView {
@@ -801,6 +807,7 @@ struct ShelfPickerView: View {
                 }
             }
             .padding(16)
+            .ckPadColumn(860)
         }
         .background(Theme.bg)
         .navigationTitle(onDone != nil ? "Pick your shelves" : "Shelves")
@@ -838,6 +845,7 @@ struct ShelfReorderView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         #endif
+        .ckPadColumn()
         .background(Theme.bg)
         .navigationTitle("Reorder shelves")
     }
@@ -867,6 +875,7 @@ struct LegalView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         #endif
+        .ckPadColumn()
         .background(Theme.bg)
         .navigationTitle("Legal & About")
     }
@@ -875,7 +884,7 @@ struct LegalView: View {
 struct LegalTextView: View {
     let title: String, text: String
     var body: some View {
-        ScrollView { Text(text).font(.callout).padding(16).frame(maxWidth: .infinity, alignment: .leading) }
+        ScrollView { Text(text).font(.callout).padding(16).frame(maxWidth: .infinity, alignment: .leading).ckPadColumn(820) }
             .background(Theme.bg)
             .navigationTitle(title)
             .ckInlineTitle()
@@ -902,11 +911,20 @@ struct UpdateGateView: View {
                         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14))
                         .foregroundStyle(.white)
                 }
+                .frame(maxWidth: 440)   // iPad: a button, not a bar across the screen
                 .padding(.horizontal, 28).padding(.bottom, 40)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
+    }
+}
+
+extension View {
+    /// iPad: hold a list or form to a readable centred column instead of stretching it edge to
+    /// edge. iPhone, Apple TV and Mac are untouched.
+    @ViewBuilder func ckPadColumn(_ width: CGFloat = 720) -> some View {
+        if Platform.isPad { self.frame(maxWidth: width).frame(maxWidth: .infinity) } else { self }
     }
 }
 

@@ -305,20 +305,20 @@ struct HeroCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let logo = meta.logo, let u = URL(string: logo) {
                     AsyncImage(url: u) { img in
-                        img.resizable().aspectRatio(contentMode: .fit).frame(maxHeight: 44)
-                    } placeholder: { Text(meta.name).font(.title3.bold()) }
-                    .frame(maxWidth: 200, alignment: .leading)
+                        img.resizable().aspectRatio(contentMode: .fit).frame(maxHeight: Platform.isPad ? 76 : 44)
+                    } placeholder: { Text(meta.name).font(Platform.isPad ? Font.title.bold() : Font.title3.bold()) }
+                    .frame(maxWidth: Platform.isPad ? 340 : 200, alignment: .leading)
                 } else {
-                    Text(meta.name).font(.title3.bold()).lineLimit(1)
+                    Text(meta.name).font(Platform.isPad ? Font.title.bold() : Font.title3.bold()).lineLimit(1)
                 }
                 HStack(spacing: 6) {
                     Text(meta.type == "movie" ? "Movie" : "Show")
                     if let y = meta.releaseInfo { Text("· \(y)") }
                     if let r = meta.imdbRating { Text("· ⭐ \(r)") }
                 }
-                .font(.caption).foregroundStyle(.white.opacity(0.8))
+                .font(Platform.isPad ? Font.subheadline : Font.caption).foregroundStyle(.white.opacity(0.8))
             }
-            .padding(14)
+            .padding(Platform.isPad ? 22 : 14)
         }
         .frame(height: Platform.heroHeight)
         .clipped()

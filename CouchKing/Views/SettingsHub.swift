@@ -18,71 +18,20 @@ struct SettingsHub: View {
     @State private var err = ""
     @State private var confirmDelete = false
 
+    @State private var showReport = false
+
+    // Same organisation as the iPhone settings (SettingsView.sec): Account first, then Profile ·
+    // Home · Live TV & Sports · Playback · Look · Help & About, with real switches. No
+    // Notifications here — reminders and new-episode alerts are for phones only.
     var body: some View {
         HubPage(title: "Settings", root: true, onBack: ckClose) {
-            HubUserCard(accessLine: accessLine)
-            if session.signedIn {
-                HubRow(label: "Sync library now", value: syncMsg) {
-                    syncMsg = "Syncing…"
-                    Task {
-                        await session.pull(); await session.checkAccess()
-                        syncMsg = "Library synced"
-                        try? await Task.sleep(for: .seconds(2))
-                        syncMsg = ""
-                    }
-                }
-                HubRow(label: "Sign out") { session.signOut() }
-                HubRow(label: "Delete account") { confirmDelete = true }
-                if !err.isEmpty { HubDim(text: err) }
-            }
-            HubSection(text: "SETTINGS")
-            Group {
-                HubLink(label: "Shelves", value: "\(session.enabledShelves().count) shelves", route: .shelves)
-                HubLink(label: "Reorder shelves", value: "Set the order they show on Home", route: .reorder)
-                HubRow(label: "Blur unwatched episode images", value: blur ? "On" : "Off") {
-                    session.setPref("blurUnwatched", !blur)
-                }
-                HubRow(label: "Show titles under posters", value: titles ? "On" : "Off") {
-                    session.setPref("showTitles", !titles)
-                }
-                HubRow(label: "Hide watched titles", value: hideWatched ? "On" : "Off") {
-                    session.setPref("hideWatched", !hideWatched)
-                }
-                // one Group = one ViewBuilder slot (two bare rows would push the outer Group
-                // past the 10-view ViewBuilder cap)
-                Group {
-                    // guide 🔴 live-sports sections are per-profile optional (AJ Nov 15 "incase
-                    // people dont want all those at the top all the time") — Live-TV plans only:
-                    // VOD-only plans never see a toggle for a guide their plan locks. Display-only
-                    // either way; live access is decided server-side on every request.
-                    if session.liveTvOn && session.canStream {
-                        HubRow(label: "Live sports in Guide", value: guideSports ? "On" : "Off") {
-                            session.setPref("guideSports", !guideSports)
-                        }
-                    }
-                    // Top 10 Today row toggle — addon users only (a home row the shell never has)
-                    if session.hasAddon {
-                        HubRow(label: "Top 10 Today on Home", value: top10Home ? "On" : "Off") {
-                            session.setPref("top10Row", !top10Home)
-                        }
-                    }
-                }
-                HubLink(label: "Accent color", value: session.pref("accentName", "Royal (default)"), route: .accent)
-                HubRow(label: "Open on", value: landingValue) {
-                    let opts = landingOptions
-                    let i = opts.firstIndex(of: landingValue) ?? 0
-                    session.setPref("landingTab", opts[(i + 1) % opts.count])
-                }
-                // Player settings only exist when there's something to play
-                if session.hasAddon { HubLink(label: "Player", route: .player) }
-                HubLink(label: "Addons", value: session.signedIn ? "\(session.addons.count) added" : "sign in to add", route: .addons)
-            }
-            HubSection(text: "NOTIFICATIONS")
-            HubRow(label: "New episode notifications", value: notif ? "On" : "Off") {
-                session.setPref("notifNewEps", !notif)
-            }
-            HubSection(text: "ABOUT")
-            HubLink(label: "Legal & About", route: .about)
+            accountRows
+            profileRows
+            homeRows
+            liveRows
+            playbackRows
+            lookRows
+            helpRows
         }
         .navigationDestination(for: HubRoute.self) { r in
             switch r {
@@ -109,15 +58,107 @@ struct SettingsHub: View {
                     Task { if !(await session.deleteAccount()) { err = "Couldn't delete — check your connection" } }
                 } cancel: { confirmDelete = false }
             }
+            #if os(macOS)
+            if showReport {
+                ReportProblemCard(ctx: "Settings", dismiss: { showReport = false })
+                    .environmentObject(session)
+            }
+            #endif
         }
     }
 
-    private var blur: Bool { session.pref("blurUnwatched", false) }
-    private var titles: Bool { session.pref("showTitles", true) }
-    private var hideWatched: Bool { session.pref("hideWatched", false) }
-    private var guideSports: Bool { session.pref("guideSports", true) }
-    private var top10Home: Bool { session.pref("top10Row", true) }
-    private var notif: Bool { session.pref("notifNewEps", false) }
+    @ViewBuilder private var accountRows: some View {
+        HubSection(text: "ACCOUNT")
+        HubUserCard(accessLine: accessLine)
+        if session.signedIn {
+            HubRow(label: "Sync library now", value: syncMsg) {
+                syncMsg = "Syncing…"
+                Task {
+                    await session.pull(); await session.checkAccess(); await session.detectLiveTv()
+                    syncMsg = "Library synced"
+                    try? await Task.sleep(for: .seconds(2))
+                    syncMsg = ""
+                }
+            }
+            HubRow(label: "Sign out") { session.signOut() }
+            HubRow(label: "Delete account") { confirmDelete = true }
+            if !err.isEmpty { HubDim(text: err) }
+        }
+    }
+
+    /// The current person → "Who's watching?" (switch, edit, add), same as the iPhone row.
+    @ViewBuilder private var profileRows: some View {
+        if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
+            HubSection(text: "PROFILE")
+            Button { session.switchProfile("") } label: {
+                HStack(spacing: 0) {
+                    #if os(tvOS)
+                    FaceCircle(profile: p, size: TV.dp(30)).padding(.leading, TV.dp(14))
+                    #else
+                    FaceCircle(profile: p, size: 32).padding(.leading, 16)
+                    #endif
+                    HubRowLabel(label: p.name, value: "Switch or edit")
+                }
+                #if os(macOS)
+                .frame(maxWidth: 560, alignment: .leading)
+                .contentShape(Rectangle())
+                #endif
+            }
+            .buttonStyle(HubRowStyle())
+            .padding(.vertical, HubRowGap.v)
+        }
+    }
+
+    @ViewBuilder private var homeRows: some View {
+        HubSection(text: "HOME")
+        HubLink(label: "Shelves", value: "\(session.enabledShelves().count) shelves", route: .shelves)
+        HubLink(label: "Reorder shelves", value: "Set the order they show on Home", route: .reorder)
+        // Top 10 Today row toggle — addon users only (a home row the shell never has)
+        if session.hasAddon { HubSwitch(label: "Top 10 Today on Home", key: "top10Row", def: true) }
+        HubSwitch(label: "Hide watched titles", key: "hideWatched", def: false)
+        HubRow(label: "Open on", value: landingValue) {
+            let opts = landingOptions
+            let i = opts.firstIndex(of: landingValue) ?? 0
+            session.setPref("landingTab", opts[(i + 1) % opts.count])
+        }
+    }
+
+    /// The sports master switch: off = no live games, no upcoming games, no sports sections
+    /// anywhere in Live TV. Live-TV plans only — display-only either way; access is decided
+    /// server-side on every request.
+    @ViewBuilder private var liveRows: some View {
+        if session.liveTvOn && session.canStream {
+            HubSection(text: "LIVE TV & SPORTS")
+            HubSwitch(label: "Sports", key: "guideSports", def: true)
+            HubSwitch(label: "Live scores on games", key: "liveScores", def: true)
+            HubDim(text: "Games, scores and sports channels. Turn off to hide them everywhere in Live TV.")
+        }
+    }
+
+    /// Player settings only exist when there's something to play; guests never see addons.
+    @ViewBuilder private var playbackRows: some View {
+        if session.hasAddon || session.signedIn {
+            HubSection(text: "PLAYBACK")
+            if session.hasAddon { HubLink(label: "Player", value: "Subtitles, audio, autoplay", route: .player) }
+            if session.signedIn { HubLink(label: "Addons", value: "\(session.addons.count) added", route: .addons) }
+        }
+    }
+
+    @ViewBuilder private var lookRows: some View {
+        HubSection(text: "LOOK")
+        HubLink(label: "Accent color", value: session.pref("accentName", "Royal (default)"), route: .accent)
+        HubSwitch(label: "Show titles under posters", key: "showTitles", def: true)
+        HubSwitch(label: "Blur unwatched episode images", key: "blurUnwatched", def: false)
+    }
+
+    @ViewBuilder private var helpRows: some View {
+        HubSection(text: "HELP & ABOUT")
+        #if os(macOS)
+        HubRow(label: "🛟 Report a problem", value: "Type what's wrong") { showReport = true }
+        #endif
+        HubLink(label: "Legal & About", route: .about)
+    }
+
     private var landingOptions: [String] {
         (session.liveTvOn && session.canStream) ? ["Home", "Live TV", "Library"] : ["Home", "Library"]
     }
@@ -279,6 +320,59 @@ struct HubRow: View {
         Button(action: action) { HubRowLabel(label: label, value: value, isStatic: isStatic) }
             .buttonStyle(HubRowStyle(isStatic: isStatic))
             .padding(.vertical, HubRowGap.v)
+    }
+}
+
+/// A real on/off switch row. Mac: the system switch at the row's trailing end (the whole row
+/// clicks too). Apple TV: a focusable row that draws the switch and flips it on select — tvOS
+/// has no switch control of its own.
+struct HubToggle: View {
+    let label: String
+    let on: Bool
+    let set: (Bool) -> Void
+    var body: some View {
+        #if os(tvOS)
+        Button { set(!on) } label: {
+            HStack(spacing: 0) {
+                Text(label).font(.system(size: TV.sp(16))).foregroundStyle(.white)
+                Spacer(minLength: TV.dp(8))
+                ZStack(alignment: on ? .trailing : .leading) {
+                    Capsule().fill(on ? TV.accent : TV.rgb(0x443E66))
+                    Circle().fill(.white).frame(width: TV.dp(18), height: TV.dp(18)).padding(TV.dp(2))
+                }
+                .frame(width: TV.dp(40), height: TV.dp(22))
+                .animation(.easeOut(duration: 0.12), value: on)
+            }
+            .padding(.horizontal, TV.dp(14)).padding(.vertical, TV.dp(11))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(HubRowStyle())
+        .padding(.vertical, HubRowGap.v)
+        .accessibilityValue(on ? "On" : "Off")
+        #else
+        HStack(spacing: 12.8) {
+            Text(label).font(.system(size: 16, weight: .bold)).foregroundStyle(Desk.fg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("", isOn: Binding(get: { on }, set: { set($0) }))
+                .labelsHidden().toggleStyle(.switch).tint(Desk.accent)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10.4)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Desk.card, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture { set(!on) }
+        .padding(.vertical, HubRowGap.v)
+        #endif
+    }
+}
+
+/// A switch bound to a per-profile synced pref (same keys and defaults as the iPhone's
+/// SettingSwitch — writes the profile state and pushes right away).
+struct HubSwitch: View {
+    @EnvironmentObject var session: Session
+    let label: String, key: String, def: Bool
+    var body: some View {
+        HubToggle(label: label, on: session.pref(key, def)) { session.setPref(key, $0) }
     }
 }
 
@@ -444,15 +538,9 @@ struct HubPlayer: View {
                 HubRow(label: "Subtitle size", value: sizes[cur].0) {
                     session.setPref("subScale", sizes[(cur + 1) % sizes.count].1)
                 }
-                HubRow(label: "Subtitles", value: subOff ? "Off" : "English") {
-                    session.setPref("subLang", subOff ? "en" : "off")
-                }
-                HubRow(label: "Background", value: subBg ? "On" : "Off") {
-                    session.setPref("subBg", !subBg)
-                }
-                HubRow(label: "Outline", value: subOutline ? "On" : "Off") {
-                    session.setPref("subOutline", !subOutline)
-                }
+                HubToggle(label: "Subtitles (English)", on: !subOff) { session.setPref("subLang", $0 ? "en" : "off") }
+                HubToggle(label: "Background", on: subBg) { session.setPref("subBg", $0) }
+                HubToggle(label: "Outline", on: subOutline) { session.setPref("subOutline", $0) }
                 HubRow(label: "Position", value: posNames[min(subPos, 2)]) {
                     session.setPref("subPos", (subPos + 1) % 3)
                 }
@@ -464,9 +552,7 @@ struct HubPlayer: View {
                 session.setPref("audioLang", codes[(i + 1) % codes.count])
             }
             HubSection(text: "PLAYBACK")
-            HubRow(label: "Autoplay next episode", value: autoNext ? "On" : "Off") {
-                session.setPref("autoplayNext", !autoNext)
-            }
+            HubToggle(label: "Autoplay next episode", on: autoNext) { session.setPref("autoplayNext", $0) }
             HubRow(label: "Seek step", value: "\(seek)s") {
                 let steps = [5, 10, 15, 30]
                 let i = steps.firstIndex(of: seek) ?? 1

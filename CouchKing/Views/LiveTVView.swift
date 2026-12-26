@@ -34,15 +34,8 @@ struct LiveTVView: View {
     @State var extras: [LiveChannel] = []      // Local + 24/7 line-ups for the guide (iPhone / iPad, USA)
     @State var searchOpen = false              // Jump To ▸ 🔎 Search opens the search field
 
-    /// iPhone always opens Live TV on the Guide (AJ Dec 26, Android parity); Apple TV / Mac keep
-    /// the tab they were last on.
-    static var startChip: String {
-        #if os(iOS)
-        return "Guide"
-        #else
-        return UserDefaults.standard.string(forKey: "liveChip") ?? "Guide"
-        #endif
-    }
+    /// Live TV always opens on the Guide — iPhone, iPad, Apple TV and Mac (AJ Dec 26, Android parity).
+    static var startChip: String { "Guide" }
     /// The sports master switch (Settings ▸ Live TV & Sports, synced pref `guideSports`, default
     /// on). Off = no live games, no upcoming games, no sports sections or tabs anywhere.
     var sportsOn: Bool { session.pref("guideSports", true) }
@@ -56,27 +49,10 @@ struct LiveTVView: View {
     }
 
     var searching: Bool { !q.trimmingCharacters(in: .whitespaces).isEmpty }
-    var chips: [String] {
-        #if os(iOS)
-        // iPhone / iPad (AJ Dec 26 "why all the tabs and not the new guide"): just On Now · Guide.
-        // Every section — Upcoming, the sports, Favorites, Local, 24/7 — lives inside the guide
-        // and its Jump To list, same as the TV app.
-        return ["On Now", "Guide"]
-        #else
-        var out = ["Guide", "★ Favorites"]
-        // 📅 Upcoming its own chip (AJ Dec 8 "do iphone as all" — web/Android parity): every
-        // upcoming game across all sports, grouped by sport. iPhone ONLY — Apple TV / Mac already
-        // show the LIVE/Upcoming strips pinned at the top of the live-TV view, so they don't need
-        // (and don't render) a separate chip. US region only (games are US sports).
-        #if os(iOS)
-        if region.isEmpty && sportsOn { out.append("📅 Upcoming") }
-        #endif
-        out += shownGuide.sections
-        if region.isEmpty { out += ["Local", "24/7"] }
-        out.append("All Channels")
-        return out
-        #endif
-    }
+    /// Just On Now · Guide on every platform (AJ Dec 26 "why all the tabs and not the new
+    /// guide"). Every section — Upcoming, the sports, Favorites, Local, 24/7 — lives inside the
+    /// guide and its Jump To list, same as the TV app.
+    var chips: [String] { ["On Now", "Guide"] }
     var catalogChip: Bool { ["Local", "24/7", "All Channels"].contains(chip) }
     /// Country dropdown: the full list the server sends in guide.json (France, Germany, India,
     /// Australia, …), falling back to the baked USA/UK/Canada only until the guide loads.
@@ -86,6 +62,14 @@ struct LiveTVView: View {
 
     #if os(tvOS)
     @Namespace var liveNS
+    // Apple TV page (TV/LiveTV+TV.swift): where the remote is, and the drawn guide's bridge
+    @FocusState var tvFocus: TVLiveFocus?
+    @State var tvGridLock = false              // the remote is inside the drawn guide
+    @State var tvHeaders: [String] = []        // the guide's sections, for Jump To
+    @State var tvProxy = GuideCanvasProxy()
+    @State var tvSearchOn = false              // Jump To ▸ 🔎 Search
+    #elseif os(macOS)
+    @FocusState var deskSearchFocus: Bool      // Jump To ▸ 🔎 Search puts the caret in the search box
     #endif
 
     var body: some View {
@@ -474,10 +458,8 @@ struct LiveTVView: View {
         if catalogChip { await loadCatalog() }
         builtAt = LiveTV.nowMs()
         loading = false
-        #if os(iOS)
         // Local + 24/7 join the guide AFTER it has painted (big list, parsed off the main thread)
         if !locked && region.isEmpty { extras = await LiveTV.guideX(session) }
-        #endif
     }
 
     /// Long-press an upcoming game → set/cancel its reminder. Optimistic: flip the 🔔 instantly,

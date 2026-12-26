@@ -69,7 +69,7 @@ struct TVDetail: View {
             Text([rich.runtime, rich.releaseInfo, rich.imdbRating.map { "★ " + $0 }].compactMap { $0 }
                     .filter { !$0.isEmpty }.joined(separator: "   "))
                 .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
-            if !rich.genres.isEmpty {
+            if !rich.genres.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles
                 HStack(spacing: TV.dp(8)) {
                     ForEach(rich.genres.prefix(4), id: \.self) { g in
                         NavigationLink { BrowseView(initialType: "movie", initialGenre: g) } label: {
@@ -100,7 +100,7 @@ struct TVDetail: View {
     /// Cast: up to 8 person chips (13.5sp white, #2C2649 r16dp) → person page.
     @ViewBuilder private var castStrip: some View {
         let cast = Array((full["cast"] as? [String] ?? []).prefix(8))
-        if !cast.isEmpty {
+        if !cast.isEmpty && !session.kidMode {   // Kids: a person page lists everything they were in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: TV.dp(8)) {
                     ForEach(cast, id: \.self) { name in
@@ -170,7 +170,7 @@ struct TVDetail: View {
     /// the leanback poster strip, each tile pushing that title's own TVDetail through the
     /// stack's existing Meta destination. Hidden entirely until items land.
     @ViewBuilder private var moreLikeStrip: some View {
-        if !moreLike.isEmpty {
+        if !moreLike.isEmpty && !session.kidMode {
             VStack(alignment: .leading, spacing: 0) {
                 TVRowLabel(text: "More Like This")
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -308,7 +308,9 @@ struct TVEpisodeStrip: View {
             if let e = cur {
                 Text("S\(e.season) E\(e.episode) · \(e.name)").font(.system(size: TV.sp(14.5), weight: .bold))
                     .foregroundStyle(.white).lineLimit(1)
-                Text(e.overview ?? " ").font(.system(size: TV.sp(13.5))).foregroundStyle(TV.epHoverDesc)
+                // blur-unwatched also holds the write-up back (iPhone parity): no spoilers in text either
+                Text((!session.isWatched(e.id) && session.pref("blurUnwatched", false)) ? " " : (e.overview ?? " "))
+                    .font(.system(size: TV.sp(13.5))).foregroundStyle(TV.epHoverDesc)
                     .lineLimit(3).frame(width: TV.dp(560), alignment: .leading)
             }
             ScrollViewReader { proxy in

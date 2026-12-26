@@ -30,6 +30,7 @@ struct TVShell: View {
     @State private var paths: [Tab: NavigationPath] = [:]
     @FocusState private var railFocus: String?      // "profile" or a Tab rawValue
     @State private var picker = false               // rail profile → "Who's watching?"
+    @ObservedObject private var focusLock = TVFocusLock.shared   // the Live guide holds the remote
 
     private var expanded: Bool { railFocus != nil }
     private var tabs: [Tab] { Tab.allCases.filter { $0 != .live || session.liveTvOn } }
@@ -96,6 +97,7 @@ struct TVShell: View {
         .frame(width: TV.dp(expanded ? 190 : 64), alignment: .leading)
         .frame(maxHeight: .infinity)
         .background(expanded ? TV.railOpen : .clear)
+        .disabled(focusLock.rail && tab == .live)   // inside the drawn guide ← walks programmes, not here
         .focusSection()
         .ignoresSafeArea()
     }
@@ -104,9 +106,7 @@ struct TVShell: View {
         let p = session.profiles.first { $0.id == session.currentProfile }
         return Button { picker = true } label: {
             HStack(spacing: TV.dp(11)) {
-                Text(p?.avatar ?? String((p?.name ?? "P").prefix(1))).font(.system(size: TV.sp(12)))
-                    .frame(width: TV.dp(26), height: TV.dp(26))
-                    .background(Profile.tint(p?.color ?? ""), in: Circle())
+                FaceCircle(profile: p, size: TV.dp(26))   // the profile picture, else its letter
                 if expanded {
                     Text(p?.name ?? "Profile").font(.system(size: TV.sp(15.5))).foregroundStyle(TV.dim).lineLimit(1)
                 }

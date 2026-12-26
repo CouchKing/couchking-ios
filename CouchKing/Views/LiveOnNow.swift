@@ -5,7 +5,8 @@ import SwiftUI
 // above the buttons), Live games with both teams and the score, Coming up (next 12 hours),
 // ★ favorite channels, Recently watched, then "<Section> on now" rows. Sports rows vanish when
 // sports are switched off in Settings. Scores refresh every minute while this page is showing.
-#if os(iOS)
+// The cards and the row lists are shared with Apple TV (TV/LiveTV+TV.swift) and Mac
+// (Mac/LiveTV+Desk.swift), which lay the same rows out for the remote and the pointer.
 extension LiveTVView {
     static let onNowSections = ["News", "Movies", "Entertainment", "Kids", "Documentary", "Lifestyle", "Music"]
 
@@ -31,7 +32,7 @@ extension LiveTVView {
                     let hasRem = reminders.contains(LiveTV.gameRemID(g))
                     Button { tune = g.meta } label: { OnNowGameCard(game: g, live: false, reminder: hasRem, now: now) }
                         .buttonStyle(.plain)
-                        .ckGameReminderMenu(show: true, on: hasRem) { toggleReminder(g) }
+                        .ckGameReminderMenu(show: Platform.isPhone, on: hasRem) { toggleReminder(g) }   // reminders: iPhone / iPad only
                 }
             }
         }
@@ -267,4 +268,3 @@ struct OnNowChannelCard: View {
         .contentShape(Rectangle())
     }
 }
-#endif
