@@ -169,15 +169,6 @@ struct LiveTVView: View {
             .toolbar {
                 // ⊞ MULTIVIEW (Nov 28, Android parity): up to 4 channels at once
                 ToolbarItem(placement: .ckTrailing) {
-                    if session.canStream && !locked {
-                        Button { showMultiview = true } label: {
-                            Image(systemName: "square.grid.2x2").font(.caption)
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(Theme.card, in: Capsule())
-                        }
-                    }
-                }
-                ToolbarItem(placement: .ckTrailing) {
                     Menu {
                         ForEach(regionOptions) { r in
                             Button(r.code == region ? "✓ " + r.chip : r.chip) { setRegion(r.code) }

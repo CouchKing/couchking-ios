@@ -52,6 +52,8 @@ final class MVTile: ObservableObject, Identifiable {
 struct MultiviewView: View {
     @EnvironmentObject var session: Session
     @Environment(\.dismiss) private var dismiss
+    /// Opened from the live player: that channel is already in the first tile.
+    var seed: Meta? = nil
 
     @State private var tiles: [MVTile] = []
     @State private var audioId: UUID? = nil
@@ -106,7 +108,12 @@ struct MultiviewView: View {
             Platform.keepAwake(true)
             Task { _ = await LiveTV.guide(session, region: region) }   // warm the picker lineup
             Task { try? await Task.sleep(for: .seconds(7)); withAnimation { hint = false } }
-            if tiles.isEmpty { showPicker = true }
+            if tiles.isEmpty {
+                if let m = seed, m.id.hasPrefix("cklive:") {
+                    let t = MVTile(); tiles.append(t)
+                    tune(t, chId: m.id, name: m.name, logo: m.logo ?? m.poster ?? "")
+                } else { showPicker = true }
+            }
         }
         .onDisappear {
             for t in tiles { t.stop() }

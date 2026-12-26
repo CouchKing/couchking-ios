@@ -108,6 +108,15 @@ struct LiveGuide {
 /// ("" before the start).
 struct LiveTeam: Hashable {
     let a: String, n: String, sc: String
+    var logo: String = ""
+    /// A small copy of the team logo (ESPN's resizer for their own art), nil when there is none.
+    var logoURL: URL? {
+        guard !logo.isEmpty else { return nil }
+        if let r = logo.range(of: "a.espncdn.com/i/") {
+            return URL(string: "https://a.espncdn.com/combiner/i?img=/i/" + logo[r.upperBound...] + "&w=96&h=96")
+        }
+        return URL(string: logo)
+    }
 }
 
 struct LiveGame: Identifiable, Hashable {
@@ -127,7 +136,8 @@ struct LiveGame: Identifiable, Hashable {
         s = StateMerge.stamp(o["s"]); e = StateMerge.stamp(o["e"])
         when = o["when"] as? String ?? ""; rg = o["rg"] as? String ?? "US"
         let tm = o["tm"] as? [[String: Any]] ?? []
-        teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: $0["sc"] as? String ?? "") }
+        teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: $0["sc"] as? String ?? "",
+                                     logo: $0["logo"] as? String ?? "") }
         st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let sc = tm.map { ($0["a"] as? String ?? "", $0["sc"] as? String ?? "") }
         if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {

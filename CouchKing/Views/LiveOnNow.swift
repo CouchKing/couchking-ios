@@ -142,10 +142,16 @@ struct OnNowGameCard: View {
                 ForEach(0..<2, id: \.self) { i in
                     let t = game.teams[i]
                     HStack(spacing: 8) {
-                        Text(String(t.a.prefix(4))).font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
-                            .minimumScaleFactor(0.7).lineLimit(1)
-                            .frame(width: 30, height: 30)
-                            .background(OnNowGameCard.badge(t.a.isEmpty ? t.n : t.a), in: Circle())
+                        // real team logo (games.json tm[].logo); the coloured code circle
+                        // stays as the fallback while it loads or when there is none
+                        AsyncImage(url: t.logoURL) { img in
+                            img.resizable().scaledToFit().frame(width: 30, height: 30)
+                        } placeholder: {
+                            Text(String(t.a.prefix(4))).font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                                .minimumScaleFactor(0.7).lineLimit(1)
+                                .frame(width: 30, height: 30)
+                                .background(OnNowGameCard.badge(t.a.isEmpty ? t.n : t.a), in: Circle())
+                        }
                         Text(t.n.isEmpty ? t.a : t.n).font(.system(size: 14)).lineLimit(1)
                         Spacer(minLength: 4)
                         if live && !t.sc.isEmpty {

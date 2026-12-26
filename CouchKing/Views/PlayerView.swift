@@ -80,6 +80,7 @@ struct PlayerView: View {
     @State var showStats = false
     @State var stats = ""
     @State var showEpisodes = false
+    @State var showMultiviewFromPlayer = false   // ⊞ from the live player's control bar (iPhone/iPad)
     @State var firstFrame = false
     @State var failed = false
     @State var remuxed = false
@@ -275,7 +276,14 @@ struct PlayerView: View {
         }
         #endif
         #if os(iOS)
-
+        .fullScreenCover(isPresented: $showMultiviewFromPlayer, onDismiss: {
+            // the grid unlocked rotation and the screen-awake hold on its way out — take
+            // both back and carry on with the channel that was playing
+            Platform.lockLandscape(true); Platform.keepAwake(true)
+            player.play(); playing = true; scheduleHide()
+        }) {
+            MultiviewView(seed: request.meta)
+        }
         .sheet(isPresented: $showEpisodes) {
             // NO detents: a medium sheet is illegal in landscape (compact height) and iOS
             // dismisses it the moment it appears — the "episode list opens then closes
@@ -844,6 +852,15 @@ struct PlayerView: View {
         #if !os(tvOS)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                // NEXT EPISODE, always on the bar for a series (AJ Dec 26 "no next episode
+                // button in player") — the Next-Up card only appears in the last minute, so
+                // there was no way to skip ahead. Same season-crossing nextEp the card uses.
+                if !isLive, request.season != nil, let nx = nextEp {
+                    barButton("Next episode", "forward.end.fill") {
+                        epTouched = true; showNextUp = false
+                        Task { await playEpisode(nx, idle: 0) }
+                    }
+                }
                 if !isLive && !subTracks.isEmpty {   // live never shows subtitle controls
                     barButton("Captions", "captions.bubble") { showSubPanel = true; hideTask?.cancel() }
                 }
@@ -876,6 +893,14 @@ struct PlayerView: View {
                         // GUIDE V3: the full corner-player guide; old side strip behind the flag
                         if ckUseGuideV3 { openGuideOverlay() } else { showMiniGuide = true }
                         hideTask?.cancel()
+                    }
+                    if session.canStream {
+                        // ⊞ MULTIVIEW lives in the player now (AJ: "they can do it from the
+                        // player") — opens the grid with this channel already in the first tile
+                        barButton("Multiview", "square.grid.2x2") {
+                            player.pause(); playing = false
+                            showMultiviewFromPlayer = true; hideTask?.cancel()
+                        }
                     }
                     barButton(curFav ? "★ Favorited" : "☆ Favorite", curFav ? "star.fill" : "star") {
                         let raw = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
@@ -2615,7 +2640,9 @@ struct EpisodePanel: View {
                                         AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
                                             img.resizable().aspectRatio(contentMode: .fill)
                                         } placeholder: { Theme.card }
-                                        .frame(width: 150, height: 84).clipped()
+                                        .frame(width: 150, height: 84)
+                                        .blur(radius: (!session.isWatched(ep.id) && session.pref("blurUnwatched", false)) ? 8 : 0)
+                                        .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                         .overlay(RoundedRectangle(cornerRadius: 8)
                                             .stroke(Theme.accent, lineWidth: ep.id == currentId ? 2 : 0))

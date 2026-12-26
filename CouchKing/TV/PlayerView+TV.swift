@@ -44,7 +44,7 @@ extension PlayerView {
                     .padding(TV.dp(24)).allowsHitTesting(false)
             }
             if showSubPanel { tvCaptions }
-            if showEpisodes && !request.episodes.isEmpty { tvEpisodeDrawer }
+            if showEpisodes && !allEpisodes.isEmpty { tvEpisodeDrawer }
             if speedMenu { tvSpeedSheet }
             if audioMenu { tvAudioSheet }
         }
@@ -250,7 +250,7 @@ extension PlayerView {
                 out.append(TVControl(id: "next", caption: "Next", icon: "forward.end.fill") {
                     epTouched = true; Task { await playEpisode(ep, idle: 0) } })
             }
-            if !request.episodes.isEmpty {
+            if !allEpisodes.isEmpty {
                 out.append(TVControl(id: "eps", caption: "Episodes", icon: "list.bullet.rectangle") {
                     showEpisodes = true; hideTask?.cancel() })
             }
@@ -401,7 +401,7 @@ extension PlayerView {
     // MARK: episode drawer (right 420dp, #E6101018)
     private var tvEpisodeDrawer: some View {
         HStack { Spacer()
-            TVEpisodeDrawer(episodes: request.episodes, currentId: posKey()) { ep in
+            TVEpisodeDrawer(episodes: allEpisodes, currentId: posKey()) { ep in
                 showEpisodes = false; epTouched = true
                 Task { await playEpisode(ep, idle: 0) }
             }
@@ -602,7 +602,9 @@ struct TVEpisodeDrawer: View {
                             HStack(alignment: .top, spacing: TV.dp(14)) {
                                 AsyncImage(url: URL(string: ep.thumb ?? "")) { img in img.resizable().aspectRatio(contentMode: .fill) }
                                     placeholder: { TV.argb(0x22FFFFFF) }
-                                    .frame(width: TV.dp(128), height: TV.dp(72)).clipped()
+                                    .frame(width: TV.dp(128), height: TV.dp(72))
+                                    .blur(radius: (!session.isWatched(ep.id) && session.pref("blurUnwatched", false)) ? 8 : 0)
+                                    .clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
                                 Text(label(ep)).font(.system(size: TV.sp(15)))
                                     .foregroundStyle(ep.id == currentId ? TV.rgb(0x9F86FF) : .white).lineLimit(3)
