@@ -31,3 +31,35 @@ jobs:
       - name: Errors
         if: failure()
         run: grep -E "error:" build.log | sort -u | head -150
+      - name: Launch smoke test (tvOS simulator)
+        if: matrix.name == 'tvos'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -x
+          APP=$(find dd -name "CouchKing.app" -path "*appletvsimulator*" -type d | head -1)
+          test -n "$APP"
+          DT=$(xcrun simctl list devicetypes | grep -oE 'com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K[A-Za-z0-9-]*' | tail -1)
+          UDID=$(xcrun simctl create ck-tv "$DT")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" app.couchking.ios
+          sleep 15
+          xcrun simctl io "$UDID" screenshot shot-tvos.png
+          xcrun simctl spawn "$UDID" launchctl list | grep -i couchking && echo "TVOS APP STILL RUNNING"
+      - name: Launch smoke test (Mac)
+        if: matrix.name == 'macos'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          set -x
+          APP=$(find dd/Build/Products -name "CouchKing.app" -type d | head -1)
+          test -n "$APP"
+          open "$APP"
+          sleep 15
+          pgrep -lf "CouchKing.app/Contents/MacOS" && echo "MAC APP STILL RUNNING"
+          screencapture -x shot-mac.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.name }}", path: "shot-*.png", if-no-files-found: ignore }
