@@ -867,7 +867,8 @@ struct GuideCanvasView: View {
             await refreshTop()
             await rem.load(session)   // bells set on other devices show here too
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                // every 30 seconds while a game is live (the score rides its cell), else a minute
+                try? await Task.sleep(for: .seconds(topRows.isEmpty ? 60 : 30))
                 guard !Task.isCancelled else { return }
                 await refreshTop()
             }

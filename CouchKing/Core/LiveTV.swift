@@ -133,7 +133,8 @@ struct LiveGame: Identifiable, Hashable {
     /// Live extras (Dec 26): `sit` = down & distance / outs, `pos` = code of the team with the
     /// ball, `rz` = inside the red zone. `fin` = one of today's finished games (games.json
     /// `finals`, no channel). `sport` is stamped by the list that owns the game.
-    let sit: String, pos: String, rz: Bool, fin: Bool
+    var sit: String, pos: String, rz: Bool
+    let fin: Bool
     var sport = ""
     var id: String { fin ? "fin|" + t + "|" + String(s) : chid + "|" + String(s) }
     init?(_ o: [String: Any]) {
@@ -204,7 +205,7 @@ struct LiveSport: Identifiable {
         guard let s = o["sport"] as? String else { return nil }
         sport = s; emoji = o["emoji"] as? String ?? ""
         let stamp: (LiveGame) -> LiveGame = { g in var g = g; g.sport = s; return g }
-        live = (o["live"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }.map(stamp)
+        live = (o["live"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }.map(stamp).map(LiveTV.holdSit)
         soon = (o["soon"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }.map(stamp)
     }
 }
@@ -314,11 +315,33 @@ enum LiveTV {
         return j["ok"] as? Bool ?? false
     }
 
-    /// GET /live/{KEY}/games.json — cached 60s but NEVER served stale (a stale banner paints
-    /// yesterday's LIVE games): past the window it refetches, and a failure yields nothing.
+    // HOLD BETWEEN PLAYS (Dec 26, Android sitHold): the scoreboard blanks the ball marker and the
+    // down & distance for a few seconds after most plays. Keep the last known ones for up to
+    // 150s — but not through halftime, the end of a quarter, a delay or the final whistle.
+    private static var sitHold: [String: (sit: String, pos: String, rz: Bool, at: Int)] = [:]
+    static func holdSit(_ g0: LiveGame) -> LiveGame {
+        var g = g0
+        let key = g.t, st = g.st.lowercased(), at = nowMs()
+        if st.contains("half") || st.contains("end") || st.contains("delay") || st.contains("final") {
+            sitHold[key] = nil
+        } else if !g.sit.isEmpty || !g.pos.isEmpty {
+            let h = sitHold[key]
+            if g.sit.isEmpty, let h, !h.sit.isEmpty { g.sit = h.sit; g.rz = h.rz }
+            if g.pos.isEmpty, let h { g.pos = h.pos }
+            if sitHold.count > 200 { sitHold.removeAll() }
+            sitHold[key] = (g.sit, g.pos, g.rz, at)
+        } else if let h = sitHold[key], at - h.at < 150_000 {
+            g.sit = h.sit; g.pos = h.pos; g.rz = h.rz
+        }
+        return g
+    }
+
+    /// GET /live/{KEY}/games.json — cached 60s (25s while any game is live, so the 30-second
+    /// score refresh really fetches) but NEVER served stale (a stale banner paints yesterday's
+    /// LIVE games): past the window it refetches, and a failure yields nothing.
     @MainActor
     static func games(_ session: Session) async -> [LiveSport] {
-        if let c = gamesCache, nowMs() - c.0 < 60_000 { return c.1 }
+        if let c = gamesCache, nowMs() - c.0 < (c.1.contains { !$0.live.isEmpty } ? 25_000 : 60_000) { return c.1 }
         gamesCache = nil
         finalsCache = []
         guard let h = host(session), !key(session).isEmpty,

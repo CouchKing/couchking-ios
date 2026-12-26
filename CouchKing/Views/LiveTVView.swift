@@ -510,22 +510,30 @@ struct LiveTVView: View {
         if q.trimmingCharacters(in: .whitespaces) == query { catalog = r }   // ignore stale response
     }
 
-    /// The games banner self-refreshes every 3 minutes (never served stale); the clock —
-    /// red now-line, LIVE highlights — ticks every 60s so the guide tracks real time
-    /// while you sit on it instead of freezing at open.
+    /// The games banner self-refreshes every 3 minutes (never served stale) — every minute while
+    /// On Now is showing, and every 30 seconds while any game is live, so scores, the clock and
+    /// the down & distance keep up. The clock — red now-line, LIVE highlights — ticks with it so
+    /// the guide tracks real time while you sit on it instead of freezing at open.
     func startGamesLoop() {
         gamesTask?.cancel()
         gamesTask = Task {
-            var n = 0
+            var sinceGames = 0, sinceSlow = 0   // seconds
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                let step = sports.contains(where: { !$0.live.isEmpty }) ? 30 : 60
+                try? await Task.sleep(for: .seconds(step))
                 guard !Task.isCancelled else { return }
                 now = LiveTV.nowMs()
-                n += 1
-                if chip == "On Now" { creator = await session.creatorLive() }   // AJ's stream pops in / drops off
-                if n % 3 == 0 || chip == "On Now" {   // scores move every minute while On Now is showing
+                sinceGames += step; sinceSlow += step
+                let onNow = chip == "On Now"
+                if step == 30 || onNow || sinceGames >= 180 {
+                    sinceGames = 0
                     sports = await LiveTV.games(session)
                     finals = await LiveTV.finals(session)
+                }
+                // the slower things: AJ's stream popping in / dropping off, and the 🔔 set
+                if sinceSlow >= (onNow ? 60 : 180) {
+                    sinceSlow = 0
+                    if onNow { creator = await session.creatorLive() }
                     await remStore.load(session)
                 }
             }
