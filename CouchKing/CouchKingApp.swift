@@ -31,7 +31,11 @@ struct CouchKingApp: App {
                     // straight into the player on a sample file — see PlayerView+Native
                     PlayerView(request: NativeEngine.selfTestRequest(test))
                 } else {
+                    #if os(tvOS) || os(macOS)
+                    if ProcessInfo.processInfo.environment["CK_UI_SELFTEST"] != nil { UISelfTest() } else { RootView() }
+                    #else
                     RootView()
+                    #endif
                 }
             }
                 .environmentObject(session)

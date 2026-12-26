@@ -47,6 +47,10 @@ jobs:
           xcrun simctl launch "$UDID" app.couchking.ios
           sleep 15
           xcrun simctl io "$UDID" screenshot shot-tvos.png
+          xcrun simctl terminate "$UDID" app.couchking.ios || true
+          SIMCTL_CHILD_CK_UI_SELFTEST=1 xcrun simctl launch "$UDID" app.couchking.ios
+          sleep 20
+          xcrun simctl io "$UDID" screenshot shot-tvos-render.png
           xcrun simctl spawn "$UDID" launchctl list | grep -i couchking && echo "TVOS APP STILL RUNNING"
       - name: Launch smoke test (Mac)
         if: matrix.name == 'macos'
@@ -60,6 +64,12 @@ jobs:
           sleep 15
           pgrep -lf "CouchKing.app/Contents/MacOS" && echo "MAC APP STILL RUNNING"
           screencapture -x shot-mac.png || true
+          pkill -f "CouchKing.app/Contents/MacOS" || true
+          sleep 2
+          BIN=$(find "$APP/Contents/MacOS" -type f -perm +111 | head -1)
+          CK_UI_SELFTEST=1 "$BIN" &
+          sleep 20
+          screencapture -x shot-mac-render.png || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "shots-${{ matrix.name }}", path: "shot-*.png", if-no-files-found: ignore }
