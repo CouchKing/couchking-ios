@@ -25,7 +25,11 @@ struct LiveTVView: View {
     @State var tune: Meta?
     @State var gamesTask: Task<Void, Never>?
     @State var creator: CreatorLive?
-    @State var reminders: Set<String> = []     // game ids this profile has a 🔔 on
+    /// 🔔 ids this profile has a reminder on — one shared set, so a bell set in the guide shows
+    /// on the game cards too (and the other way round).
+    @ObservedObject var remStore = LiveReminderStore.shared
+    var reminders: Set<String> { remStore.ids }
+    @State var finals: [LiveGame] = []         // today's finished games (On Now ▸ Final scores today)
     @State var showMultiview = false           // ⊞ up-to-4-channels grid (iPhone + Apple TV)
     @State var extras: [LiveChannel] = []      // Local + 24/7 line-ups for the guide (iPhone / iPad, USA)
     @State var searchOpen = false              // Jump To ▸ 🔎 Search opens the search field
@@ -465,7 +469,8 @@ struct LiveTVView: View {
             if list.count == 1 && list[0].id == "cklive:upgrade" { locked = true }
         }
         sports = await LiveTV.games(session)
-        reminders = await LiveTV.reminders(session)   // 🔔 which upcoming games already have one
+        finals = await LiveTV.finals(session)
+        await remStore.load(session)   // 🔔 which upcoming games / programmes already have one
         if catalogChip { await loadCatalog() }
         builtAt = LiveTV.nowMs()
         loading = false
@@ -478,16 +483,8 @@ struct LiveTVView: View {
     /// Long-press an upcoming game → set/cancel its reminder. Optimistic: flip the 🔔 instantly,
     /// POST the desired state, roll back if the server rejects (matches Android's toggle + flash).
     func toggleReminder(_ g: LiveGame) {
-        guard !session.email.isEmpty else { return }
-        let id = LiveTV.gameRemID(g)
-        let on = !reminders.contains(id)
-        if on { reminders.insert(id) } else { reminders.remove(id) }
-        #if os(iOS)
-        if on { Push.register() }   // make sure a push token exists so the reminder can land
-        #endif
         Task {
-            let ok = await LiveTV.setReminder(session, game: g, on: on)
-            if !ok { if on { reminders.remove(id) } else { reminders.insert(id) } }   // roll back
+            _ = await remStore.toggle(session, id: LiveTV.gameRemID(g), title: g.t, startMs: g.s, kind: "game", ch: g.ch)
         }
     }
 
@@ -528,7 +525,8 @@ struct LiveTVView: View {
                 if chip == "On Now" { creator = await session.creatorLive() }   // AJ's stream pops in / drops off
                 if n % 3 == 0 || chip == "On Now" {   // scores move every minute while On Now is showing
                     sports = await LiveTV.games(session)
-                    reminders = await LiveTV.reminders(session)
+                    finals = await LiveTV.finals(session)
+                    await remStore.load(session)
                 }
             }
         }

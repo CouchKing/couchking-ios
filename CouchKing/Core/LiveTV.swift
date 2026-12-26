@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 // Live TV data layer (IOS_CONTRACTS.md §2): guide.json / fav / games.json on the user's own
 // addon authority. All times are epoch ms, displayed in America/New_York like every client.
@@ -109,6 +110,8 @@ struct LiveGuide {
 struct LiveTeam: Hashable {
     let a: String, n: String, sc: String
     var logo: String = ""
+    /// Timeouts left (football, 0–3); -1 when the server didn't send any.
+    var to: Int = -1
     /// A small copy of the team logo (ESPN's resizer for their own art), nil when there is none.
     var logoURL: URL? {
         guard !logo.isEmpty else { return nil }
@@ -127,19 +130,31 @@ struct LiveGame: Identifiable, Hashable {
     /// Live score ("MIA 30 – BOS 44") and clock ("2nd 7:17") while a game is in progress; both
     /// empty before tip-off or when the server has no score (Android gameScore/gameClock parity).
     let score: String, clock: String
-    var id: String { chid + "|" + String(s) }
+    /// Live extras (Dec 26): `sit` = down & distance / outs, `pos` = code of the team with the
+    /// ball, `rz` = inside the red zone. `fin` = one of today's finished games (games.json
+    /// `finals`, no channel). `sport` is stamped by the list that owns the game.
+    let sit: String, pos: String, rz: Bool, fin: Bool
+    var sport = ""
+    var id: String { fin ? "fin|" + t + "|" + String(s) : chid + "|" + String(s) }
     init?(_ o: [String: Any]) {
-        guard let chid = o["chid"] as? String else { return nil }
+        let done = (o["fin"] as? Bool) ?? ((o["fin"] as? Int ?? 0) == 1)
+        guard let chid = (o["chid"] as? String) ?? (done ? "" : nil) else { return nil }
         self.chid = chid
+        fin = done
+        sit = (o["sit"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        pos = o["pos"] as? String ?? ""
+        rz = (o["rz"] as? Bool) ?? ((o["rz"] as? Int ?? 0) == 1)
+        sport = o["sp"] as? String ?? ""
         t = o["t"] as? String ?? ""; ch = o["ch"] as? String ?? ""
         logo = o["logo"] as? String ?? ""
         s = StateMerge.stamp(o["s"]); e = StateMerge.stamp(o["e"])
         when = o["when"] as? String ?? ""; rg = o["rg"] as? String ?? "US"
         let tm = o["tm"] as? [[String: Any]] ?? []
-        teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: $0["sc"] as? String ?? "",
-                                     logo: $0["logo"] as? String ?? "") }
+        teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: LiveGame.text($0["sc"]),
+                                     logo: $0["logo"] as? String ?? "",
+                                     to: ($0["to"] as? Int) ?? ($0["to"] as? String).flatMap { Int($0) } ?? -1) }
         st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-        let sc = tm.map { ($0["a"] as? String ?? "", $0["sc"] as? String ?? "") }
+        let sc = tm.map { ($0["a"] as? String ?? "", LiveGame.text($0["sc"])) }
         if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {
             score = "\(sc[0].0) \(sc[0].1) – \(sc[1].0) \(sc[1].1)"
             let st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
@@ -147,6 +162,17 @@ struct LiveGame: Identifiable, Hashable {
                 clock = String(st[r.upperBound...]) + " " + String(st[..<r.lowerBound])
             } else { clock = st }
         } else { score = ""; clock = "" }
+    }
+    /// A score may arrive as a string ("21") or a bare number.
+    static func text(_ v: Any?) -> String {
+        if let s = v as? String { return s }
+        if let n = v as? Int { return String(n) }
+        return ""
+    }
+    /// The status line period-first: ESPN "7:17 - 2nd" → "2nd 7:17"; anything else as sent.
+    var periodClock: String {
+        guard let r = st.range(of: " - ") else { return st }
+        return String(st[r.upperBound...]) + " " + String(st[..<r.lowerBound])
     }
     var meta: Meta {
         var m = Meta(id: chid, type: "tv", name: t.isEmpty ? ch : t, poster: logo.isEmpty ? nil : logo)
@@ -171,8 +197,9 @@ struct LiveSport: Identifiable {
     init?(_ o: [String: Any], now: Int) {
         guard let s = o["sport"] as? String else { return nil }
         sport = s; emoji = o["emoji"] as? String ?? ""
-        live = (o["live"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }
-        soon = (o["soon"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }
+        let stamp: (LiveGame) -> LiveGame = { g in var g = g; g.sport = s; return g }
+        live = (o["live"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }.map(stamp)
+        soon = (o["soon"] as? [[String: Any]] ?? []).compactMap(LiveGame.init).filter { $0.e > now }.map(stamp)
     }
 }
 
@@ -215,6 +242,7 @@ enum LiveTV {
     // fix, Nov 14).
     private static var guideCache: [String: (Int, LiveGuide)] = [:]   // "profile|region" → (fetched ms, guide)
     private static var gamesCache: (Int, [LiveSport])? = nil
+    private static var finalsCache: [LiveGame] = []
 
     /// GET /live/{KEY}/guide.json?p=&r= — cached ~55s per profile+region; `force` bypasses
     /// (fav/recent dirty). Returns nil on network failure, `.locked` when the key is
@@ -286,6 +314,7 @@ enum LiveTV {
     static func games(_ session: Session) async -> [LiveSport] {
         if let c = gamesCache, nowMs() - c.0 < 60_000 { return c.1 }
         gamesCache = nil
+        finalsCache = []
         guard let h = host(session), !key(session).isEmpty,
               let r = try? await API.json("/live/\(key(session))/games.json", base: h) else { return [] }
         let at = StateMerge.stamp(r["at"])
@@ -293,7 +322,18 @@ enum LiveTV {
         var sports = (r["sports"] as? [[String: Any]] ?? []).compactMap { LiveSport($0, now: now) }
         sports.sort { (sportsOrder.firstIndex(of: $0.sport) ?? 99) < (sportsOrder.firstIndex(of: $1.sport) ?? 99) }
         gamesCache = (nowMs(), sports)
+        finalsCache = (r["finals"] as? [[String: Any]] ?? []).compactMap { o -> LiveGame? in
+            var o = o; o["fin"] = true
+            return LiveGame(o)
+        }
         return sports
+    }
+
+    /// Today's finished games (games.json `finals`) — rides the same 60s fetch as `games`.
+    @MainActor
+    static func finals(_ session: Session) async -> [LiveGame] {
+        _ = await games(session)
+        return finalsCache
     }
 
     /// GUIDE SECTIONS (Dec 26, Android 2.0.388 parity): the Local and 24/7 line-ups as guide rows
@@ -366,16 +406,30 @@ enum LiveTV {
     /// POST /tvapp/notif-game — set (`on`) or cancel a reminder for a game on THIS profile.
     @MainActor
     static func setReminder(_ session: Session, game: LiveGame, on: Bool) async -> Bool {
+        await setReminder(session, id: gameRemID(game), title: game.t, startMs: game.s, kind: "game", ch: game.ch, on: on)
+    }
+
+    /// The reminder id for a guide programme — "cklive:<channel id>:<startMs>", the same id on
+    /// every platform. An Upcoming game row stands in for a real channel (`real`), so its id
+    /// equals the game's own (`gameRemID`).
+    static func progRemID(_ c: LiveChannel, _ p: LiveProg) -> String {
+        let cid = c.real.isEmpty ? c.id : c.real
+        return (cid.hasPrefix("cklive:") ? cid : "cklive:" + cid) + ":" + String(p.s)
+    }
+
+    /// POST /tvapp/notif-game for any guide programme (Dec 26): `kind` ("game" | "show") and `ch`
+    /// only shape the wording of the notification. The server wants the start in SECONDS.
+    @MainActor
+    static func setReminder(_ session: Session, id: String, title: String, startMs: Int,
+                            kind: String, ch: String, on: Bool) async -> Bool {
         let e = session.email, t = session.token
         guard !e.isEmpty, !t.isEmpty else { return false }
         let r = try? await API.postJSON("/tvapp/notif-game", body: [
             "e": e, "t": t, "pid": profile(session),
-            "id": gameRemID(game), "title": game.t,
-            "start": g_startSeconds(game), "on": on])
+            "id": id, "title": title, "start": startMs / 1000,
+            "kind": kind, "ch": ch, "on": on])
         return (r?["ok"] as? Bool) ?? false
     }
-    /// server wants seconds; games.json `s` is epoch MS.
-    private static func g_startSeconds(_ g: LiveGame) -> Int { g.s / 1000 }
 
     /// Category / search channels from the addon's tv catalog. "24/7" goes over as `24-7`.
     @MainActor
@@ -413,5 +467,49 @@ enum LiveTV {
         case 1: return "Tomorrow"
         default: return LiveTV.day(now + day * 86_400_000)
         }
+    }
+}
+
+/// 🔔 Live TV reminders shared by every guide (the Live TV page, On Now and the guide inside the
+/// player). Stored per PROFILE on the server, so a bell set on one device shows on the others and
+/// the phone gets the notification ~10 min before. id = "cklive:<channel id>:<startMs>".
+@MainActor
+final class LiveReminderStore: ObservableObject {
+    static let shared = LiveReminderStore()
+    @Published var ids: Set<String> = []
+    private var owner = ""          // which profile `ids` belongs to
+    private var busy = Set<String>()
+
+    /// Refresh the set from the server. A failed fetch keeps what is on screen.
+    func load(_ session: Session) async {
+        let who = session.email + "|" + LiveTV.profile(session)
+        if who != owner { owner = who; ids = [] }
+        guard !session.email.isEmpty, !session.token.isEmpty else { return }
+        let fresh = await LiveTV.reminders(session)
+        guard who == owner else { return }
+        // never overwrite a bell that is mid-toggle
+        if busy.isEmpty && fresh != ids { ids = fresh }
+    }
+
+    /// Flip a reminder: the bell changes at once, the server is told, and it flips back if the
+    /// server says no. Returns the line to show (nil = nothing to say: a repeat press while the
+    /// first is still on its way).
+    func toggle(_ session: Session, id: String, title: String, startMs: Int, kind: String, ch: String) async -> String? {
+        guard !session.email.isEmpty, !session.token.isEmpty else { return "Sign in first" }
+        guard !busy.contains(id) else { return nil }
+        let on = !ids.contains(id)
+        busy.insert(id)
+        if on { ids.insert(id) } else { ids.remove(id) }
+        #if os(iOS)
+        if on { Push.register() }   // make sure a push token exists so the reminder can land
+        #endif
+        let ok = await LiveTV.setReminder(session, id: id, title: title, startMs: startMs, kind: kind, ch: ch, on: on)
+        busy.remove(id)
+        if !ok {
+            if on { ids.remove(id) } else { ids.insert(id) }
+            return "Couldn't update that — try again"
+        }
+        return on ? "🔔 Reminder set — your phone gets a heads-up ~10 min before \(title)"
+                  : "🔕 Reminder canceled — \(title)"
     }
 }

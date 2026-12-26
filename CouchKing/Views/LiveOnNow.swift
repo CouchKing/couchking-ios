@@ -20,7 +20,7 @@ extension LiveTVView {
         if !live.isEmpty {
             onNowStrip("Live games") {
                 ForEach(live) { g in
-                    Button { tune = g.meta } label: { OnNowGameCard(game: g, live: true, reminder: false) }
+                    Button { tune = g.meta } label: { OnNowGameCard(game: g, live: true, reminder: false, now: now) }
                         .buttonStyle(.plain)
                 }
             }
@@ -29,10 +29,17 @@ extension LiveTVView {
             onNowStrip("Coming up") {
                 ForEach(Array(soon.prefix(12))) { g in
                     let hasRem = reminders.contains(LiveTV.gameRemID(g))
-                    Button { tune = g.meta } label: { OnNowGameCard(game: g, live: false, reminder: hasRem) }
+                    Button { tune = g.meta } label: { OnNowGameCard(game: g, live: false, reminder: hasRem, now: now) }
                         .buttonStyle(.plain)
                         .ckGameReminderMenu(show: true, on: hasRem) { toggleReminder(g) }
                 }
+            }
+        }
+        // today's finished games, each marked FINAL — only with sports on, and only when scores
+        // are allowed to show (a final without its score says nothing). Not tappable: it's over.
+        if sportsOn && region.isEmpty && !finals.isEmpty && session.pref("liveScores", true) {
+            onNowStrip("Final scores today") {
+                ForEach(finals) { g in OnNowGameCard(game: g, live: true, reminder: false, now: now) }
             }
         }
         if !favs.isEmpty { onNowChannels("★ Your favorite channels", favs) }
@@ -108,33 +115,64 @@ struct OnNowRow: Identifiable {
     var id: String { title }
 }
 
-/// A game: status pill (LIVE / HALFTIME / BREAK / FINAL, or the start time) + clock, both teams
-/// with their scores, and the channel it's on.
+/// A game, drawn like a TV scoreboard: status pill (LIVE / HALFTIME / BREAK / FINAL, or the start
+/// time — "IN 12 MIN" for the last hour) + the clock ("2nd Qtr · 7:17"), both teams with their
+/// scores (a 🏈 after the team with the ball, three small bars for timeouts left), and a bottom
+/// line: the down & distance / outs while live (red inside the red zone), else the channel.
 struct OnNowGameCard: View {
     @EnvironmentObject var session: Session
     let game: LiveGame
     let live: Bool
     let reminder: Bool
+    var now = LiveTV.nowMs()
+
+    static let amber = Color(red: 0.96, green: 0.72, blue: 0.24)   // #F5B83D
 
     private var pill: (String, Color, Color) {
-        let gold = Color(red: 0.96, green: 0.72, blue: 0.24), ink = Color(red: 0.11, green: 0.08, blue: 0)
-        if !live { return (game.when.isEmpty ? "LATER" : game.when, Theme.panel, Color(red: 0.79, green: 0.76, blue: 0.95)) }
+        let ink = Color(red: 0.11, green: 0.08, blue: 0)
+        if !live {
+            // the last hour before a game counts down
+            let m = (game.s - now + 59_999) / 60_000
+            if m >= 1 && m <= 60 { return ("IN \(m) MIN", Theme.accent, .white) }
+            return (game.when.isEmpty ? "LATER" : game.when, Theme.panel, Color(red: 0.79, green: 0.76, blue: 0.95))
+        }
         let st = game.st.lowercased()
-        if st.contains("half") { return ("HALFTIME", gold, ink) }
-        if st.contains("end") || st.contains("intermission") || st.contains("delay") { return ("BREAK", gold, ink) }
-        if st.contains("final") { return ("FINAL", Theme.card2, .white) }
+        if st.contains("half") { return ("HALFTIME", OnNowGameCard.amber, ink) }
+        if st.contains("end") || st.contains("intermission") || st.contains("delay") { return ("BREAK", OnNowGameCard.amber, ink) }
+        if st.contains("final") || game.fin { return ("FINAL", Color(red: 0.23, green: 0.21, blue: 0.34), .white) }
         return ("LIVE", Color(red: 0.9, green: 0.28, blue: 0.3), .white)
+    }
+
+    /// "2nd 7:17" → "2nd Qtr · 7:17" (Football / Basketball), "2nd Period · 7:17" (Hockey);
+    /// anything else ("Top 5th") stays as the scoreboard sent it.
+    private var clockLine: String {
+        let c = game.periodClock
+        let unit: String
+        switch game.sport {
+        case "Football", "Basketball": unit = "Qtr"
+        case "Hockey": unit = "Period"
+        default: return c
+        }
+        for p in ["1st ", "2nd ", "3rd ", "4th "] where c.hasPrefix(p) && c.count > p.count {
+            return p + unit + " \u{00B7} " + String(c.dropFirst(p.count))
+        }
+        return c
     }
 
     var body: some View {
         let p = pill
+        let showSc = live && session.pref("liveScores", true)
+        let inPlay = showSc && p.0 == "LIVE"
+        let sit = inPlay ? game.sit : ""
+        let pos = inPlay ? game.pos : ""
+        let sc = game.teams.map { Int($0.sc) ?? -1 }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(p.0).font(.system(size: 10, weight: .heavy)).foregroundStyle(p.2)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(p.1, in: Capsule())
-                if live && p.0 == "LIVE" && !game.clock.isEmpty {
-                    Text(game.clock).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                if live && p.0 == "LIVE" && !clockLine.isEmpty {
+                    Text(clockLine).font(.system(size: 11)).foregroundStyle(Color(red: 0.79, green: 0.76, blue: 0.95)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if reminder { Text("🔔").font(.system(size: 11)) }
@@ -142,6 +180,8 @@ struct OnNowGameCard: View {
             if game.teams.count == 2 {
                 ForEach(0..<2, id: \.self) { i in
                     let t = game.teams[i]
+                    let lead = showSc && sc[i] >= 0 && sc[i] > sc[1 - i]
+                    let bright = lead || !showSc || sc[0] == sc[1]
                     HStack(spacing: 8) {
                         // real team logo (games.json tm[].logo); the coloured code circle
                         // stays as the fallback while it loads or when there is none
@@ -153,10 +193,25 @@ struct OnNowGameCard: View {
                                 .frame(width: 30, height: 30)
                                 .background(OnNowGameCard.badge(t.a.isEmpty ? t.n : t.a), in: Circle())
                         }
-                        Text(t.n.isEmpty ? t.a : t.n).font(.system(size: 14)).lineLimit(1)
+                        // the team with the ball gets a football after its name
+                        (Text(t.n.isEmpty ? t.a : t.n).font(.system(size: 14, weight: lead ? .bold : .regular))
+                            + Text(!pos.isEmpty && pos == t.a ? "  🏈" : "").font(.system(size: 11)))
+                            .foregroundStyle(bright ? Color.white : Theme.dim).lineLimit(1)
                         Spacer(minLength: 4)
-                        if live && !t.sc.isEmpty && session.pref("liveScores", true) {
+                        // timeouts left: filled bars = still have them
+                        if inPlay && t.to >= 0 && t.to <= 3 {
+                            HStack(spacing: 2) {
+                                ForEach(0..<3, id: \.self) { k in
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(k < t.to ? OnNowGameCard.amber : OnNowGameCard.amber.opacity(0.22))
+                                        .frame(width: 7, height: 3)
+                                }
+                            }
+                            .accessibilityLabel("\(t.to) timeouts left")
+                        }
+                        if showSc && !t.sc.isEmpty {
                             Text(t.sc).font(.system(size: 18, weight: .bold)).monospacedDigit()
+                                .foregroundStyle(bright ? Color.white : Theme.dim)
                         }
                     }
                     .padding(.top, i == 0 ? 9 : 5)
@@ -166,7 +221,10 @@ struct OnNowGameCard: View {
                     .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
                     .padding(.top, 9)
             }
-            Text(game.ch).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 8)
+            // bottom line: the situation while the game is live, else the channel it's on
+            Text(sit.isEmpty ? (game.ch.isEmpty ? " " : game.ch) : sit).font(.system(size: 11))
+                .foregroundStyle(sit.isEmpty ? Theme.dim : (game.rz ? Color(red: 1, green: 0.42, blue: 0.42) : OnNowGameCard.amber))
+                .lineLimit(1).padding(.top, 8)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .frame(width: 210, alignment: .leading)
