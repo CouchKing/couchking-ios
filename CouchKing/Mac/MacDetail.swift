@@ -81,7 +81,7 @@ struct MacDetail: View {
     /// `.d-btns` — all ghost: 🎬 Trailer · + My List · Mark watched · ⬇ Download (movies) · 👍 · 👎.
     private var buttons: some View {
         HStack(spacing: 9.6) {
-            if let yt = ytId { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
+            if let yt = ytId, !session.kidMode { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
             Button(session.inLibrary(meta.id) ? "✓ In My List" : "+ My List") { session.toggleLibrary(meta) }
             Button(session.isWatched(meta.id) ? "✓ Watched" : "Mark watched") { session.toggleWatched(meta) }
             // ⬇ Download (Dec 8, AJ "can we do mac too"): movies only — the same resolved stream the
@@ -96,7 +96,7 @@ struct MacDetail: View {
     /// `#d-cast` — up to 10 name chips (#2a2545, hover #3a3560) → person page.
     @ViewBuilder private var castRow: some View {
         let cast = Array((full["cast"] as? [String] ?? []).prefix(10))
-        if !cast.isEmpty {
+        if !cast.isEmpty && !session.kidMode {   // Kids: a person page lists everything they were in
             FlowRow(spacing: 7.2) {
                 ForEach(cast, id: \.self) { name in
                     Hovering { hover in
@@ -214,11 +214,11 @@ struct MacEpisodeRow: View {
                                 .frame(width: 24, height: 24).background(Desk.bg.opacity(0xD9 / 255.0), in: Circle())
                         }; Spacer() }.padding(4.8)
                     }
-                    if progress > 0.01 {
+                    if watched || progress > 0.01 {   // watched = the full bar (iPhone parity)
                         VStack { Spacer()
                             ZStack(alignment: .leading) {
                                 Rectangle().fill(Color.black.opacity(0.6))
-                                Rectangle().fill(Desk.accent).frame(width: 150 * progress)
+                                Rectangle().fill(Desk.accent).frame(width: 150 * (watched ? 1 : progress))
                             }.frame(height: 4)
                         }
                     }

@@ -4,15 +4,45 @@ import SwiftUI
 // Profiles on Apple TV + Mac.
 // • Apple TV = the Firestick picker (MainActivity showProfilePicker ~805 / avatarView ~795 /
 //   showProfileCreate / showProfileEdit): "Who's watching?" 28sp, one centered row of 92dp
-//   face circles in the profile colour (emoji, else the initial) with the name under them, a
-//   "＋ Add profile" circle (#241F3D, #4A4470 ring) while < 5, the cursor lands on the first
-//   face, hold OK on a face = edit / remove.
+//   faces (the profile's picture, else its first letter on its colour) with the name under
+//   them, a "＋ Add profile" circle (#241F3D, #4A4470 ring) while < 5, the cursor lands on the
+//   first face, hold OK on a face = edit / remove.
 // • Mac = the desktop profile manager (app.js profileManager ~2100, style.css .prof-card):
 //   a 16px-radius card over a #000A scrim — "Profiles", one row per person (current = primary
-//   button, others ghost) with ✎ and 🗑, "+ Add profile"; the edit view has name, the 24
-//   avatar buttons, the 8 colour swatches, Save and ‹ Back.
-// Both use the reference apps' shared avatar + colour choices (catalog.js AVATAR_CHOICES /
-// COLOR_CHOICES); iPhone keeps its own picker.
+//   button, others ghost) with ✎ and 🗑, "+ Add profile"; the edit view has the name, the
+//   picture, the Kids switch, Save and ‹ Back.
+// Same rules as iPhone (ProfileEditView): no emoji or colour pickers — a new profile shows its
+// first letter on an automatic colour until a picture is chosen (ProfilesKidsTVMac.swift has
+// the chooser); a Kids profile can carry an optional 4-number PIN, asked when leaving it.
+
+/// What the create / edit forms share with iPhone's ProfileEditView.save.
+enum ProfileFormRules {
+    /// "" = fine; otherwise the line to show under the PIN field.
+    static func pinProblem(kid: Bool, pin: String) -> String {
+        let code = kid ? pin.trimmingCharacters(in: .whitespaces) : ""
+        if !code.isEmpty && !(code.count == 4 && code.allSatisfy { $0.isNumber }) {
+            return "The PIN needs 4 numbers — or leave it empty for no PIN"
+        }
+        return ""
+    }
+    /// Save a new or existing profile; returns the new profile's id when one was made.
+    @MainActor @discardableResult
+    static func save(_ session: Session, profile: Profile?, name n: String, avatar: String, color: String,
+                     pic: String, kid: Bool, pin: String) -> String? {
+        let code = kid ? pin.trimmingCharacters(in: .whitespaces) : ""
+        // a letter avatar follows the name; a chosen emoji (older profiles) is kept
+        let face = Profile.isLetterAvatar(avatar) ? Profile.letter(for: n) : avatar
+        if let p = profile {
+            session.renameProfile(p.id, name: n, avatar: face, color: color, pic: pic)
+            if kid != p.kid || code != p.pin { session.setKid(p.id, kid: kid, pin: code) }
+            return nil
+        }
+        let id = session.addProfile(name: n, avatar: face, color: color, pic: pic)
+        if let id, kid { session.setKid(id, kid: true, pin: code) }
+        return id
+    }
+    static let kidNote = "Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile; leave it empty for no PIN."
+}
 
 #if os(tvOS)
 enum ProfileRoute: Hashable { case create, edit(String) }
@@ -23,6 +53,11 @@ struct TVWhoIsWatching: View {
     var onDone: (() -> Void)? = nil
     @Namespace private var ns
     @State private var path: [ProfileRoute] = []
+    @State private var pinAsk: KidPinRequest?
+    /// Run `go` — after the PIN when this Apple TV is locked into a Kids profile and `go` leaves it.
+    private func kidGate(_ target: String?, _ go: @escaping () -> Void) {
+        if let kp = session.kidLock, target != kp.id { pinAsk = KidPinRequest(profile: kp, go: go) } else { go() }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -33,21 +68,26 @@ struct TVWhoIsWatching: View {
                 HStack(spacing: 0) {
                     ForEach(Array(session.profiles.enumerated()), id: \.element.id) { i, p in
                         Button {
-                            session.switchProfile(p.id)
-                            session.push()
-                            onDone?()
-                        } label: { face(FaceCircle(profile: p, size: TV.dp(92)), p.name, dim: false) }
+                            kidGate(p.id) {
+                                session.switchProfile(p.id)
+                                session.push()
+                                onDone?()
+                            }
+                        } label: {
+                            face(FaceCircle(profile: p, size: TV.dp(92)), p.name, dim: false,
+                                 tag: p.kid ? (p.pin.isEmpty ? "KIDS" : "KIDS 🔒") : "")
+                        }
                         .buttonStyle(TVRingButton(radius: TV.dp(18)))
                         .prefersDefaultFocus(i == 0, in: ns)
                         .contextMenu {
-                            Button("Edit profile") { path.append(.edit(p.id)) }
+                            Button("Edit profile") { kidGate(nil) { path.append(.edit(p.id)) } }
                             if session.profiles.count > 1 {
-                                Button("Delete profile", role: .destructive) { session.deleteProfile(p.id) }
+                                Button("Delete profile", role: .destructive) { kidGate(nil) { session.deleteProfile(p.id) } }
                             }
                         }
                     }
                     if session.profiles.count < 5 {
-                        NavigationLink(value: ProfileRoute.create) {
+                        Button { kidGate(nil) { path.append(.create) } } label: {
                             face(Text("＋").font(.system(size: TV.sp(38))).foregroundStyle(TV.dim)
                                     .frame(width: TV.dp(92), height: TV.dp(92))
                                     .background(TV.card2, in: Circle())
@@ -76,21 +116,28 @@ struct TVWhoIsWatching: View {
         }
         // from the rail: Menu closes the switcher (a pushed create/edit page pops first)
         .onExitCommand(perform: path.isEmpty ? onDone : nil)
+        .fullScreenCover(item: $pinAsk) { r in
+            HubKidPin(request: r, onClose: { pinAsk = nil }).environmentObject(session)
+        }
     }
 
-    private func face<A: View>(_ avatar: A, _ name: String, dim: Bool) -> some View {
+    private func face<A: View>(_ avatar: A, _ name: String, dim: Bool, tag: String = "") -> some View {
         VStack(spacing: 0) {
             avatar
             Text(name).font(.system(size: TV.sp(15))).foregroundStyle(dim ? TV.dim : .white)
                 .lineLimit(1).padding(.top, TV.dp(8))
+            // every face keeps the same height, tagged or not, so the row stays level
+            Text(tag.isEmpty ? " " : tag).font(.system(size: TV.sp(11), weight: .bold)).foregroundStyle(TV.dim)
+                .padding(.top, TV.dp(3))
         }
         .padding(.horizontal, TV.dp(14)).padding(.top, TV.dp(14)).padding(.bottom, TV.dp(12))
     }
 }
 #endif
 
-/// Create / edit (showProfileCreate / showProfileEdit on TV; the desktop card's edit view
-/// reuses the same pickers): name, avatar choices, colour swatches, Save / Create, Delete.
+/// Create / edit (showProfileCreate / showProfileEdit on TV; the Mac's first-run page): the
+/// face as it will look, name, Choose picture, the Kids switch with its optional PIN,
+/// Save / Create, Delete.
 struct ProfileFormHub: View {
     @EnvironmentObject var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -102,90 +149,67 @@ struct ProfileFormHub: View {
     @State private var name = ""
     @State private var avatar = ""
     @State private var color = ""
+    @State private var pic = ""
+    @State private var kid = false
+    @State private var pin = ""
+    @State private var pinError = ""
+    @State private var loaded = false
+
+    #if os(tvOS)
+    private static let faceSize = TV.dp(84)
+    #else
+    private static let faceSize: CGFloat = 84
+    #endif
 
     var body: some View {
         HubPage(title: first ? "Create your profile" : (profile == nil ? "Add a profile" : "Edit profile"), root: first) {
             HubDim(text: profile == nil ? "Your watchlist, progress, and picks stay yours."
-                                        : "Change the name, picture, or color — or remove this profile.")
+                                        : "Change the name or picture — or remove this profile.")
+            FaceCircle(profile: nil, size: Self.faceSize,
+                       glyph: Profile.isLetterAvatar(avatar) ? Profile.letter(for: name) : avatar,
+                       tint: color, pic: pic)
+                .padding(.vertical, HubRowGap.v)
             HubField(hint: "Name", text: $name)
-            ProfilePickers(avatar: $avatar, color: $color)
+            NavigationLink { HubPicChooser(pic: $pic) } label: {
+                HubRowLabel(label: pic.isEmpty ? "Choose picture" : "Change picture",
+                            value: pic.isEmpty ? "Characters, shows, movies, faces" : "")
+            }
+            .buttonStyle(HubRowStyle())
+            .padding(.vertical, HubRowGap.v)
+            if !pic.isEmpty {
+                HubRow(label: "Remove picture", value: "Back to the letter") { pic = "" }
+            }
+            if !first {
+                // 🧒 Kids profile + optional PIN (iPhone / Android / web parity)
+                HubRow(label: "Kids profile", value: kid ? "On" : "Off") { kid.toggle(); pinError = "" }
+                if kid {
+                    HubField(hint: "PIN — 4 numbers (optional)", text: $pin).ckNumberField()
+                    if !pinError.isEmpty { HubErrorText(text: pinError) }
+                    HubDim(text: ProfileFormRules.kidNote)
+                }
+            }
             HubPill(text: first ? "Start watching" : (profile == nil ? "Create" : "Save")) { save() }
             if let p = profile, session.profiles.count > 1 {
                 HubRow(label: "Delete profile") { session.deleteProfile(p.id); dismiss() }
             }
         }
         .onAppear {
-            if let p = profile { name = p.name; avatar = p.avatar; color = p.color }
+            guard !loaded else { return }   // coming back from the picture chooser must not reset the form
+            loaded = true
+            if let p = profile { name = p.name; avatar = p.avatar; color = p.color; pic = p.pic; kid = p.kid; pin = p.pin }
+            else { color = ProfileChoices.colors[session.profiles.count % ProfileChoices.colors.count] }
         }
     }
 
     private func save() {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty else { return }
-        if let p = profile { session.renameProfile(p.id, name: n, avatar: avatar, color: color) }
-        else {
-            let id = session.addProfile(name: n, avatar: avatar, color: color)
-            if first, let id { session.switchProfile(id) }
-        }
+        pinError = ProfileFormRules.pinProblem(kid: kid, pin: pin)
+        guard pinError.isEmpty else { return }
+        let id = ProfileFormRules.save(session, profile: profile, name: n, avatar: avatar, color: color,
+                                       pic: pic, kid: kid, pin: pin)
+        if first, let id { session.switchProfile(id) }
         if first { onDone?() } else { dismiss() }
-    }
-}
-
-/// `.avatar-pick` + `.color-pick` (desktop) / addAvatarColorPicker (Firestick).
-struct ProfilePickers: View {
-    @Binding var avatar: String
-    @Binding var color: String
-    var body: some View {
-        #if os(tvOS)
-        VStack(alignment: .leading, spacing: TV.dp(8)) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(TV.dp(44)), spacing: TV.dp(6)), count: 12),
-                      alignment: .leading, spacing: TV.dp(6)) {
-                ForEach(ProfileChoices.avatars, id: \.self) { a in
-                    Button { avatar = a } label: {
-                        Text(a).font(.system(size: TV.sp(20))).frame(width: TV.dp(40), height: TV.dp(40))
-                            .background(a == avatar ? TV.accent : TV.card2, in: RoundedRectangle(cornerRadius: TV.dp(10)))
-                    }
-                    .buttonStyle(TVRingButton(radius: TV.dp(10)))
-                }
-            }
-            HStack(spacing: TV.dp(10)) {
-                ForEach(ProfileChoices.colors, id: \.self) { c in
-                    Button { color = c } label: {
-                        Circle().fill(Profile.tint(c)).frame(width: TV.dp(30), height: TV.dp(30))
-                            .overlay(Circle().stroke(.white, lineWidth: c == color ? TV.dp(2) : 0))
-                            .opacity(c == color ? 1 : 0.6)
-                    }
-                    .buttonStyle(TVRingButton(radius: TV.dp(15)))
-                }
-            }
-        }
-        .padding(.vertical, TV.dp(6))
-        #else
-        VStack(alignment: .leading, spacing: 8) {
-            FlowRow(spacing: 6.4) {
-                ForEach(ProfileChoices.avatars, id: \.self) { a in
-                    Button { avatar = a } label: {
-                        Text(a).font(.system(size: 20.8))
-                            .padding(.horizontal, 9.6).padding(.vertical, 6.4)
-                            .background(a == avatar ? Desk.accent : Desk.card2, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .frame(maxWidth: 340, alignment: .leading)
-            HStack(spacing: 8) {
-                ForEach(ProfileChoices.colors, id: \.self) { c in
-                    Button { color = c } label: {
-                        Circle().fill(Profile.tint(c)).frame(width: 34, height: 34)
-                            .overlay(Circle().stroke(c == color ? Color.white : .clear, lineWidth: 2))
-                            .opacity(c == color ? 1 : 0.6)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.vertical, 8)
-        }
-        #endif
     }
 }
 
@@ -198,17 +222,30 @@ struct MacProfileManager: View {
     var onClose: (() -> Void)? = nil
     @State private var editing: Profile?
     @State private var creating = false
+    @State private var choosing = false     // the picture chooser, inside the card
     @State private var name = ""
-    @State private var avatar = "👤"
+    @State private var avatar = ""
     @State private var color = ""
+    @State private var pic = ""
+    @State private var kid = false
+    @State private var pin = ""
+    @State private var pinError = ""
     @State private var confirmDelete: Profile?
+    @State private var pinAsk: KidPinRequest?
+
+    /// Run `go` — after the PIN when this Mac is locked into a Kids profile and `go` leaves it.
+    private func kidGate(_ target: String?, _ go: @escaping () -> Void) {
+        if let kp = session.kidLock, target != kp.id { pinAsk = KidPinRequest(profile: kp, go: go) } else { go() }
+    }
 
     var body: some View {
         ZStack {
             (gate ? Desk.bg : Color.black.opacity(0.67)).ignoresSafeArea()
                 .onTapGesture { if !gate { onClose?() } }
             VStack(alignment: .leading, spacing: 12.8) {
-                if editing != nil || creating { editView } else { listView }
+                if choosing { chooseView }
+                else if editing != nil || creating { editView }
+                else { listView }
             }
             .padding(22.4)
             .frame(minWidth: 340, alignment: .leading)
@@ -222,6 +259,9 @@ struct MacProfileManager: View {
                     confirmDelete = nil
                 } cancel: { confirmDelete = nil }
             }
+            if let r = pinAsk {
+                HubKidPin(request: r, onClose: { pinAsk = nil })
+            }
         }
     }
 
@@ -230,19 +270,27 @@ struct MacProfileManager: View {
             Text("Profiles").font(.system(size: 18.7, weight: .bold)).foregroundStyle(Desk.fg)
             ForEach(session.profiles) { p in
                 HStack(spacing: 9.6) {
-                    Button { session.switchProfile(p.id); session.push(); onClose?() } label: {
-                        Text((p.avatar.isEmpty ? "👤" : p.avatar) + "  " + p.name)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { kidGate(p.id) { session.switchProfile(p.id); session.push(); onClose?() } } label: {
+                        HStack(spacing: 10) {
+                            FaceCircle(profile: p, size: 28)
+                            Text(p.name).lineLimit(1)
+                            if p.kid {
+                                Text(p.pin.isEmpty ? "KIDS" : "KIDS 🔒").font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Desk.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(DeskButton(kind: p.id == session.currentProfile ? .primary : .ghost))
-                    Button("✎") { open(p) }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Edit")
+                    Button("✎") { kidGate(nil) { open(p) } }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Edit")
                     if session.profiles.count > 1 {
-                        Button("🗑") { confirmDelete = p }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Delete profile")
+                        Button("🗑") { kidGate(nil) { confirmDelete = p } }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Delete profile")
                     }
                 }
             }
             if session.profiles.count < 5 {
-                Button("+ Add profile") { open(nil) }.buttonStyle(DeskButton(kind: .ghost))
+                Button("+ Add profile") { kidGate(nil) { open(nil) } }.buttonStyle(DeskButton(kind: .ghost))
             }
         }
     }
@@ -250,23 +298,64 @@ struct MacProfileManager: View {
     private var editView: some View {
         Group {
             Text(editing != nil ? "Edit profile" : "New profile").font(.system(size: 18.7, weight: .bold)).foregroundStyle(Desk.fg)
-            DeskField(placeholder: "Name", text: $name)
-            ProfilePickers(avatar: $avatar, color: $color)
+            HStack(spacing: 14) {
+                FaceCircle(profile: nil, size: 72,
+                           glyph: Profile.isLetterAvatar(avatar) ? Profile.letter(for: name) : avatar,
+                           tint: color, pic: pic)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(pic.isEmpty ? "Choose picture" : "Change picture") { choosing = true }
+                        .buttonStyle(DeskButton(kind: .ghost, small: true))
+                    if !pic.isEmpty {
+                        Button("Remove picture") { pic = "" }.buttonStyle(DeskButton(kind: .ghost, small: true))
+                    }
+                }
+            }
+            DeskField(placeholder: "Name", text: $name).frame(width: 340)
+            // 🧒 Kids profile + optional PIN (iPhone / Android / web parity)
+            Toggle("Kids profile", isOn: $kid)
+                .toggleStyle(.switch)
+                .font(.system(size: 15, weight: .bold)).foregroundStyle(Desk.fg)
+            if kid {
+                DeskField(placeholder: "PIN — 4 numbers (optional)", text: $pin).frame(width: 340)
+                if !pinError.isEmpty {
+                    Text(pinError).font(.system(size: 13)).foregroundStyle(Desk.danger).frame(width: 340, alignment: .leading)
+                }
+                Text(ProfileFormRules.kidNote).font(.system(size: 13)).foregroundStyle(Desk.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 340, alignment: .leading)
+            }
             Button("Save") { save() }.buttonStyle(DeskButton(kind: .primary))
             Button("‹ Back") { editing = nil; creating = false }.buttonStyle(DeskButton(kind: .ghost))
         }
     }
 
+    private var chooseView: some View {
+        Group {
+            Text("Choose picture").font(.system(size: 18.7, weight: .bold)).foregroundStyle(Desk.fg)
+            ScrollView {
+                PicChooserBody(pic: $pic) { choosing = false }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: 600, height: 460)
+            Button("‹ Back") { choosing = false }.buttonStyle(DeskButton(kind: .ghost))
+        }
+    }
+
     private func open(_ p: Profile?) {
         editing = p; creating = p == nil
-        name = p?.name ?? ""; avatar = p?.avatar.isEmpty == false ? p!.avatar : "👤"; color = p?.color ?? ""
+        choosing = false; pinError = ""
+        name = p?.name ?? ""; avatar = p?.avatar ?? ""; pic = p?.pic ?? ""
+        kid = p?.kid ?? false; pin = p?.pin ?? ""
+        color = p?.color ?? ProfileChoices.colors[session.profiles.count % ProfileChoices.colors.count]
     }
 
     private func save() {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty else { return }
-        if let p = editing { session.renameProfile(p.id, name: n, avatar: avatar, color: color) }
-        else { session.addProfile(name: n, avatar: avatar, color: color) }
+        pinError = ProfileFormRules.pinProblem(kid: kid, pin: pin)
+        guard pinError.isEmpty else { return }
+        ProfileFormRules.save(session, profile: editing, name: n, avatar: avatar, color: color,
+                              pic: pic, kid: kid, pin: pin)
         editing = nil; creating = false
     }
 }

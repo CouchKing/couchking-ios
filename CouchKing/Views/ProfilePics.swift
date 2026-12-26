@@ -136,7 +136,6 @@ enum PicStore {
     }
 }
 
-#if os(iOS)
 /// One pickable picture: `n` = whose face / which title, `u` = the image URL.
 struct ArtPick: Identifiable, Hashable {
     let n: String, u: String
@@ -148,6 +147,7 @@ struct ArtRow: Identifiable {
     var id: String { title }
 }
 
+#if os(iOS)
 /// "Choose picture": your own photo, a search (characters, shows, movies, people) and rows of
 /// faces and posters to pick from — the same sources as the website's chooser.
 struct ProfilePicChooser: View {
@@ -160,31 +160,8 @@ struct ProfilePicChooser: View {
     @State private var searched = ""
     @State private var searching = false
     @State private var photoError = ""
-    @State private var rows: [ArtRow] = ProfilePicChooser.shelf.map { ArtRow(title: $0.0, items: []) }
+    @State private var rows: [ArtRow] = ProfileArt.shelf.map { ArtRow(title: $0.0, items: []) }
     @State private var charRows: [ArtRow] = []
-
-    /// CHARACTERS FIRST: server-built portrait rows (/tvapp/picrows.json) lead, in this order;
-    /// the poster and actor rows follow.
-    static let charTitles = ["Movie characters", "Superheroes", "TV characters", "Cartoons",
-                             "Animated movie characters", "Anime characters", "Game characters"]
-
-    /// Row title → TMDB path (the website's list, in its order).
-    static let shelf: [(String, String)] = [
-        ("Popular faces", "person/popular"),
-        ("Shows", "trending/tv/week"),
-        ("Movies", "trending/movie/week"),
-        ("Anime", "discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
-        ("Anime movies", "discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
-        ("Superhero movies", "discover/movie?with_keywords=9715&sort_by=popularity.desc"),
-        ("Cartoon shows", "discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc"),
-        ("Kids & family", "discover/tv?with_genres=10762&sort_by=popularity.desc&with_original_language=en"),
-        ("Animated movies", "discover/movie?with_genres=16&sort_by=popularity.desc&with_original_language=en&certification_country=US&certification.lte=PG"),
-        ("Comedy", "discover/tv?with_genres=35&with_original_language=en&sort_by=vote_count.desc"),
-        ("Sci-fi & fantasy", "discover/tv?with_genres=10765&with_original_language=en&sort_by=vote_count.desc"),
-        ("Action", "discover/movie?with_genres=28&sort_by=vote_count.desc"),
-        ("Horror", "discover/movie?with_genres=27&sort_by=vote_count.desc&with_original_language=en"),
-        ("Classics", "discover/movie?primary_release_date.lte=1999-12-31&sort_by=vote_count.desc"),
-        ("Reality", "discover/tv?with_genres=10764&with_original_language=en&sort_by=popularity.desc")]
 
     var body: some View {
         ScrollView {
@@ -271,30 +248,12 @@ struct ProfilePicChooser: View {
         dismiss()
     }
 
-    /// The character rows, in `charTitles` order; a row the server didn't send is left out.
-    private func loadChars() async {
-        guard let j = try? await API.json("/tvapp/picrows.json"),
-              let rs = j["rows"] as? [[String: Any]] else { return }
-        var got: [String: [ArtPick]] = [:]
-        for r in rs {
-            guard let title = r["title"] as? String else { continue }
-            var seen = Set<String>(), out: [ArtPick] = []
-            for x in r["items"] as? [[String: Any]] ?? [] {
-                guard let u = x["img"] as? String, u.hasPrefix("http"), seen.insert(u).inserted else { continue }
-                out.append(ArtPick(n: x["n"] as? String ?? "", u: u))
-            }
-            got[title] = out
-        }
-        charRows = ProfilePicChooser.charTitles.compactMap { t in
-            guard let items = got[t], !items.isEmpty else { return nil }
-            return ArtRow(title: t, items: items)
-        }
-    }
+    private func loadChars() async { charRows = await ProfileArt.charRows() }
 
     private func loadRows() async {
         await withTaskGroup(of: (Int, [ArtPick]).self) { g in
-            for (i, row) in ProfilePicChooser.shelf.enumerated() {
-                g.addTask { (i, await ProfilePicChooser.art(row.1)) }
+            for (i, row) in ProfileArt.shelf.enumerated() {
+                g.addTask { (i, await ProfileArt.art(row.1)) }
             }
             for await (i, items) in g where i < rows.count { rows[i].items = items }
         }
@@ -305,11 +264,67 @@ struct ProfilePicChooser: View {
         guard q.count >= 2, !searching else { return }
         searching = true
         Task {
-            async let a = ProfilePicChooser.characters(q)
-            async let b = ProfilePicChooser.art("search/multi?include_adult=false&query=" + TMDB.enc(q))
+            async let a = ProfileArt.characters(q)
+            async let b = ProfileArt.art("search/multi?include_adult=false&query=" + TMDB.enc(q))
             let (ca, fb) = await (a, b)
             chars = ca; found = fb; searched = q; searching = false
         }
+    }
+
+}
+#endif
+
+/// Where the pictures to choose from come from — shared by the iPhone chooser and the Apple TV /
+/// Mac one (ProfilePicsTVMac.swift).
+enum ProfileArt {
+    /// CHARACTERS FIRST: server-built portrait rows (/tvapp/picrows.json) lead, in this order;
+    /// the poster and actor rows follow.
+    static let charTitles = ["Movie characters", "Superheroes", "TV characters", "Cartoons",
+                             "Animated movie characters", "Anime characters", "Game characters"]
+
+    /// Row title → TMDB path (the website's list, in its order).
+    static let shelf: [(String, String)] = [
+        ("Popular faces", "person/popular"),
+        ("Shows", "trending/tv/week"),
+        ("Movies", "trending/movie/week"),
+        ("Anime", "discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
+        ("Anime movies", "discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_count.desc"),
+        ("Superhero movies", "discover/movie?with_keywords=9715&sort_by=popularity.desc"),
+        ("Cartoon shows", "discover/tv?with_genres=16&with_original_language=en&sort_by=popularity.desc"),
+        ("Kids & family", "discover/tv?with_genres=10762&sort_by=popularity.desc&with_original_language=en"),
+        ("Animated movies", "discover/movie?with_genres=16&sort_by=popularity.desc&with_original_language=en&certification_country=US&certification.lte=PG"),
+        ("Comedy", "discover/tv?with_genres=35&with_original_language=en&sort_by=vote_count.desc"),
+        ("Sci-fi & fantasy", "discover/tv?with_genres=10765&with_original_language=en&sort_by=vote_count.desc"),
+        ("Action", "discover/movie?with_genres=28&sort_by=vote_count.desc"),
+        ("Horror", "discover/movie?with_genres=27&sort_by=vote_count.desc&with_original_language=en"),
+        ("Classics", "discover/movie?primary_release_date.lte=1999-12-31&sort_by=vote_count.desc"),
+        ("Reality", "discover/tv?with_genres=10764&with_original_language=en&sort_by=popularity.desc")]
+
+    /// The character rows, in `charTitles` order; a row the server didn't send is left out.
+    static func charRows() async -> [ArtRow] {
+        guard let j = try? await API.json("/tvapp/picrows.json"),
+              let rs = j["rows"] as? [[String: Any]] else { return [] }
+        var got: [String: [ArtPick]] = [:]
+        for r in rs {
+            guard let title = r["title"] as? String else { continue }
+            var seen = Set<String>(), out: [ArtPick] = []
+            for x in r["items"] as? [[String: Any]] ?? [] {
+                guard let u = x["img"] as? String, u.hasPrefix("http"), seen.insert(u).inserted else { continue }
+                out.append(ArtPick(n: x["n"] as? String ?? "", u: u))
+            }
+            got[title] = out
+        }
+        return charTitles.compactMap { t in
+            guard let items = got[t], !items.isEmpty else { return nil }
+            return ArtRow(title: t, items: items)
+        }
+    }
+
+    /// Search by name: characters (fan-wiki portraits) and shows / movies / people together.
+    static func search(_ q: String) async -> ([ArtPick], [ArtPick]) {
+        async let a = characters(q)
+        async let b = art("search/multi?include_adult=false&query=" + TMDB.enc(q))
+        return await (a, b)
     }
 
     /// TMDB faces / posters for a path ("person/popular", "discover/tv?…").
@@ -362,4 +377,3 @@ struct ProfilePicChooser: View {
         return out
     }
 }
-#endif

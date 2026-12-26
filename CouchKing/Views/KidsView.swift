@@ -1,10 +1,11 @@
-#if os(iOS)
 import SwiftUI
 
 // 🧒 KIDS PROFILES on iPhone / iPad (Android 2.0.369 + web parity).
 // A Kids profile gets ONE page built only from kid-rated lists: movies rated G or PG, shows
 // from the Kids category. No tabs, no settings, no Live TV. The optional PIN is asked on the
 // "Who's watching?" screen when leaving; "Forgot PIN?" takes the account password.
+// Apple TV and Mac draw the same thing with their own pages (TV/KidsTVMac.swift); the lists,
+// the kid search and the PIN request below are shared.
 
 struct KidPinRequest: Identifiable {
     let id = UUID()
@@ -12,6 +13,7 @@ struct KidPinRequest: Identifiable {
     let go: () -> Void
 }
 
+#if os(iOS)
 struct KidPinSheet: View {
     @EnvironmentObject var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -78,6 +80,8 @@ struct KidPinSheet: View {
     }
 }
 
+#endif
+
 enum KidsCatalog {
     static let movie = "certification_country=US&certification.gte=G&certification.lte=PG&include_adult=false"
     static let tv = "discover/tv?with_genres=10762&with_original_language=en"
@@ -132,6 +136,29 @@ enum KidsCatalog {
     }
 }
 
+extension KidsCatalog {
+    /// Every row, fetched together and laid out top to bottom so a title never shows twice
+    /// (the Apple TV / Mac Kids pages; the iPhone page does the same inline).
+    static func loadRows() async -> [(String, [Meta])] {
+        let lists: [[Meta]] = await withTaskGroup(of: (Int, [Meta]).self) { g in
+            for (i, r) in rows.enumerated() {
+                g.addTask { (i, await TMDB.row(kind: r.1, r.2, pages: 2)) }
+            }
+            var out = Array(repeating: [Meta](), count: rows.count)
+            for await (i, m) in g { out[i] = m }
+            return out
+        }
+        var seen = Set<String>()
+        var built: [(String, [Meta])] = []
+        for (i, r) in rows.enumerated() {
+            let fresh = lists[i].filter { !($0.poster ?? "").isEmpty && seen.insert($0.type + $0.id).inserted }
+            if fresh.count >= 5 { built.append((r.0, Array(fresh.prefix(40)))) }
+        }
+        return built
+    }
+}
+
+#if os(iOS)
 struct KidsHomeView: View {
     @EnvironmentObject var session: Session
     @State private var rows: [(String, [Meta])] = []
