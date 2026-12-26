@@ -66,9 +66,11 @@ jobs:
           screencapture -x shot-mac.png || true
           pkill -f "CouchKing.app/Contents/MacOS" || true
           sleep 2
-          BIN=$(find "$APP/Contents/MacOS" -type f -perm +111 | head -1)
-          CK_UI_SELFTEST=1 "$BIN" &
+          CK_UI_SELFTEST=1 "$APP/Contents/MacOS/CouchKing" &
           sleep 20
+          pgrep -lf "CouchKing.app/Contents/MacOS" && echo "MAC RENDER STILL RUNNING"
+          osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "CouchKing") to true' || true
+          sleep 2
           screencapture -x shot-mac-render.png || true
       - uses: actions/upload-artifact@v4
         if: always()
