@@ -61,7 +61,15 @@ struct CKGuideModel {
     /// ★ Favorites first, then the 🔴 live sections (`top`), then the lineup under section
     /// headers — Android liveRenderGuideRecycler assemble(). A fav toggle re-sorts instantly
     /// because the host patches guide.favs and this rebuilds (AJ "can that be instant?").
-    static func build(guide: LiveGuide, top: [CKGuideRow], dayStart: Int, winEnd: Int) -> CKGuideModel {
+    /// `grouped` (Dec 26, Android 2.0.388 / web guide parity — the iPhone + iPad Live TV page):
+    /// every section appears ONCE, in a fixed order — Upcoming near the top, the everyday
+    /// sections, then General / More Channels, and Local + 24/7 (`extras`) at the very end.
+    static let secWant = ["Upcoming", "Recently Watched", "Sports", "NFL", "NBA", "NHL", "MLB", "News",
+                          "Entertainment", "Movies", "Kids", "Documentary", "Lifestyle", "Music", "Faith",
+                          "Weather", "Shopping"]
+    static let secLast = ["General", "More Channels", "Local", "24/7"]
+    static func build(guide: LiveGuide, top: [CKGuideRow], dayStart: Int, winEnd: Int,
+                      grouped: Bool = false, upcoming: [LiveChannel] = [], extras: [LiveChannel] = []) -> CKGuideModel {
         let favs = Set(guide.favs)
         var rows: [CKGuideRow] = []
         // favorited channels OUTSIDE the lineup (starred locals): the server ships them WHOLE
@@ -78,11 +86,29 @@ struct CKGuideModel {
             rows += favList.map { CKGuideRow(channel: $0) }
         }
         rows += top
+        if grouped {
+            var by: [String: [LiveChannel]] = [:]
+            var order: [String] = []
+            func add(_ c: LiveChannel) {
+                let sec = !c.section.isEmpty ? c.section : (!c.genre.isEmpty ? c.genre : "More Channels")
+                if by[sec] == nil { order.append(sec) }
+                by[sec, default: []].append(c)
+            }
+            for c in upcoming { add(c) }
+            for c in all where !favs.contains(c.id) { add(c) }
+            for c in extras where !favs.contains(c.id) && !seen.contains(c.id) { add(c) }
+            let mid = order.filter { !secWant.contains($0) && !secLast.contains($0) }
+            for sec in secWant.filter({ by[$0] != nil }) + mid + secLast.filter({ by[$0] != nil }) {
+                rows.append(CKGuideRow(header: sec))
+                rows += (by[sec] ?? []).map { CKGuideRow(channel: $0) }
+            }
+        } else {
         var lastSec = ""
         for c in all where !favs.contains(c.id) {
             let sec = !c.section.isEmpty ? c.section : (!c.genre.isEmpty ? c.genre : "More Channels")
             if sec != lastSec { rows.append(CKGuideRow(header: sec)); lastSec = sec }
             rows.append(CKGuideRow(channel: c))
+        }
         }
         var m = CKGuideModel(rows: rows, favs: favs, dayStart: dayStart, winEnd: winEnd)
         m.sig = "\(dayStart)|"
@@ -238,6 +264,22 @@ final class GuideCanvasUIView: UIView {
         notifyCursor()
         setNeedsDisplay()
     }
+
+    /// JUMP TO (Dec 26): bring a section's header band to the top of the grid and put the cursor
+    /// on its first channel, so the detail card follows.
+    func jump(toHeader h: String) {
+        guard let i = rows.firstIndex(where: { $0.header == h }) else { return }
+        scrollYpx = min(max(0, rowY[i]), maxScrollY)
+        let n = nextChannelRow(i, 1)
+        if n >= 0 {
+            curRow = n; cursorChannel = rows[n].channel?.id
+            inChannelCol = true
+            notifyCursor()
+        }
+        setNeedsDisplay()
+    }
+    /// Section titles in grid order (the Jump To list).
+    var headers: [String] { rows.compactMap { $0.header } }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -627,6 +669,19 @@ struct GuideCanvasView: View {
     var proxy: GuideCanvasProxy? = nil    // tvOS: the host's focus surface drives the cursor
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel) -> Void      // host patches favs + resubmits (instant ★ re-sort)
+    // Live TV page only (Dec 26): sections once each + Upcoming + Local / 24-7 at the end
+    var full = false
+    var extras: [LiveChannel] = []
+    var onHeaders: (([String]) -> Void)? = nil
+
+    @State private var upRows: [LiveChannel] = []
+    @State private var upSig = ""
+    /// The row model is built OFF the main thread and kept — with Local + 24/7 it is ~8,000
+    /// rows, far too much to rebuild on every cursor move (each one re-evaluates this body).
+    @State private var built = CKGuideModel()
+    private var buildKey: String {
+        "\(guide.at)|\(guide.channels.count)|\(guide.channels.first?.id ?? "")|\(guide.favs.joined(separator: ","))|\(guide.favChannels.count)|\(dayStart)|\(winEnd)|\(topSig)|\(upSig)|\(extras.count)|\(full)"
+    }
 
     // 🔴 per-sport LIVE sections (games.json, 60s refresh, sig-gated — finished games fall off)
     @State private var topRows: [CKGuideRow] = []
@@ -636,8 +691,18 @@ struct GuideCanvasView: View {
     @State private var selProg: LiveProg?
     @State private var selDesc = ""
 
-    private var model: CKGuideModel {
-        CKGuideModel.build(guide: guide, top: topRows, dayStart: dayStart, winEnd: winEnd)
+    private var model: CKGuideModel { built }
+    private func rebuild() async {
+        let g = guide, top = topRows, ds = dayStart, we = winEnd, f = full, up = upRows, ex = extras
+        let m = await Task.detached(priority: .userInitiated) {
+            CKGuideModel.build(guide: g, top: top, dayStart: ds, winEnd: we, grouped: f, upcoming: up, extras: ex)
+        }.value
+        guard !Task.isCancelled else { return }
+        built = m
+        if let cb = onHeaders {
+            var seen = Set<String>()
+            cb(m.rows.compactMap { $0.header }.filter { seen.insert($0).inserted })
+        }
     }
     private var descKey: String { (selCh?.id ?? "") + ":" + String(selProg?.s ?? 0) }
 
@@ -673,6 +738,7 @@ struct GuideCanvasView: View {
             }
         }
         .task(id: descKey) { await loadDesc() }
+        .task(id: buildKey) { await rebuild() }
     }
 
     /// FIXED height so cursor moves never shift the grid (Android dcCard, 92dp).
@@ -726,9 +792,30 @@ struct GuideCanvasView: View {
         // at the top all the time") — Settings ▸ "Live sports in Guide"
         guard session.pref("guideSports", true) else {
             if !topRows.isEmpty || !topSig.isEmpty { topRows = []; topSig = "" }
+            if !upRows.isEmpty || !upSig.isEmpty { upRows = []; upSig = "" }
             return
         }
         let sports = await LiveTV.games(session)
+        if full {
+            // UPCOMING as a real guide section (Android refreshTopSections): US games starting
+            // within 36h, soonest first, max 40. Each row = "📅 when · channel" up to kickoff,
+            // then the game itself; tapping it tunes the game's channel.
+            let nowMs = LiveTV.nowMs()
+            let soon = sports.filter { $0.sport != "Fútbol" }.flatMap(\.soon)
+                .filter { $0.rg == "US" && $0.s > nowMs && $0.s - nowMs < 36 * 3_600_000 }
+                .sorted { $0.s < $1.s }.prefix(40)
+            var ids = Set<String>()
+            let ups: [LiveChannel] = soon.compactMap { g in
+                let id = "up|" + g.chid + "|" + String(g.s)
+                guard ids.insert(id).inserted else { return nil }
+                return LiveChannel(id: id, name: g.t.isEmpty ? g.ch : g.t, logo: g.logo, section: "Upcoming",
+                                   progs: [LiveProg(s: min(dayStart, g.s - 60_000), e: g.s, t: "📅 \(g.when) · \(g.ch)"),
+                                           LiveProg(s: g.s, e: max(g.e, g.s + 1_800_000), t: g.t)],
+                                   real: g.chid)
+            }
+            let us = ups.map(\.id).joined(separator: "|")
+            if us != upSig { upSig = us; upRows = ups }
+        }
         var byId: [String: LiveChannel] = [:]
         for c in guide.channels where byId[c.id] == nil { byId[c.id] = c }
         var rows: [CKGuideRow] = []
@@ -783,7 +870,21 @@ struct GuideV3Panel: View {
     let now: Int
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel) -> Void
+    // Dec 26: the guide carries every section (Upcoming, Local, 24/7 …) and a Jump To list —
+    // a menu on iPhone, a side list on iPad. `onSearch` opens the page's search field.
+    var full = false
+    var extras: [LiveChannel] = []
+    var onSearch: (() -> Void)? = nil
     @Environment(\.ckGuideHeight) private var pageH
+    @State private var proxy = GuideCanvasProxy()
+    @State private var headers: [String] = []
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var hSize
+    private var wide: Bool { hSize == .regular }
+    #else
+    private var wide: Bool { false }
+    #endif
+    private func jumpLabel(_ h: String) -> String { h.hasPrefix("★ ") ? String(h.dropFirst(2)) : h }
 
     private var dayStart: Int { LiveTV.dayStart(day, now: now) }
     private var winEnd: Int { dayStart + (day == 0 ? 72 : 24) * 3_600_000 }
@@ -798,11 +899,18 @@ struct GuideV3Panel: View {
             if guide.channels.isEmpty {
                 Text("No guide right now — pull to refresh.").foregroundStyle(.secondary).padding(24)
             } else {
-                GuideCanvasView(guide: guide, dayStart: dayStart, winEnd: winEnd, now: now,
-                                onTune: onTune, onFav: onFav)
-                    // the canvas owns vertical scrolling inside this slot; day tabs + detail
-                    // card + banner chrome above eat the rest of the page
-                    .frame(height: max(380, pageH - 230))
+                HStack(alignment: .top, spacing: 10) {
+                    if full && wide { jumpSide }
+                    GuideCanvasView(guide: guide, dayStart: dayStart, winEnd: winEnd, now: now,
+                                    proxy: full ? proxy : nil,
+                                    // an Upcoming row stands in for a channel: never ★ it
+                                    onTune: onTune, onFav: { ch in if ch.real.isEmpty { onFav(ch) } },
+                                    full: full, extras: extras,
+                                    onHeaders: { headers = $0 })
+                }
+                // the canvas owns vertical scrolling inside this slot; day tabs + detail
+                // card + banner chrome above eat the rest of the page
+                .frame(height: max(380, pageH - 230))
             }
         }
         .padding(.horizontal, Platform.gutter)
@@ -817,7 +925,43 @@ struct GuideV3Panel: View {
                     .overlay(Capsule().stroke(day == d ? Theme.accent : Theme.card, lineWidth: 1))
                     .foregroundStyle(.primary)
             }
+            if full && !wide {
+                Spacer(minLength: 0)
+                Menu {
+                    Button("🔎 Search") { onSearch?() }
+                    ForEach(headers, id: \.self) { h in
+                        Button(jumpLabel(h)) { proxy.view?.jump(toHeader: h) }
+                    }
+                } label: {
+                    Text("Jump to ▾").font(.caption.bold())
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Theme.card, in: Capsule())
+                        .foregroundStyle(.primary)
+                }
+            }
         }
+    }
+
+    /// iPad: the Jump To list down the left of the grid (TV / web layout).
+    private var jumpSide: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("JUMP TO").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                Button { onSearch?() } label: { jumpRow("🔎 Search", red: false) }
+                ForEach(headers, id: \.self) { h in
+                    Button { proxy.view?.jump(toHeader: h) } label: { jumpRow(jumpLabel(h), red: h.hasPrefix("🔴")) }
+                }
+            }
+        }
+        .frame(width: 190)
+    }
+    private func jumpRow(_ t: String, red: Bool) -> some View {
+        Text(t).font(.system(size: 14)).lineLimit(1)
+            .foregroundStyle(red ? Color.red : Color.white.opacity(0.85))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .contentShape(Rectangle())
     }
 
     private var recentStrip: some View {

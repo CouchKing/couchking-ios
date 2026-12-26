@@ -9,6 +9,7 @@ struct LiveProg: Hashable {
         guard e > 0 else { return nil }
         self.s = s; self.e = e; t = o["t"] as? String ?? ""
     }
+    init(s: Int, e: Int, t: String) { self.s = s; self.e = e; self.t = t }
 }
 
 struct LiveChannel: Identifiable, Hashable {
@@ -17,6 +18,14 @@ struct LiveChannel: Identifiable, Hashable {
     /// Server flags (Dec 25): `lv` = a game is on this channel right now; `lg` = its league
     /// ("NBA", "NFL", … or "" when unknown). Drives the live-first order in the sports chips.
     let lv: Bool, lg: String
+    /// A guide-only row that stands in for another channel (an Upcoming game row): `real` is the
+    /// channel it tunes to. Empty on every ordinary channel.
+    var real = ""
+    /// Synthetic row (Upcoming games, Local / 24-7 extras) — built in code, not from guide.json.
+    init(id: String, name: String, logo: String, section: String, progs: [LiveProg], real: String = "") {
+        self.id = id; self.name = name; self.logo = logo; genre = section; self.section = section
+        self.progs = progs; lv = false; lg = ""; self.real = real
+    }
     init?(_ o: [String: Any]) {
         guard let id = o["id"] as? String, !id.isEmpty else { return nil }
         lv = (o["lv"] as? Int ?? 0) == 1
@@ -26,14 +35,15 @@ struct LiveChannel: Identifiable, Hashable {
         logo = o["logo"] as? String ?? ""
         genre = o["genre"] as? String ?? ""
         section = o["section"] as? String ?? ""
-        progs = (o["progs"] as? [[String: Any]] ?? []).compactMap(LiveProg.init)
+        progs = (o["progs"] as? [[String: Any]] ?? []).compactMap { LiveProg($0) }
     }
     /// Now/next are derived client-side: now = s <= at < e, next = first s > at.
     func now(_ at: Int) -> LiveProg? { progs.first { $0.s <= at && at < $0.e } }
     func next(_ at: Int) -> LiveProg? { progs.first { $0.s > at } }
     /// The play id (`cklive:` + channel id) as a Meta for the tune screen / stream sheet.
     func meta(_ at: Int) -> Meta {
-        var m = Meta(id: id.hasPrefix("cklive:") ? id : "cklive:" + id, type: "tv", name: name, poster: logo.isEmpty ? nil : logo)
+        let pid = real.isEmpty ? id : real
+        var m = Meta(id: pid.hasPrefix("cklive:") ? pid : "cklive:" + pid, type: "tv", name: name, poster: logo.isEmpty ? nil : logo)
         m.logo = logo.isEmpty ? nil : logo
         m.description = now(at)?.t
         return m
@@ -87,9 +97,9 @@ struct LiveGuide {
     init(_ o: [String: Any]) {
         at = StateMerge.stamp(o["at"]); devices = StateMerge.stamp(o["devices"])
         favs = o["favs"] as? [String] ?? []
-        favChannels = (o["favChannels"] as? [[String: Any]] ?? []).compactMap(LiveChannel.init)
+        favChannels = (o["favChannels"] as? [[String: Any]] ?? []).compactMap { LiveChannel($0) }
         recent = o["recent"] as? [String] ?? []
-        channels = (o["channels"] as? [[String: Any]] ?? []).compactMap(LiveChannel.init)
+        channels = (o["channels"] as? [[String: Any]] ?? []).compactMap { LiveChannel($0) }
         regions = (o["regions"] as? [[String: Any]] ?? []).compactMap(LiveRegion.init)
     }
 }
@@ -274,6 +284,37 @@ enum LiveTV {
         sports.sort { (sportsOrder.firstIndex(of: $0.sport) ?? 99) < (sportsOrder.firstIndex(of: $1.sport) ?? 99) }
         gamesCache = (nowMs(), sports)
         return sports
+    }
+
+    /// GUIDE SECTIONS (Dec 26, Android 2.0.388 parity): the Local and 24/7 line-ups as guide rows
+    /// — GET /live/{KEY}/guidex.json. ~5,900 channels, so it is fetched after the guide paints,
+    /// parsed off the main thread and kept 10 minutes. USA only (the caller checks the region).
+    /// 24/7 rows carry no schedule: the "24/7 " prefix is dropped and one all-day block stands in.
+    private static var guideXCache: (Int, [LiveChannel])? = nil
+    @MainActor
+    static func guideX(_ session: Session) async -> [LiveChannel] {
+        if let c = guideXCache, nowMs() - c.0 < 600_000 { return c.1 }
+        guard let h = host(session), !key(session).isEmpty,
+              let d = try? await API.get("/live/\(key(session))/guidex.json", base: h) else { return [] }
+        let at = nowMs()
+        let list: [LiveChannel] = await Task.detached(priority: .utility) {
+            guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [] }
+            var out: [LiveChannel] = []
+            for c in o["channels"] as? [[String: Any]] ?? [] {
+                guard let id = c["id"] as? String, !id.isEmpty else { continue }
+                let sec = c["section"] as? String ?? "Local"
+                var name = c["name"] as? String ?? id
+                var progs = (c["progs"] as? [[String: Any]] ?? []).compactMap { LiveProg($0) }
+                if sec == "24/7" {
+                    if name.hasPrefix("24/7") { name = String(name.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: " :-|")) }
+                    if progs.isEmpty { progs = [LiveProg(s: at - 12 * 3_600_000, e: at + 96 * 3_600_000, t: "On all day")] }
+                }
+                out.append(LiveChannel(id: id, name: name.isEmpty ? id : name, logo: c["logo"] as? String ?? "", section: sec, progs: progs))
+            }
+            return out
+        }.value
+        if !list.isEmpty { guideXCache = (at, list) }
+        return list
     }
 
     /// GUIDE V3 (Nov 7): per-channel programme descriptions for the detail card, fetched

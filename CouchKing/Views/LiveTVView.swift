@@ -27,6 +27,8 @@ struct LiveTVView: View {
     @State var creator: CreatorLive?
     @State var reminders: Set<String> = []     // game ids this profile has a 🔔 on
     @State var showMultiview = false           // ⊞ up-to-4-channels grid (iPhone + Apple TV)
+    @State var extras: [LiveChannel] = []      // Local + 24/7 line-ups for the guide (iPhone / iPad, USA)
+    @State var searchOpen = false              // Jump To ▸ 🔎 Search opens the search field
 
     /// iPhone always opens Live TV on the Guide (AJ Dec 26, Android parity); Apple TV / Mac keep
     /// the tab they were last on.
@@ -51,10 +53,13 @@ struct LiveTVView: View {
 
     var searching: Bool { !q.trimmingCharacters(in: .whitespaces).isEmpty }
     var chips: [String] {
-        var out = ["Guide", "★ Favorites"]
         #if os(iOS)
-        out.insert("On Now", at: 0)   // what's on right now, at a glance — first button
-        #endif
+        // iPhone / iPad (AJ Dec 26 "why all the tabs and not the new guide"): just On Now · Guide.
+        // Every section — Upcoming, the sports, Favorites, Local, 24/7 — lives inside the guide
+        // and its Jump To list, same as the TV app.
+        return ["On Now", "Guide"]
+        #else
+        var out = ["Guide", "★ Favorites"]
         // 📅 Upcoming its own chip (AJ Dec 8 "do iphone as all" — web/Android parity): every
         // upcoming game across all sports, grouped by sport. iPhone ONLY — Apple TV / Mac already
         // show the LIVE/Upcoming strips pinned at the top of the live-TV view, so they don't need
@@ -66,6 +71,7 @@ struct LiveTVView: View {
         if region.isEmpty { out += ["Local", "24/7"] }
         out.append("All Channels")
         return out
+        #endif
     }
     var catalogChip: Bool { ["Local", "24/7", "All Channels"].contains(chip) }
     /// Country dropdown: the full list the server sends in guide.json (France, Germany, India,
@@ -136,7 +142,9 @@ struct LiveTVView: View {
                             if ckUseGuideV3 {
                                 GuideV3Panel(guide: shownGuide, day: $day, now: now,
                                              onTune: { tuneChannel($0) },
-                                             onFav: { toggleFav($0) })
+                                             onFav: { toggleFav($0) },
+                                             full: true, extras: region.isEmpty ? extras : [],
+                                             onSearch: { searchOpen = true })
                             } else {
                                 GuideGrid(guide: shownGuide, day: $day, now: now,
                                           onTune: { tuneChannel($0) },
@@ -181,7 +189,7 @@ struct LiveTVView: View {
                     }
                 }
             }
-            .searchable(text: $q, prompt: "Channels & shows airing soon")
+            .searchable(text: $q, isPresented: $searchOpen, prompt: "Channels & shows airing soon")
             .onSubmit(of: .search) { searchTask?.cancel(); Task { await runSearch() } }
             .fullScreenCover(isPresented: $showMultiview) { MultiviewView() }
         }
@@ -291,6 +299,23 @@ struct LiveTVView: View {
         }
     }
 
+    #if os(iOS)
+    /// iPhone / iPad: two big buttons, nothing else (TV top row parity).
+    var chipsRow: some View {
+        HStack(spacing: 10) {
+            ForEach(chips, id: \.self) { c in
+                Button { setChip(c) } label: {
+                    Text(c).font(.subheadline.bold())
+                        .frame(maxWidth: 220).padding(.vertical, 10)
+                        .background(chip == c ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(chip == c ? .white : .primary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Platform.gutter)
+    }
+    #else
     var chipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -306,6 +331,7 @@ struct LiveTVView: View {
         }
         .ckFocusSection()
     }
+    #endif
 
     /// Sports-family ordering (AJ Dec 8 "whats live now at the top… mainstream stuff first" —
     /// web/Android parity): in Sports and the league sections, a channel with a game ON RIGHT
@@ -452,6 +478,10 @@ struct LiveTVView: View {
         if catalogChip { await loadCatalog() }
         builtAt = LiveTV.nowMs()
         loading = false
+        #if os(iOS)
+        // Local + 24/7 join the guide AFTER it has painted (big list, parsed off the main thread)
+        if !locked && region.isEmpty { extras = await LiveTV.guideX(session) }
+        #endif
     }
 
     /// Long-press an upcoming game → set/cancel its reminder. Optimistic: flip the 🔔 instantly,
