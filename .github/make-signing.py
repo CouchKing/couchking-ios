@@ -179,7 +179,10 @@ if not m:
 identity = m.group(1)
 
 # ---- 5. App Store profile linking this cert + the (push-enabled) bundle id ----
-bid = api("GET", f"/v1/bundleIds?filter[identifier]={BUNDLE}&limit=1").get("data", [])
+# EXACT match: the filter is a "contains" search, so it also returns <BUNDLE>.LiveScore (the
+# lock-screen extension's App ID) — taking the first hit could sign the app with the wrong one.
+bid = [b for b in api("GET", f"/v1/bundleIds?filter[identifier]={BUNDLE}&limit=200").get("data", [])
+       if (b.get("attributes") or {}).get("identifier") == BUNDLE]
 if not bid:
     print(f"❌ no bundleId resource for {BUNDLE} in the account"); sys.exit(1)
 bid = bid[0]["id"]
@@ -209,8 +212,40 @@ pl = plistlib.loads(dec)
 uuid, real_name = pl["UUID"], pl["Name"]
 open(f"{pdir}/{uuid}.mobileprovision", "wb").write(pc)
 
+# ---- 6. the lock-screen live score extension: its own App ID + App Store profile ----
+# An app extension is signed separately: App ID <BUNDLE>.LiveScore (created here the first
+# time, plain — it needs no capabilities) and a profile for it on the SAME certificate.
+# BEST-EFFORT: any failure leaves WIDGET_PROFILE_NAME empty, and the next step
+# (apply-signing.py) then builds the app WITHOUT the extension — the upload never breaks
+# over it.
+WBUNDLE = BUNDLE + ".LiveScore"
+widget_name = ""
+try:
+    wb = [b for b in api("GET", f"/v1/bundleIds?filter[identifier]={WBUNDLE}&limit=200").get("data", [])
+          if (b.get("attributes") or {}).get("identifier") == WBUNDLE]
+    if wb:
+        wbid = wb[0]["id"]
+    else:
+        wbid = api("POST", "/v1/bundleIds", {"data": {"type": "bundleIds", "attributes": {
+            "identifier": WBUNDLE, "name": "CouchKing Live Score", "platform": "IOS"}}})["data"]["id"]
+        print("✅ registered App ID", WBUNDLE)
+    wprof = api("POST", "/v1/profiles", {"data": {"type": "profiles",
+        "attributes": {"name": f"CK CI LiveScore {int(time.time())}", "profileType": "IOS_APP_STORE"},
+        "relationships": {
+            "bundleId": {"data": {"type": "bundleIds", "id": wbid}},
+            "certificates": {"data": [{"type": "certificates", "id": cert_id}]}}}})
+    wpc = base64.b64decode(wprof["data"]["attributes"]["profileContent"])
+    wpl = plistlib.loads(run(["security", "cms", "-D", "-i", "/dev/stdin"], input=wpc).stdout)
+    open(f"{pdir}/{wpl['UUID']}.mobileprovision", "wb").write(wpc)
+    widget_name = wpl["Name"]
+    print(f"✅ live-score extension signing ready — profile={widget_name!r}")
+except Exception as e:
+    print("⚠️ live-score extension profile unavailable — the app ships WITHOUT the lock-screen "
+          "score this build:", str(e)[:200])
+
 with open(os.environ["GITHUB_ENV"], "a") as f:
     f.write(f"SIGN_IDENTITY={identity}\n")
     f.write(f"PROFILE_NAME={real_name}\n")
+    f.write(f"WIDGET_PROFILE_NAME={widget_name}\n")
     f.write(f"SIGN_KEYCHAIN={KC}\n")
 print(f"✅ signing ready — identity={identity!r} profile={real_name!r} uuid={uuid}")

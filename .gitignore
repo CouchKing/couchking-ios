@@ -4,3 +4,4 @@ DerivedData/
 Platforms/*/Info.plist
 Platforms/*/*.entitlements
 CouchKing/Info.plist
+LiveScoreWidget/Info.plist

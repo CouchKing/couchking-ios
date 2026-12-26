@@ -152,6 +152,9 @@ jobs:
           # installs both, and writes SIGN_IDENTITY / PROFILE_NAME / SIGN_KEYCHAIN to $GITHUB_ENV.
           # Manual signing with that profile is what finally carries `aps-environment` into the IPA.
           python3 .github/make-signing.py
+      - name: Apply signing to the project (per-target profiles; drops the live-score extension if it can't be signed)
+        if: steps.gate.outputs.go == 'yes'
+        run: python3 .github/apply-signing.py
       - name: Archive (unsigned — the export step does distribution signing)
         if: steps.gate.outputs.go == 'yes'
         run: |
@@ -171,13 +174,19 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             OTHER_CODE_SIGN_FLAGS="--keychain $SIGN_KEYCHAIN" \
             archive 2>&1 | tee archive.log | tail -30
+          # (each target's provisioning profile is in the project itself — apply-signing.py —
+          # because the app and its lock-screen extension are signed with different ones)
       - name: Export IPA
         if: steps.gate.outputs.go == 'yes'
         run: |
           set -o pipefail
+          # the lock-screen extension (when this build carries it) is exported with its own profile
+          WIDGET_ENTRY=""
+          if [ -n "$WIDGET_PROFILE_NAME" ]; then
+            WIDGET_ENTRY="<key>app.couchking.ios.LiveScore</key><string>${WIDGET_PROFILE_NAME}</string>"
+          fi
           cat > ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -188,6 +197,7 @@ jobs:
             <key>signingCertificate</key><string>${SIGN_IDENTITY}</string>
             <key>provisioningProfiles</key><dict>
               <key>app.couchking.ios</key><string>${PROFILE_NAME}</string>
+              ${WIDGET_ENTRY}
             </dict>
             <key>destination</key><string>export</string>
             <key>uploadSymbols</key><true/>

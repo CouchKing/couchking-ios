@@ -78,3 +78,45 @@ extension PlayerView {
         if let k = showKey, !o.ckLang.isEmpty { session.setShowAV(k, audio: o.ckLang) }
     }
 }
+
+// PlayerView ↔ the lock-screen live score (Core/LiveScore.swift). Watching a live game on
+// Live TV puts both teams, the score and the clock on the iPhone Lock Screen; it follows the
+// games feed the app already refreshes and comes down when the channel is left or the game
+// drops out of the live list. Playback itself is not touched.
+extension PlayerView {
+    /// Called on every open and every in-place channel change.
+    func startLiveScore() {
+        liveScoreTask?.cancel(); liveScoreTask = nil
+        #if os(iOS)
+        guard isLive else { Task { await LiveScore.end() }; return }
+        let chid = Self.liveChannelId(request.meta.id)
+        liveScoreTask = Task { @MainActor in
+            while !Task.isCancelled {
+                // "Live scores on games" off = no scores anywhere, the Lock Screen included
+                var game: LiveGame? = nil
+                if session.pref("liveScores", true) {
+                    let sports = await LiveTV.games(session)
+                    if Task.isCancelled { return }
+                    game = sports.flatMap { $0.live }.first {
+                        Self.liveChannelId($0.chid) == chid && $0.teams.count == 2
+                            && !$0.teams[0].sc.isEmpty && !$0.teams[1].sc.isEmpty
+                    }
+                }
+                await LiveScore.show(game)
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        #endif
+    }
+
+    func stopLiveScore() {
+        liveScoreTask?.cancel(); liveScoreTask = nil
+        #if os(iOS)
+        Task { await LiveScore.end() }
+        #endif
+    }
+
+    static func liveChannelId(_ id: String) -> String {
+        id.hasPrefix("cklive:") ? String(id.dropFirst(7)) : id
+    }
+}

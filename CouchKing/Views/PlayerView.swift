@@ -166,6 +166,7 @@ struct PlayerView: View {
     @State var nativeTimer: Timer?
     @State var nativeAudio: [NativeTrack] = []
     @State var nativeWaitTicks = 0
+    @State var liveScoreTask: Task<Void, Never>?   // lock-screen score for the live game on this channel (iPhone)
     @State var nowPlaying = NowPlayingBridge()   // lock-screen card + buttons while the engine plays
     @State var selfTestTicks = 0
     @State var selfTestStep = 0
@@ -1357,6 +1358,7 @@ struct PlayerView: View {
         Platform.keepAwake(true)
         Platform.lockLandscape(true)
         PlaybackAudio.activate()   // .playback: sound on silent, in background, in the PiP window
+        startLiveScore()           // iPhone, Live TV only: the game on this channel → the Lock Screen
         scaleMode = session.pref("scaleMode", "fit")
         // PRE-PLAY slot check (AJ Oct 16 "I don't want a stream, just the banner"): the list
         // can pass while the slot is free and the slot be taken before the press — the play
@@ -2610,6 +2612,7 @@ struct PlayerView: View {
         // close-free parity) — the stop-tagged report above has its own guards, this never
         // ran for an offline play (no slot was ever taken)
         if !isLive && !request.offline { Task { await session.beat(stop: true) } }
+        stopLiveScore()
         pip.stop()
         hideTask?.cancel(); hideTask = nil
         shuttleTimer?.invalidate(); shuttleTimer = nil; shuttleLevel = 0

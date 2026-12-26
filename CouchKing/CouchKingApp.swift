@@ -41,6 +41,8 @@ struct CouchKingApp: App {
                     #if os(iOS)
                     // downloads entitlement: ask at launch (10-min throttled inside)
                     Downloads.shared.refreshAllowed(session: session)
+                    // a lock-screen score left behind by a run that was closed mid-game
+                    Task { await LiveScore.sweep() }
                     #endif
                     await session.boot()
                 }
