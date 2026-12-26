@@ -67,6 +67,7 @@ struct ProfilePickerView: View {
                         }
                     }
                     .padding(.horizontal, 28)
+                    .frame(maxWidth: 640)   // iPad: a centred cluster, not a row stretched edge to edge
                     Text("Hold a profile to edit or remove it.").font(.footnote).foregroundStyle(.secondary)
                         .padding(.top, 10)
                 }

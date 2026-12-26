@@ -45,6 +45,7 @@ struct DetailView: View {
                         StreamList(meta: meta)
                     }
                 }
+                .frame(maxWidth: Platform.readWidth, alignment: .leading)   // iPad: readable column, not edge to edge
                 .padding(.horizontal, Platform.gutter).padding(.bottom, 20)
                 // More Like This (Android 2.0.310 / web parity): below everything, the same
                 // row the Home shelves use — tapping pushes that title's own detail page

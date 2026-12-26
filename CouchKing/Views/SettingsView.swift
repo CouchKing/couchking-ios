@@ -31,8 +31,27 @@ struct SettingsView: View {
     }
 
     #if os(iOS)
-    private var content: some View {
-        List {
+    /// The categories this account actually has, in order (Account always first).
+    private var cats: [String] {
+        var out = ["Account"]
+        if session.signedIn, session.profiles.contains(where: { $0.id == session.currentProfile }) { out.append("Profile") }
+        out.append("Home")
+        if session.liveTvOn && session.canStream { out.append("Live TV & Sports") }
+        if session.hasAddon || session.signedIn { out.append("Playback") }
+        out += ["Look", "Notifications", "Help & About"]
+        return out
+    }
+    private static let catIcon: [String: String] = [
+        "Account": "person.crop.circle", "Profile": "face.smiling", "Home": "house",
+        "Live TV & Sports": "dot.radiowaves.left.and.right", "Playback": "play.circle",
+        "Look": "paintbrush", "Notifications": "bell", "Help & About": "questionmark.circle"]
+    @State private var cat = "Account"
+    @Environment(\.horizontalSizeClass) private var hSize
+
+    /// One category's rows. iPhone stacks them all in one list; iPad shows one at a time.
+    @ViewBuilder private func sec(_ c: String) -> some View {
+        switch c {
+        case "Account":
             Section("ACCOUNT") {
                 userCard
                 if session.signedIn {
@@ -50,6 +69,7 @@ struct SettingsView: View {
                     if !err.isEmpty { Text(err).font(.caption).foregroundStyle(.red) }
                 }
             }
+        case "Profile":
             // Grouped like Android 2.0.385+ (AJ Dec 26): Account first, then Profile · Home ·
             // Live TV & Sports · Playback · Look · Notifications · Help & About, with real switches.
             if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
@@ -65,6 +85,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
             }
+        case "Home":
             Section("HOME") {
                 NavigationLink { ShelfPickerView() } label: {
                     SettingRowLabel(label: "Shelves", value: "\(session.shelfLabels().count) shelves")
@@ -82,6 +103,7 @@ struct SettingsView: View {
                     session.setPref("landingTab", opts[(i + 1) % opts.count])
                 }
             }
+        case "Live TV & Sports":
             // The sports master switch (AJ Dec 26 "like a switch in settings remove sports"): off =
             // no live games, no upcoming games, no sports sections or tabs, nothing sporty on On Now.
             // Live-TV plans only — display-only either way; access is decided server-side.
@@ -92,6 +114,7 @@ struct SettingsView: View {
                     Text("Games, scores and sports channels. Turn off to hide them everywhere in Live TV.")
                 }
             }
+        case "Playback":
             // Player settings only exist when there's something to PLAY; guests never see the
             // addon system at all (store-shell rule)
             if session.hasAddon || session.signedIn {
@@ -106,6 +129,7 @@ struct SettingsView: View {
                     }
                 }
             }
+        case "Look":
             Section("LOOK") {
                 NavigationLink { AccentPickerView() } label: {
                     SettingRowLabel(label: "Accent color", value: session.pref("accentName", "Royal (default)"))
@@ -113,6 +137,7 @@ struct SettingsView: View {
                 SettingSwitch(label: "Show titles under posters", key: "showTitles", def: true)
                 SettingSwitch(label: "Blur unwatched episode images", key: "blurUnwatched", def: false)
             }
+        case "Notifications":
             // New-episode push: writes the synced `notifNewEps` pref the server gates push on,
             // and asks iOS for notification permission the moment it's switched on.
             Section("NOTIFICATIONS") {
@@ -120,14 +145,55 @@ struct SettingsView: View {
                     if on { Push.register() }
                 }
             }
+        case "Help & About":
             // 🛟 say or type what's wrong, it reaches us right away (AJ Oct 17)
             Section("HELP & ABOUT") {
                 SettingRow(label: "🛟 Report a problem", value: "Say or type it") { showReport = true }
                 NavigationLink { LegalView() } label: { SettingRowLabel(label: "Legal & About", value: "") }
             }
+        default: EmptyView()
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder private var layout: some View {
+        if hSize == .regular {
+            // iPad: categories down the left, the chosen one's rows on the right (TV / web layout)
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(cats, id: \.self) { c in
+                            Button { cat = c } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: SettingsView.catIcon[c] ?? "circle").frame(width: 24)
+                                    Text(c).font(.body.weight(cat == c ? .semibold : .regular))
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 12)
+                                .foregroundStyle(cat == c ? Color.white : Theme.dim)
+                                .background(cat == c ? Theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 12)
+                }
+                .frame(width: 280)
+                List { sec(cats.contains(cat) ? cat : "Account") }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: 640)
+                Spacer(minLength: 0)
+            }
+        } else {
+            List { ForEach(cats, id: \.self) { c in sec(c) } }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+        }
+    }
+
+    private var content: some View {
+        layout
         .background(Theme.bg)
         .navigationTitle("Settings")
         // silent service-assignment refresh on open (Android showSettings)

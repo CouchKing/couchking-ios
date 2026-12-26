@@ -237,7 +237,7 @@ struct EpisodeDetailView: View {
                     AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
                         img.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: { Theme.card }
-                    .frame(height: Platform.isTV ? 420 : 190).frame(maxWidth: .infinity).clipped()
+                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 330 : 190)).frame(maxWidth: .infinity).clipped()
                     .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(ep.name).font(.title3.bold())

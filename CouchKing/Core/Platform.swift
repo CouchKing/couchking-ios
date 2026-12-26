@@ -18,18 +18,27 @@ enum Platform {
     static let isTV = false, isMac = false, isPhone = true
     #endif
 
+    /// iPad (Dec 26, AJ "dont like the stretch"): a real iPad app, not the scaled phone one. The
+    /// iPad takes the desktop-ish sizes below; every iPhone number is unchanged.
+    #if os(iOS)
+    static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    #else
+    static let isPad = false
+    #endif
     /// Poster tile width: phone rows, 10-foot TV rows, desktop grid.
-    static var posterWidth: CGFloat { isTV ? 230 : (isMac ? 150 : 126) }   // Android phone poster = 126×189dp
+    static var posterWidth: CGFloat { isTV ? 230 : (isMac ? 150 : (isPad ? 156 : 126)) }   // Android phone poster = 126×189dp
     /// Row side gutter (TV safe area is wider).
-    static var gutter: CGFloat { isTV ? 60 : (isMac ? 24 : 14) }
+    static var gutter: CGFloat { isTV ? 60 : (isMac ? 24 : (isPad ? 24 : 14)) }
     /// Hero carousel height.
-    static var heroHeight: CGFloat { isTV ? 520 : (isMac ? 360 : 190) }   // phone: compact boxed banner (AJ)
+    static var heroHeight: CGFloat { isTV ? 520 : (isMac ? 360 : (isPad ? 330 : 190)) }   // phone: compact boxed banner (AJ)
     /// Details backdrop height.
-    static var backdropHeight: CGFloat { isTV ? 560 : (isMac ? 400 : 260) }
+    static var backdropHeight: CGFloat { isTV ? 560 : (isMac ? 400 : (isPad ? 420 : 260)) }
     /// Episode thumbnail width (16:9).
-    static var episodeThumbWidth: CGFloat { isTV ? 320 : (isMac ? 200 : 128) }
+    static var episodeThumbWidth: CGFloat { isTV ? 320 : (isMac ? 200 : (isPad ? 210 : 128)) }
     /// Details action-circle diameter.
-    static var actionSize: CGFloat { isTV ? 84 : (isMac ? 52 : 46) }
+    static var actionSize: CGFloat { isTV ? 84 : (isMac ? 52 : (isPad ? 54 : 46)) }
+    /// Readable column cap for text-heavy blocks on the iPad (nil-like .infinity elsewhere).
+    static var readWidth: CGFloat { isPad ? 820 : .infinity }
     /// Tiles per adaptive-grid column minimum.
     static var gridMin: CGFloat { posterWidth }
 
@@ -43,6 +52,7 @@ enum Platform {
     /// takes effect. Safe no-op on iPad/tvOS/Mac.
     static func lockLandscape(_ on: Bool) {
         #if os(iOS)
+        // iPad: never forced — it rotates freely and plays in whatever way it is held
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         DispatchQueue.main.async {
             guard let scene = UIApplication.shared.connectedScenes
