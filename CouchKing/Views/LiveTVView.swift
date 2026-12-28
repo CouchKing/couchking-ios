@@ -80,6 +80,10 @@ struct LiveTVView: View {
                 // rebuild any Live TV page older than 60s on foreground resume
                 if ph == .active, LiveTV.nowMs() - builtAt > 60_000 { Task { await build(force: false) } }
             }
+            // a channel was starred on another device: same guide, new favorites
+            .onChange(of: session.liveFavsMoved) { _ in
+                Task { if case .ok(let g) = await LiveTV.guide(session, region: region, force: true) { guide = g } }
+            }
             .onChange(of: q) { v in
                 searchTask?.cancel()
                 if v.trimmingCharacters(in: .whitespaces).isEmpty { catalog = []; return }

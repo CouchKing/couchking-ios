@@ -9,6 +9,8 @@ import SwiftUI
 final class Session: ObservableObject {
     static let shared = Session()
 
+    /// goes up when this profile's Live TV favorites changed on another device
+    @Published var liveFavsMoved = 0
     @Published var email: String = UserDefaults.standard.string(forKey: "email") ?? ""
     @Published var token: String = UserDefaults.standard.string(forKey: "token") ?? ""
     @Published var profiles: [Profile] = []
@@ -135,13 +137,37 @@ final class Session: ObservableObject {
         }
         await pull()
         await detectLiveTv()
-        // 60s live pull, same cadence as Android
+        // every 15 s a tiny "did another device change anything?"; the full pull only when the
+        // answer moved, or once a minute if the server doesn't know the question (Android liveSyncTick)
         Task { [weak self] in
             while true {
-                try? await Task.sleep(for: .seconds(60))
-                await self?.pull()
+                try? await Task.sleep(for: .seconds(15))
+                await self?.quickSync()
             }
         }
+    }
+
+    private var syncVer = ""
+    private var syncFullAt = Date()
+    private var syncFavs: (String, Set<String>)? = nil
+    func quickSync() async {
+        guard signedIn else { return }
+        func q(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+        let prof = currentProfile
+        var ver = ""
+        if let r = try? await API.jsonStatus("/tvapp/ver?e=\(q(email))&t=\(q(token))&p=\(q(prof))&k=\(q(subKey))", fresh: true), r.1 == 200 {
+            ver = r.0["v"] as? String ?? ""
+            if let f = r.0["favs"] as? [String], prof == currentProfile {
+                let now = Set(f)
+                if let old = syncFavs, old.0 == prof, old.1 != now { liveFavsMoved += 1 }
+                syncFavs = (prof, now)
+            }
+        }
+        let gap: TimeInterval = ver.isEmpty ? 55 : (ver == syncVer ? 170 : 0)
+        guard Date().timeIntervalSince(syncFullAt) >= gap else { return }
+        syncFullAt = Date()
+        if !ver.isEmpty { syncVer = ver }
+        await pull()
     }
 
     /// Same contract as Android Sync.auth / desktop auth(): POST /tvapp/auth
