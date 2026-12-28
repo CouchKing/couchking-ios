@@ -157,6 +157,9 @@ struct TVSearch: View {
     @State private var shows: [Meta] = []
     @State private var movies: [Meta] = []
     @State private var task: Task<Void, Never>?
+    private var peopleLead: Bool {
+        !people.isEmpty && TMDB.peopleLead(q, people, shows + movies)
+    }
 
     var body: some View {
         TVBoard(model: board) {
@@ -167,7 +170,7 @@ struct TVSearch: View {
                     .background(TV.card, in: RoundedRectangle(cornerRadius: TV.dp(8)))
                     .frame(width: TV.dp(520))
                     .padding(.leading, TV.dp(14)).padding(.top, TV.dp(8)).padding(.bottom, TV.dp(8))
-                if !people.isEmpty {
+                if peopleLead {
                     TVRow(id: "people", label: "People", page: page) {
                         ForEach(people.prefix(12)) { p in
                             NavigationLink(value: p) { TVPersonCard(person: p) }
@@ -184,6 +187,15 @@ struct TVSearch: View {
                 if !movies.isEmpty {
                     TVRow(id: "movies", label: "Movies", page: page) {
                         ForEach(movies.prefix(25)) { m in TVTile(meta: m, rowId: "movies", page: page, model: board) }
+                    }
+                }
+                if !people.isEmpty && !peopleLead {
+                    TVRow(id: "people", label: "People", page: page) {
+                        ForEach(people.prefix(12)) { p in
+                            NavigationLink(value: p) { TVPersonCard(person: p) }
+                                .buttonStyle(TVScaleButton(scale: 1.1, duration: 0.11))
+                                .padding(.horizontal, TV.dp(8))
+                        }
                     }
                 }
             }

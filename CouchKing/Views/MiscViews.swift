@@ -96,6 +96,8 @@ struct SearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var shown = ""   // the search on screen: a new one gets fresh rows, starting at the first title
 
+    private var peopleLead: Bool { !people.isEmpty && TMDB.peopleLead(shown, people, shows + movies) }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -105,9 +107,10 @@ struct SearchView: View {
                     GeometryReader { geo in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 18) {
-                            if !people.isEmpty { PeopleRow(people: people).id("p|" + shown) }
+                            if peopleLead { PeopleRow(people: people).id("p|" + shown) }
                             if !shows.isEmpty { PosterRow(title: "Shows", metas: shows).id("s|" + shown) }
                             if !movies.isEmpty { PosterRow(title: "Movies", metas: movies).id("m|" + shown) }
+                            if !people.isEmpty && !peopleLead { PeopleRow(people: people).id("p|" + shown) }
                             if !q.isEmpty && movies.isEmpty && shows.isEmpty && people.isEmpty {
                                 Text("No matches for “\(q)”.").foregroundStyle(.secondary).padding(24)
                             }
@@ -140,6 +143,8 @@ struct SearchView: View {
     private func run(_ query: String) async {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard text.count >= 2 else { return }
+        // pressing Search on what is already up changes nothing: no second lookup, no blink
+        if text == shown && !(movies.isEmpty && shows.isEmpty && people.isEmpty) { return }
         let enc = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
         var mv: [Meta] = [], sv: [Meta] = []
         async let ppl = TMDB.people(text)   // people search rides TMDB for everyone (§1)

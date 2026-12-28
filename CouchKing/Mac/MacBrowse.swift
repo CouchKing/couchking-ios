@@ -31,19 +31,22 @@ struct MacSearch: View {
     @State private var shown = ""   // the search on screen: a new one starts at the first title
     @State private var task: Task<Void, Never>?
 
+    private var peopleLead: Bool { !people.isEmpty && TMDB.peopleLead(shown, people, shows + movies) }
+    @ViewBuilder private var peopleStrip: some View {
+        DeskRowLabel(text: "People")
+        DeskStrip {
+            ForEach(people.prefix(8)) { p in
+                NavigationLink(value: p) { DeskPersonCard(person: p) }.buttonStyle(.plain)
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 DeskField(placeholder: "Search movies & shows…", text: $q)
                     .padding(.top, 6.4)
-                if !people.isEmpty {
-                    DeskRowLabel(text: "People")
-                    DeskStrip {
-                        ForEach(people.prefix(8)) { p in
-                            NavigationLink(value: p) { DeskPersonCard(person: p) }.buttonStyle(.plain)
-                        }
-                    }
-                }
+                if peopleLead { peopleStrip }
                 if !shows.isEmpty {
                     DeskRowLabel(text: "Shows")
                     DeskStrip { ForEach(shows.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }.id("s|" + shown)
@@ -52,6 +55,7 @@ struct MacSearch: View {
                     DeskRowLabel(text: "Movies")
                     DeskStrip { ForEach(movies.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }.id("m|" + shown)
                 }
+                if !people.isEmpty && !peopleLead { peopleStrip }
                 if searched && people.isEmpty && shows.isEmpty && movies.isEmpty {
                     Text("No results for “\(q)”").foregroundStyle(Desk.muted).padding(.top, 16)
                 }

@@ -20,13 +20,12 @@ struct SettingsHub: View {
 
     @State private var showReport = false
 
-    // Same organisation as the iPhone settings (SettingsView.sec): Account first, then Profile ·
+    // Same organisation as the iPhone settings (SettingsView.sec): Account first, then
     // Home · Live TV & Sports · Playback · Look · Help & About, with real switches. No
     // Notifications here — reminders and new-episode alerts are for phones only.
     var body: some View {
         HubPage(title: "Settings", root: true, onBack: ckClose) {
             accountRows
-            profileRows
             homeRows
             liveRows
             playbackRows
@@ -83,29 +82,6 @@ struct SettingsHub: View {
             HubRow(label: "Sign out") { session.signOut() }
             HubRow(label: "Delete account") { confirmDelete = true }
             if !err.isEmpty { HubDim(text: err) }
-        }
-    }
-
-    /// The current person → "Who's watching?" (switch, edit, add), same as the iPhone row.
-    @ViewBuilder private var profileRows: some View {
-        if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
-            HubSection(text: "PROFILE")
-            Button { session.switchProfile("") } label: {
-                HStack(spacing: 0) {
-                    #if os(tvOS)
-                    FaceCircle(profile: p, size: TV.dp(30)).padding(.leading, TV.dp(14))
-                    #else
-                    FaceCircle(profile: p, size: 32).padding(.leading, 16)
-                    #endif
-                    HubRowLabel(label: p.name, value: "Switch or edit")
-                }
-                #if os(macOS)
-                .frame(maxWidth: 560, alignment: .leading)
-                .contentShape(Rectangle())
-                #endif
-            }
-            .buttonStyle(HubRowStyle())
-            .padding(.vertical, HubRowGap.v)
         }
     }
 

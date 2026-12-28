@@ -34,7 +34,7 @@ struct SettingsView: View {
     /// The categories this account actually has, in order (Account always first).
     private var cats: [String] {
         var out = ["Account"]
-        if session.signedIn, session.profiles.contains(where: { $0.id == session.currentProfile }) { out.append("Profile") }
+        // no Profile here (AJ Dec 28): your picture at the top of Home does it
         out.append("Home")
         if session.liveTvOn && session.canStream { out.append("Live TV & Sports") }
         if session.hasAddon || session.signedIn { out.append("Playback") }
@@ -42,7 +42,7 @@ struct SettingsView: View {
         return out
     }
     private static let catIcon: [String: String] = [
-        "Account": "person.crop.circle", "Profile": "face.smiling", "Home": "house",
+        "Account": "person.crop.circle", "Home": "house",
         "Live TV & Sports": "dot.radiowaves.left.and.right", "Playback": "play.circle",
         "Look": "paintbrush", "Notifications": "bell", "Help & About": "questionmark.circle"]
     @State private var cat = "Account"
@@ -67,22 +67,6 @@ struct SettingsView: View {
                     SettingRow(label: "Sign out") { session.signOut() }
                     SettingRow(label: "Delete account") { confirmDelete = true }
                     if !err.isEmpty { Text(err).font(.caption).foregroundStyle(.red) }
-                }
-            }
-        case "Profile":
-            // Grouped like Android 2.0.385+ (AJ Dec 26): Account first, then Profile · Home ·
-            // Live TV & Sports · Playback · Look · Notifications · Help & About, with real switches.
-            if session.signedIn, let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
-                Section("PROFILE") {
-                    Button { session.switchProfile("") } label: {   // "Who's watching?" — switch, edit, add
-                        HStack(spacing: 12) {
-                            FaceCircle(profile: p, size: 36)
-                            SettingRowLabel(label: p.name, value: "Switch or edit")
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.dim)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
                 }
             }
         case "Home":

@@ -265,7 +265,11 @@ struct MainTabs: View {
             Divider().overlay(Theme.card2)
             HStack(spacing: 0) {
                 ForEach(navItems, id: \.tag) { it in
-                    Button { tab = it.tag } label: {
+                    Button {
+                        tab = it.tag
+                        // tapping Home brings Continue Watching up to date from your other devices
+                        if it.tag == 1 { Task { await session.pull() } }
+                    } label: {
                         VStack(spacing: 3) {
                             Image(systemName: it.icon).font(.system(size: 19))
                             Text(it.label).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.8)

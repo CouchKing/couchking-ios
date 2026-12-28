@@ -247,6 +247,15 @@ enum TMDB {
     struct Person: Identifiable, Hashable {
         let id: Int, name: String, profile: String?, known: String
     }
+    /// People sit under the titles; they lead only once someone's full name is typed (Android
+    /// 2.0.413), so the row never jumps between top and bottom while typing.
+    static func peopleLead(_ q: String, _ people: [Person], _ titles: [Meta]) -> Bool {
+        func n(_ s: String) -> String {
+            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+        }
+        let k = n(q)
+        return people.contains { n($0.name) == k } && !titles.contains { n($0.name) == k }
+    }
     static func people(_ q: String) async -> [Person] {
         results(await get("/search/person", "query=\(enc(q))&include_adult=false")).compactMap { o in
             guard let id = o["id"] as? Int, let n = o["name"] as? String else { return nil }
