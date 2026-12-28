@@ -12,6 +12,9 @@ on:
     - cron: '0 10 1,15 * *'
 jobs:
   compile:
+    # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
+    needs: [testflight, testflight-tvos, testflight-macos]
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -447,6 +450,9 @@ jobs:
 
   # Apple TV compile check (unsigned). Signing / TestFlight lanes are owned by the main session.
   compile-tvos:
+    # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
+    needs: [testflight, testflight-tvos, testflight-macos]
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -469,6 +475,9 @@ jobs:
 
   # Mac compile check (unsigned). Signing / TestFlight lanes are owned by the main session.
   compile-macos:
+    # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
+    needs: [testflight, testflight-tvos, testflight-macos]
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
