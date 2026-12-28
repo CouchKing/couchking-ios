@@ -179,9 +179,7 @@ struct TVPoster: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                AsyncImage(url: URL(string: meta.poster ?? "")) { img in
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: { TV.card }
+                RetryingImage(url: meta.poster ?? "", name: meta.name)
                 .frame(width: Self.w, height: Self.h)
                 .background(TV.card)
                 .clipShape(RoundedRectangle(cornerRadius: TV.dp(10)))

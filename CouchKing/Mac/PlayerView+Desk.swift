@@ -70,8 +70,8 @@ extension PlayerView {
 
     private func deskSkipLabel(_ s: String) -> String {
         switch s {
-        case "Skip Intro": return "Skip intro ⏭"
-        case "Skip Recap": return "Skip recap ⏭"
+        case "Skip Intro": return "Skip intro"
+        case "Skip Recap": return "Skip recap"
         default: return s
         }
     }
@@ -80,12 +80,17 @@ extension PlayerView {
     private var deskTop: some View {
         HStack(alignment: .top, spacing: 16) {
             Button("‹ Back") { close() }.buttonStyle(DeskPlayerButton())
-            Text(titleLine).font(.system(size: 16.8, weight: .heavy)).foregroundStyle(.white)
-                .shadow(color: .black, radius: 3, y: 1).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(request.meta.name).font(.system(size: 19, weight: .heavy)).foregroundStyle(.white).lineLimit(1)
+                if !underTitle.isEmpty {
+                    Text(underTitle).font(.system(size: 14, weight: .semibold)).foregroundStyle(Desk.text2).lineLimit(1)
+                }
+            }
+                .shadow(color: .black, radius: 3, y: 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 2) {
                 if isLive {
-                    Text("🔴 LIVE").font(.system(size: 16, weight: .bold)).foregroundStyle(Desk.hex(0xFF5B5B))
+                    CKLiveTag(size: 12)
                 }
                 Text(Date.now, format: .dateTime.hour().minute()).font(.system(size: 16, weight: .heavy)).foregroundStyle(.white)
                 if durMs > 1000 && !isLive && !placeholder && !notice {
@@ -95,13 +100,6 @@ extension PlayerView {
         }
         .padding(.horizontal, 19.2).padding(.vertical, 16)
         .background(LinearGradient(colors: [.black.opacity(0.8), .clear], startPoint: .top, endPoint: .bottom))
-    }
-
-    private var titleLine: String {
-        if let s = request.season, let e = request.episode {
-            return "\(request.meta.name) — S\(s) · E\(e)"
-        }
-        return request.meta.name
     }
 
     // MARK: bottom (.wp-bottom)

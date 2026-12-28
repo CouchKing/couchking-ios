@@ -312,7 +312,7 @@ struct MultiviewView: View {
 
     private var picker: some View {
         let favRows = guide.favChannels.filter { guide.favs.contains($0.id) && pickMatch($0) }
-        let allRows = guide.channels.filter(pickMatch)
+        let allRows = LiveTV.usaFirst(guide.channels.filter(pickMatch), pickQ) { ($0.name, $0.now(LiveTV.nowMs())?.t ?? "") }
         return NavigationStack {
             List {
                 if !favRows.isEmpty {

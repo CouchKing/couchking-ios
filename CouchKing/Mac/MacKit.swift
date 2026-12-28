@@ -144,9 +144,7 @@ struct DeskPoster: View {
     var body: some View {
         VStack(spacing: 4.8) {
             ZStack {
-                AsyncImage(url: URL(string: meta.poster ?? "")) { img in
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: { Desk.card }
+                RetryingImage(url: meta.poster ?? "", name: meta.name)
                 .frame(width: Desk.posterW, height: Desk.posterH)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Desk.accent, lineWidth: hover ? 2 : 0))

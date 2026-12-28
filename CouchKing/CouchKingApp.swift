@@ -37,6 +37,7 @@ struct CouchKingApp: App {
                 .environmentObject(session)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                .progressViewStyle(CKProgressStyle())   // one loading circle everywhere
                 .task {
                     #if os(iOS)
                     // downloads entitlement: ask at launch (10-min throttled inside)
@@ -339,7 +340,7 @@ struct BrandTitle: View {
     var body: some View {
         HStack(spacing: 6) {
             Image("Logo").resizable().aspectRatio(contentMode: .fit)
-                .frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 5))
+                .frame(width: 22, height: 22)
             HStack(spacing: 0) {
                 Text("Couch").foregroundStyle(Theme.couch)
                 Text("King").foregroundStyle(Theme.king)

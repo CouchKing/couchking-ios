@@ -472,7 +472,33 @@ enum LiveTV {
             let g = genre == "24/7" ? "24-7" : genre
             path += "/genre=" + (g.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? g)
         }
-        return Catalog.metas(try? await API.json(path + ".json", base: base), type: "tv")
+        let r = Catalog.metas(try? await API.json(path + ".json", base: base), type: "tv")
+        return search.isEmpty ? r : usaFirst(r, search) { ($0.name, $0.description ?? "") }
+    }
+
+    // Search and the Multiview picker show USA channels (AJ Dec 28), except when another
+    // country's channel has a really big event on. Same lists as the website and Android.
+    private static let abroadRx = try? NSRegularExpression(pattern: #"^(FR|IN|ES|MX|IT|NL|DE|GR|PL|PT|RO|AU|BR|PH|PK|HU|BU|CZ|CHL|PER|TR|RUS|VN|ALB|AR|CAR|ZA|BIH|UK|CA|NZ|SE|DK|NO|FI)\s*[:(|]|\b(latin america|latam|brasil|m[eé]xico|colombia|argentina)\b|\((romania|india|italy|bolivia|czech republic|sweden|germany|hungary|bulgaria|luxembourg|dominican republic|chile|syria|slovakia|honduras|spain|france|mexico|canada|australia|uk|united kingdom|brazil|poland|portugal|greece|turkey|russia|netherlands|denmark|norway|finland|argentina|colombia|peru|philippines|pakistan)\)"#, options: .caseInsensitive)
+    private static let bigRx = try? NSRegularExpression(pattern: #"\b(world cup|olympics?|olympic games|copa am[eé]rica|uefa euro|euro 20\d\d|champions league|world baseball classic|gold cup|super bowl|wimbledon|world series)\b"#, options: .caseInsensitive)
+    private static func hit(_ rx: NSRegularExpression?, _ s: String) -> Bool {
+        rx?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+    /// Best match first: exact name, starts with, contains, then what is on. Picking a region
+    /// in Live TV turns the USA rule off.
+    static func usaFirst<T>(_ list: [T], _ q: String, _ text: (T) -> (String, String)) -> [T] {
+        let n = q.trimmingCharacters(in: .whitespaces).lowercased()
+        let anyRegion = !(UserDefaults.standard.string(forKey: "liveRegion") ?? "").isEmpty
+        func rank(_ t: T) -> Int {
+            let (name, on) = text(t)
+            let a = name.lowercased()
+            if !anyRegion, hit(abroadRx, name), !a.contains("new mexico") { return hit(bigRx, name + " " + on) ? 5 : 9 }
+            if n.isEmpty { return 0 }
+            return a == n ? 0 : a.hasPrefix(n) ? 1 : a.contains(n) ? 2 : 3
+        }
+        return list.enumerated().map { (rank($0.element), $0.offset, $0.element) }
+            .filter { $0.0 < 9 }
+            .sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+            .map { $0.2 }
     }
 
     /// Day tab start (ET): Today = the current half-hour; other days = 6:00 AM that day.

@@ -26,6 +26,7 @@ extension PlayerView {
                 }
                 .buttonStyle(TVRingButton(radius: TV.dp(36)))
                 .focused($pfocus, equals: .play)
+                .opacity(placeholder ? 0 : 1)   // never on top of the getting-ready words
             }
             if !currentCue.isEmpty {
                 VStack { Spacer()
@@ -157,8 +158,13 @@ extension PlayerView {
                     .frame(width: TV.dp(42), height: TV.dp(42))
             }
             .buttonStyle(TVRingButton(radius: TV.dp(21)))
-            Text(tvTitle).font(.system(size: TV.sp(19))).foregroundStyle(.white).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: TV.dp(2)) {
+                Text(request.meta.name).font(.system(size: TV.sp(22), weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                if !underTitle.isEmpty {
+                    Text(underTitle).font(.system(size: TV.sp(15))).foregroundStyle(TV.captionGrey).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 0) {
                 Text(Date.now, format: .dateTime.hour().minute()).font(.system(size: TV.sp(18), weight: .bold)).foregroundStyle(.white)
                 if durMs > 1000 && !isLive && !placeholder && !notice {
@@ -171,16 +177,11 @@ extension PlayerView {
         .focusSection()
     }
 
-    private var tvTitle: String {
-        if let s = request.season, let e = request.episode { return "\(request.meta.name) · S\(s) E\(e)" }
-        return request.meta.name
-    }
-
     // MARK: bottom (seek row + CKCell buttons row)
     private var tvBottom: some View {
         VStack(spacing: TV.dp(6)) {
             if isLive {
-                Text("🔴 LIVE").font(.system(size: TV.sp(14), weight: .bold)).foregroundStyle(.white)
+                CKLiveTag(size: TV.sp(13))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, TV.dp(24))
             } else if !placeholder && !notice && durMs > 0 {
                 HStack(spacing: TV.dp(8)) {
@@ -316,7 +317,7 @@ extension PlayerView {
                     if st.0 == "Skip Intro" { introHandled = true }
                     seek(ms: st.1)
                 } label: {
-                    Text(st.0 == "Skip Intro" ? "Skip Intro ⏭" : st.0 == "Skip Recap" ? "Skip Recap ⏭" : st.0)
+                    Text(st.0 == "Skip Intro" ? "Skip Intro" : st.0 == "Skip Recap" ? "Skip Recap" : st.0)
                         .font(.system(size: TV.sp(14), weight: .bold)).foregroundStyle(TV.rgb(0x0C0C14))
                         .padding(.horizontal, TV.dp(18)).padding(.vertical, TV.dp(9))
                         .background(.white, in: Capsule())
@@ -497,26 +498,8 @@ extension PlayerView {
             .padding(.top, TV.dp(10))
     }
 
-    /// Loading: black, backdrop at 35%, the logo pulsing alpha 1 ↔ 0.3 every 800ms (title fallback).
-    var tvLoading: some View {
-        ZStack {
-            Color.black
-            AsyncImage(url: URL(string: request.meta.background ?? "")) { img in img.resizable().aspectRatio(contentMode: .fill) }
-                placeholder: { Color.clear }
-                .opacity(0.35).clipped()
-            if let logo = request.meta.logo, let u = URL(string: logo) {
-                AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fit) } placeholder: { EmptyView() }
-                    .frame(width: TV.dp(320), height: TV.dp(120))
-                    .modifier(TVPulse())
-            } else {
-                VStack(spacing: TV.dp(12)) {
-                    Text(request.meta.name).font(.system(size: TV.sp(26), weight: .bold)).foregroundStyle(.white)
-                    ProgressView().scaleEffect(1.6)
-                }
-            }
-        }
-        .ignoresSafeArea()
-    }
+    /// Loading: the title's picture, its logo and the circle — the same stage as everywhere else.
+    var tvLoading: some View { loadingScreen }
 }
 
 /// DefaultTimeBar: played + scrubber = per-profile accent, buffered = accent @40%, unplayed #33FFFFFF.
@@ -672,12 +655,4 @@ struct TVEpisodeDrawer: View {
 }
 
 /// Logo pulse alpha 1 ↔ 0.3 every 800ms.
-struct TVPulse: ViewModifier {
-    @State private var on = false
-    func body(content: Content) -> some View {
-        content.opacity(on ? 0.3 : 1)
-            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
-    }
-}
 #endif

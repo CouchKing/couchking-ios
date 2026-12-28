@@ -264,7 +264,16 @@ final class GuideCanvasUIView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func submit(_ model: CKGuideModel) {
-        if model.dayStart != dayStart { shiftPx = 0; scrollYpx = 0; curEntry = 0; inChannelCol = true; travelMs = -1 }
+        // Dec 28: a new half hour (same day, clock moved on) slides the page along and keeps
+        // your row and place; picking another day still starts at the top.
+        let step = model.dayStart - dayStart
+        let rolled = dayStart > 0 && step > 0 && step <= 2 * 3_600_000
+        var litStart: Int?
+        if rolled {
+            shiftPx = max(0, shiftPx - CGFloat(step) / 60_000 * pxPerMin)
+            if !inChannelCol, rows.indices.contains(curRow), let c = rows[curRow].channel,
+               c.progs.indices.contains(curEntry) { litStart = c.progs[curEntry].s }
+        } else if step != 0 { shiftPx = 0; scrollYpx = 0; curEntry = 0; inChannelCol = true; travelMs = -1 }
         dayStart = model.dayStart; winEnd = model.winEnd
         modelSig = model.sig
         // keepRowIndex (AJ Nov 15 "it brings my cursor all the way up there with it"): a ★
@@ -291,6 +300,11 @@ final class GuideCanvasUIView: UIView {
             inChannelCol = true
         }
         cursorChannel = rows.indices.contains(curRow) ? rows[curRow].channel?.id : nil
+        if let s = litStart, !inChannelCol, rows.indices.contains(curRow), let c = rows[curRow].channel {
+            // same show if it is still on the page, else whatever took its place
+            curEntry = entryAtTime(c, max(s, dayStart + 60_000))
+            travelMs = entryStart(c, curEntry)
+        }
         clampCamera()
         notifyCursor()
         setNeedsDisplay()

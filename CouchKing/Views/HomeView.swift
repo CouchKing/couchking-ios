@@ -301,22 +301,24 @@ struct HeroCard: View {
                 img.resizable().aspectRatio(contentMode: .fill)
             } placeholder: { Theme.card }
             .frame(maxWidth: .infinity).frame(height: Platform.heroHeight).clipped()
-            LinearGradient(colors: [.clear, .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.35), location: 0.55),
+                                   .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 4) {
                 if let logo = meta.logo, let u = URL(string: logo) {
                     AsyncImage(url: u) { img in
-                        img.resizable().aspectRatio(contentMode: .fit).frame(maxHeight: Platform.isPad ? 76 : 44)
+                        img.resizable().aspectRatio(contentMode: .fit).frame(maxHeight: Platform.isPad ? 96 : 60)
                     } placeholder: { Text(meta.name).font(Platform.isPad ? Font.title.bold() : Font.title3.bold()) }
-                    .frame(maxWidth: Platform.isPad ? 340 : 200, alignment: .leading)
+                    .frame(maxWidth: Platform.isPad ? 380 : 230, alignment: .leading)
                 } else {
                     Text(meta.name).font(Platform.isPad ? Font.title.bold() : Font.title3.bold()).lineLimit(1)
                 }
                 HStack(spacing: 6) {
                     Text(meta.type == "movie" ? "Movie" : "Show")
                     if let y = meta.releaseInfo { Text("· \(y)") }
-                    if let r = meta.imdbRating { Text("· ⭐ \(r)") }
+                    if let r = meta.imdbRating { Text("· ★ \(r)") }
                 }
-                .font(Platform.isPad ? Font.subheadline : Font.caption).foregroundStyle(.white.opacity(0.8))
+                .font(Platform.isPad ? Font.subheadline : Font.caption).foregroundStyle(.white.opacity(0.9))
+                .shadow(color: .black.opacity(0.7), radius: 3)
             }
             .padding(Platform.isPad ? 22 : 14)
         }
@@ -360,22 +362,33 @@ struct PosterRow: View {
 /// sitting on the placeholder forever.
 struct RetryingImage: View {
     let url: String
+    var name = ""          // shown on the card when there is no picture
     @State private var attempt = 0
+    private var blank: some View {
+        LinearGradient(colors: [Theme.card, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
     var body: some View {
-        AsyncImage(url: URL(string: url + (attempt > 0 ? "#r\(attempt)" : ""))) { phase in
+        AsyncImage(url: URL(string: url.isEmpty ? "" : url + (attempt > 0 ? "#r\(attempt)" : "")),
+                   transaction: Transaction(animation: .easeOut(duration: 0.22))) { phase in
             switch phase {
-            case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
+            case .success(let img):
+                img.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             case .failure:
-                Theme.panel.overlay(Image(systemName: "film").foregroundStyle(.secondary))
-                    .task {
-                        guard attempt < 3 else { return }
-                        try? await Task.sleep(for: .seconds(Double(attempt + 1) * 1.5))
-                        attempt += 1
-                    }
-            default: Theme.panel.overlay(Image(systemName: "film").foregroundStyle(.secondary))
+                missing.task {
+                    guard attempt < 3 else { return }
+                    try? await Task.sleep(for: .seconds(Double(attempt + 1) * 1.5))
+                    attempt += 1
+                }
+            default: if url.isEmpty { missing } else { blank }
             }
         }
         .id(attempt)
+    }
+    private var missing: some View {
+        blank.overlay {
+            Text(name).font(.system(size: Platform.isTV ? 24 : 13, weight: .bold)).foregroundStyle(.white.opacity(0.9))
+                .multilineTextAlignment(.center).lineLimit(4).minimumScaleFactor(0.7).padding(8)
+        }
     }
 }
 
@@ -395,7 +408,7 @@ struct PosterCard: View {
                 // phase-based with a retry: AsyncImage never re-attempts a failed load, so a
                 // blip while the player held the network left WHOLE ROWS blank until app
                 // restart (AJ: "came back from live tv and all my CW posters are blank")
-                RetryingImage(url: meta.poster ?? "")
+                RetryingImage(url: meta.poster ?? "", name: meta.name)
                 .frame(width: width, height: height)
                 .clipped()
                 if (2...97).contains(pct) {

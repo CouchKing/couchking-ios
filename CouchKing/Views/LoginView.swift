@@ -186,7 +186,6 @@ struct BrandLockup: View {
         VStack(spacing: 10) {
             Image("Logo").resizable().aspectRatio(contentMode: .fit)
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
             HStack(spacing: 0) {
                 Text("Couch").foregroundStyle(Color(red: 0xA8 / 255.0, green: 0x55 / 255.0, blue: 0xF7 / 255.0))
                 Text(tv ? "King TV" : "King").foregroundStyle(Color(red: 0xF0 / 255.0, green: 0xF0 / 255.0, blue: 0xF5 / 255.0))

@@ -128,6 +128,8 @@ struct PlayerView: View {
     @State var placeholder = false
     @State var placeholderPoll: Task<Void, Never>?
     @State var placeholderStat: Task<Void, Never>?   // /tbstat real-progress poll (Dec 7)
+    @State var liveNow = ""                          // what is on this channel right now
+    @State var phPct = -1                            // download percent behind phStat (-1 = none)
     @State var phStat = ""                           // live "Caching — 43% · 2.1 MB/s · ~90s" line
     @State var phReady = false                       // tbstat says ready → list poll goes fast
     @State var swapped: [String: Any]?   // the real stream once it lands
@@ -223,8 +225,8 @@ struct PlayerView: View {
             #if os(tvOS)
             if !firstFrame && !failed { tvLoading }
             else if seeking && !failed, let hf = heldFrame { seekHold(hf) }
-            tvOverlay
             if placeholder { placeholderBanner }
+            tvOverlay
             // GUIDE V3 in-player overlay (Android showFullGuide / Firestick parity, AJ Nov 15)
             if showGuideOverlay { tvGuideOverlay.transition(.opacity) }
             if showNextUp, let ep = nextEp { tvNextUp(ep) }
@@ -232,8 +234,8 @@ struct PlayerView: View {
             #elseif os(macOS)
             if !firstFrame && !failed { loadingScreen }
             else if seeking && !failed, let hf = heldFrame { seekHold(hf) }
-            deskOverlay
             if placeholder { placeholderBanner }
+            deskOverlay
             if showNextUp, let ep = nextEp { deskNextUp(ep) }
             if showStillWatching { deskStillWatching }
             #else
@@ -245,8 +247,8 @@ struct PlayerView: View {
                 if nativeOn { ProgressView().tint(.white).scaleEffect(1.2).allowsHitTesting(false) }
                 else if let hf = heldFrame { seekHold(hf) } else { loadingScreen }
             }
-            overlay
             if placeholder { placeholderBanner }
+            overlay
             if showNextUp, let ep = nextEp { nextUpCard(ep) }
             if showStillWatching { stillWatchingCard }
             #endif
@@ -288,6 +290,7 @@ struct PlayerView: View {
         }
         #endif
         .onAppear { PlayerView.openCount += 1; Task { await start() } }
+        .task(id: request.meta.id) { await liveNowLoop() }   // what's on this channel, under its name
         .onDisappear { PlayerView.openCount = max(0, PlayerView.openCount - 1); stop() }
         // device limit took the slot mid-play (another device started) — stop and say so,
         // the VOD version of Live TV's mid-stream cutoff (AJ Oct 16 "playing on both")
@@ -401,45 +404,39 @@ struct PlayerView: View {
     /// Branded loading screen (Android buildLoadingScreen): show/channel art pulsing until
     /// the first frame lands.
     var loadingScreen: some View {
-        // Android/Fire TV loading: the TITLE's logo art, else the title NAME big — never the
-        // full poster, never the CouchKing brand mark (AJ Sep 30, both directions).
-        ZStack {
-            // the show/movie's backdrop, dimmed — the "cool loading screen" from Android
-            if let bg = request.meta.background ?? titleBackdrop, let u = URL(string: bg) {
-                AsyncImage(url: u) { img in
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: { Color.black }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .overlay(.black.opacity(0.55))
-                .ignoresSafeArea()
+        // The TITLE's logo art, else the title NAME big — never the full poster, never the
+        // CouchKing brand mark (AJ Sep 30, both directions).
+        CKStage(art: request.meta.background ?? titleBackdrop,
+                logo: request.meta.logo ?? titleLogo, name: request.meta.name,
+                episode: episodeLine, status: isLive ? "Tuning" : "")
+    }
+
+    /// "S1 E3 · Occam's Razor" — empty for movies and live.
+    var episodeLine: String {
+        guard let s = request.season, let e = request.episode else { return "" }
+        let n = allEpisodes.first { $0.season == s && $0.episode == e }?.name ?? ""
+        return "S\(s) E\(e)" + (n.isEmpty ? "" : " · \(n)")
+    }
+    /// The line under the title: the episode, or what is on this channel right now.
+    var underTitle: String { isLive ? liveNow : episodeLine }
+
+    /// Keeps `liveNow` right while a channel is up. Uses the guide already in memory (55 s cache
+    /// in LiveTV), and only reads it again every 5 minutes.
+    func liveNowLoop() async {
+        guard isLive else { liveNow = ""; return }
+        let id = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
+        let region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
+        var ch: LiveChannel?
+        var n = 0
+        while !Task.isCancelled {
+            if n % 10 == 0, case .ok(let g) = await LiveTV.guide(session, region: region) {
+                ch = (g.channels + g.favChannels).first { $0.id == id }
             }
-        VStack(spacing: 12) {
-            if let lg = request.meta.logo ?? titleLogo, let u = URL(string: lg) {
-                AsyncImage(url: u) { img in
-                    img.resizable().aspectRatio(contentMode: .fit)
-                } placeholder: {
-                    Text(request.meta.name).font(.title2.bold()).multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                }
-                .frame(maxWidth: 280, maxHeight: 130)
-                .modifier(Pulse())
-            } else {
-                Text(request.meta.name).font(.title2.bold()).multilineTextAlignment(.center)
-                    .foregroundStyle(.white).padding(.horizontal, 30)
-                    .modifier(Pulse())
-            }
-            if isLive {
-                Text("Tuning…").font(.headline).foregroundStyle(.white.opacity(0.9))
-            }
-            if let s = request.season, let e = request.episode {
-                Text("S\(s) E\(e)").font(.caption).foregroundStyle(.secondary)
-            }
-            ProgressView().tint(.white).padding(.top, 6)
+            guard !Task.isCancelled else { return }
+            liveNow = ch?.now(LiveTV.nowMs())?.t ?? ""
+            n += 1
+            try? await Task.sleep(for: .seconds(30))
         }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black)
     }
 
     /// Android-style center transport: back-step, big play/pause, forward-step in the MIDDLE
@@ -479,7 +476,7 @@ struct PlayerView: View {
 
     @ViewBuilder var overlay: some View {
         ZStack {
-        if controlsVisible && !failed && firstFrame { centerCluster.transition(.opacity) }
+        if controlsVisible && !failed && firstFrame && !placeholder { centerCluster.transition(.opacity) }
         VStack {
             if controlsVisible { topBar.transition(.opacity) }
             if showStats {
@@ -600,6 +597,8 @@ struct PlayerView: View {
             try? await Task.sleep(for: .seconds(30))
             guard !Task.isCancelled else { return }
             ovNow = LiveTV.nowMs()
+            let ds = LiveTV.dayStart(0, now: ovNow)   // a guide left open rolls to the current half hour
+            if ds != ovDayStart { ovDayStart = ds }
         }
     }
     #endif
@@ -863,13 +862,21 @@ struct PlayerView: View {
     /// Play/pause + scrubber with elapsed / remaining — replaces the native AVPlayerViewController
     /// controls the layer surface doesn't have. Live mode: play/pause + LIVE badge, no scrubber.
     var transportBar: some View {
-      VStack(spacing: 6) {
+      VStack(spacing: 8) {
+        if !placeholder && !notice {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(request.meta.name).font(.headline).lineLimit(1)
+                if !underTitle.isEmpty {
+                    Text(underTitle).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                }
+            }
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).allowsHitTesting(false)
+        }
         HStack(spacing: 10) {
             if isLive {
-                Text("LIVE").font(.caption2.bold())
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(.red, in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(.white)
+                CKLiveTag()
                 Spacer()
             } else if durMs > 0 && !placeholder && !notice {
                 let shown = scrubbing ? Int(scrubMs) : posMs
@@ -965,7 +972,7 @@ struct PlayerView: View {
                             showMultiviewFromPlayer = true; hideTask?.cancel()
                         }
                     }
-                    barButton(curFav ? "★ Favorited" : "☆ Favorite", curFav ? "star.fill" : "star") {
+                    barButton(curFav ? "Favorited" : "Favorite", curFav ? "star.fill" : "star") {
                         let raw = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
                         guard LiveTV.favGate(raw) else { return }   // 1.2s double-fire guard
                         curFav.toggle()
@@ -1206,25 +1213,11 @@ struct PlayerView: View {
     /// "Getting this ready…" card while the placeholder clip loops (Android placeholder
     /// branch) — brand logo + explicit "from the beginning" promise (AJ Oct 5).
     var placeholderBanner: some View {
-        // Dec 23 (AJ "the percentage and mbps should be above the logo"): card at the TOP,
-        // big status line first, logo under it (Android TV 2.0.345 parity).
-        VStack {
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    ProgressView().tint(.white)
-                    Text(phStat.isEmpty
-                         ? "Getting this ready — it'll play from the beginning the moment it's ready. Hang tight!"
-                         : phStat)
-                        .font(phStat.isEmpty ? .caption : .title3.bold()).foregroundStyle(.white)
-                        .multilineTextAlignment(.leading)
-                }
-                Image("Logo").resizable().aspectRatio(contentMode: .fit).frame(height: 44)
-            }
-            .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
-            .padding(.top, 56)
-            Spacer()
-        }
+        CKStage(art: request.meta.background ?? titleBackdrop,
+                logo: request.meta.logo ?? titleLogo, name: request.meta.name, episode: episodeLine,
+                status: phStat.isEmpty ? "Getting this ready" : phStat,
+                note: "It starts by itself, from the beginning.", percent: phPct)
+            .allowsHitTesting(false)   // taps still bring up the close button
     }
 
     @ViewBuilder var skipButton: some View {
@@ -2292,18 +2285,19 @@ struct PlayerView: View {
                                : (90...1800).contains(eta) ? " · about \((eta + 30) / 60) min left" : ""
                     let line: String
                     switch st {
-                    case "ready":    line = "✅ Ready — starting…"
-                    case "rescuing": line = "🔁 That copy failed — grabbing a different one…"
-                    case "stalled":  line = "🐌 This copy is crawling (\(pct)%) — a faster one is already being grabbed"
+                    case "ready":    line = "Starting"
+                    case "rescuing": line = "Trying a better copy"
+                    case "stalled":  line = "Finding a faster copy"
                     case "caching":  line = eta > 1800
-                        ? "🐌 This copy is slow (\(pct)%) — a faster one is already being grabbed"
-                        : "⏳ Caching — \(pct)%" + spdTxt + etaTxt
-                    case "finishing": line = "⏳ 100% — finishing up…"   // downloaded, CDN processing (Android 2.0.317)
-                    case "starting": line = "⏳ Starting the download…"
+                        ? "Finding a faster copy"
+                        : "\(pct)%" + spdTxt + etaTxt
+                    case "finishing": line = "Almost there"   // downloaded, CDN processing (Android 2.0.317)
+                    case "starting": line = "Starting"
                     default:         line = ""
                     }
                     await MainActor.run {
                         phStat = line
+                        phPct = st == "ready" || st == "finishing" ? 100 : (st == "caching" || st == "stalled") ? pct : -1
                         if st == "ready" && !phReady {
                             phReady = true
                             // same-breath swap (Android 2.0.316): don't ride out the list
@@ -2344,7 +2338,7 @@ struct PlayerView: View {
         guard let us = s["url"] as? String, let url = URL(string: us) else { return }
         swapped = s
         placeholder = false
-        placeholderStat?.cancel(); placeholderStat = nil; phStat = ""; phReady = false
+        placeholderStat?.cancel(); placeholderStat = nil; phStat = ""; phPct = -1; phReady = false
         firstFrame = false
         // the real episode starts FROM THE BEGINNING — the placeholder loop's clock was
         // leaking in as the start position (remux fallback reopened at posMs = however long
@@ -2701,15 +2695,6 @@ struct SeekButton: View {
     }
 }
 
-/// Pulse animation for the loading-screen art.
-struct Pulse: ViewModifier {
-    @State private var on = false
-    func body(content: Content) -> some View {
-        content.opacity(on ? 1 : 0.45).scaleEffect(on ? 1 : 0.94)
-            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
-    }
-}
 
 /// Subtitle side panel (Android showSubtitleSidePanel): stays open with LIVE apply — track
 /// list (Off first), size incl. Tiny, background, outline, position.
