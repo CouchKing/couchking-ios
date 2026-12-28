@@ -2780,13 +2780,18 @@ struct EpisodePanel: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(seasons, id: \.self) { s in
-                            Button("Season \(s)") { season = s }
-                                .buttonStyle(.bordered).tint(s == season ? Theme.accent : .gray)
-                        }
-                    }.padding(.horizontal, Platform.gutter)
+                ScrollViewReader { row in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(seasons, id: \.self) { s in
+                                Button("Season \(s)") { season = s }
+                                    .buttonStyle(.bordered).tint(s == season ? Theme.accent : .gray)
+                                    .id(s)
+                            }
+                        }.padding(.horizontal, Platform.gutter)
+                    }
+                    .onAppear { row.scrollTo(season, anchor: .center) }
+                    .onChange(of: season) { s in row.scrollTo(s, anchor: .center) }
                 }
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {

@@ -74,14 +74,20 @@ struct EpisodesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if seasons.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(seasons, id: \.self) { s in
-                            Button("Season \(s)") { season = s }
-                                .buttonStyle(.bordered)
-                                .tint(s == season ? Theme.accent : .gray)
+                // the row opens ON the chosen season, not parked at Season 1 (AJ Dec 28)
+                ScrollViewReader { row in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(seasons, id: \.self) { s in
+                                Button("Season \(s)") { season = s }
+                                    .buttonStyle(.bordered)
+                                    .tint(s == season ? Theme.accent : .gray)
+                                    .id(s)
+                            }
                         }
                     }
+                    .onAppear { row.scrollTo(season, anchor: .center) }
+                    .onChange(of: season) { s in row.scrollTo(s, anchor: .center) }
                 }
             }
             ForEach(episodes) { ep in
