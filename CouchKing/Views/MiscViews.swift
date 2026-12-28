@@ -93,6 +93,8 @@ struct SearchView: View {
     @State private var movies: [Meta] = []
     @State private var shows: [Meta] = []
     @State private var people: [TMDB.Person] = []
+    @State private var cast: [TMDB.Person] = []   // who is in the title it thinks you mean
+    @State private var castName = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var shown = ""   // the search on screen: a new one gets fresh rows, starting at the first title
 
@@ -111,6 +113,7 @@ struct SearchView: View {
                             if !shows.isEmpty { PosterRow(title: "Shows", metas: shows).id("s|" + shown) }
                             if !movies.isEmpty { PosterRow(title: "Movies", metas: movies).id("m|" + shown) }
                             if !people.isEmpty && !peopleLead { PeopleRow(people: people).id("p|" + shown) }
+                            if !cast.isEmpty { PeopleRow(people: cast, title: "Cast of " + castName).id("c|" + shown) }
                             if !q.isEmpty && movies.isEmpty && shows.isEmpty && people.isEmpty {
                                 Text("No matches for “\(q)”.").foregroundStyle(.secondary).padding(24)
                             }
@@ -130,7 +133,7 @@ struct SearchView: View {
             .onChange(of: q) { v in
                 searchTask?.cancel()
                 let t = v.trimmingCharacters(in: .whitespaces)
-                if t.isEmpty { movies = []; shows = []; people = []; return }
+                if t.isEmpty { movies = []; shows = []; people = []; cast = []; shown = ""; return }
                 searchTask = Task {
                     try? await Task.sleep(for: .milliseconds(450))
                     guard !Task.isCancelled else { return }
@@ -154,20 +157,29 @@ struct SearchView: View {
         _ = enc
         async let m = TMDB.search(kind: "movie", text)
         async let s = TMDB.search(kind: "tv", text)
-        mv = await m; sv = await s
+        mv = TMDB.bestFirst(text, await m); sv = TMDB.bestFirst(text, await s)
         let pv = await ppl
         // drop a stale response after the query moved on
         guard q.trimmingCharacters(in: .whitespaces) == text else { return }
-        shown = text; movies = mv; shows = sv; people = Array(pv.prefix(10))
+        let lead = TMDB.peopleLead(text, pv, sv + mv)
+        let meant = lead ? nil : TMDB.meant(text, shows: sv, movies: mv)
+        cast = []
+        shown = text; movies = mv; shows = sv
+        people = Array((lead ? pv : TMDB.peopleBelow(text, pv, meant: meant)).prefix(10))
+        if let meant {   // behind the titles: never holds them up
+            let c = await TMDB.castOf(meant)
+            if shown == text { castName = meant.name; cast = c }
+        }
     }
 }
 
 /// Person cards strip (Android people search) → person page.
 struct PeopleRow: View {
     let people: [TMDB.Person]
+    var title = "People"
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("People").font(.headline).padding(.horizontal, Platform.gutter)
+            Text(title).font(.headline).padding(.horizontal, Platform.gutter)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: Platform.isTV ? 40 : 12) {
                     ForEach(people) { p in
@@ -178,6 +190,7 @@ struct PeopleRow: View {
                                 } placeholder: { Theme.card.overlay(Image(systemName: "person.fill").foregroundStyle(.secondary)) }
                                 .frame(width: 72, height: 72).clipShape(Circle())
                                 Text(p.name).font(.caption2).lineLimit(1).frame(width: 84)
+                                if let r = p.role { Text(r).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(width: 84) }
                             }
                         }
                         .ckTile()

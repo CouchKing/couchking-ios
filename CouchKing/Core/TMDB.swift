@@ -246,6 +246,54 @@ enum TMDB {
     // ---- people (§1 people search) ----
     struct Person: Identifiable, Hashable {
         let id: Int, name: String, profile: String?, known: String
+        var role: String? = nil   // the character, when the card comes from a title's cast
+        var line: String { role ?? (known == "Directing" ? "Director" : "Actor") }
+    }
+    private static func key(_ s: String) -> String {
+        var w = s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        if w.count > 1, ["the", "a", "an"].contains(String(w[0])) { w.removeFirst() }   // "office" means The Office
+        return w.joined(separator: " ")
+    }
+    /// Exact name first, then names that start with what was typed; otherwise the search's own order.
+    static func bestFirst(_ q: String, _ list: [Meta]) -> [Meta] {
+        list.enumerated().map { (rank($0.element, q), $0.offset, $0.element) }
+            .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
+    }
+    private static func rank(_ m: Meta?, _ q: String) -> Int {
+        guard let m else { return 9 }
+        let n = key(m.name), k = key(q)
+        return n == k ? 0 : n.hasPrefix(k) ? 1 : 2
+    }
+    /// The title a search most likely means (same rule as web and Android).
+    static func meant(_ q: String, shows: [Meta], movies: [Meta]) -> Meta? {
+        rank(movies.first, q) < rank(shows.first, q) ? movies.first : (shows.first ?? movies.first)
+    }
+    /// Under a clear title match only people whose own name starts that way stay, not strangers.
+    static func peopleBelow(_ q: String, _ people: [Person], meant m: Meta?) -> [Person] {
+        let r = rank(m, q), k = key(q)
+        guard r <= 1 else { return people }
+        return people.filter { p in
+            let n = key(p.name)
+            if r == 0 { return n == k }
+            return n.hasPrefix(k) || (n.split(separator: " ").last.map { $0.hasPrefix(k) } ?? false)
+        }
+    }
+    /// Faces from one movie or show, stars first: the bottom row of Search.
+    static func castOf(_ m: Meta) async -> [Person] {
+        let tv = m.type == "series"
+        guard let id = await tmdbId(kind: tv ? "tv" : "movie", imdb: m.id),
+              let r = await get(tv ? "/tv/\(id)/aggregate_credits" : "/movie/\(id)/credits") else { return [] }
+        let rows = (r["cast"] as? [[String: Any]] ?? [])
+            .sorted { ($0["order"] as? Int ?? 999) < ($1["order"] as? Int ?? 999) }
+        var seen = Set<Int>(), out: [Person] = []
+        for o in rows {
+            guard let pid = o["id"] as? Int, let n = o["name"] as? String,
+                  let pic = img(o["profile_path"] as? String, "w185"), seen.insert(pid).inserted else { continue }
+            let ch = tv ? (o["roles"] as? [[String: Any]])?.first?["character"] as? String : o["character"] as? String
+            out.append(Person(id: pid, name: n, profile: pic, known: "Acting", role: (ch ?? "").isEmpty ? nil : ch))
+            if out.count == 12 { break }
+        }
+        return out
     }
     /// People sit under the titles; they lead only once someone's full name is typed (Android
     /// 2.0.413), so the row never jumps between top and bottom while typing.

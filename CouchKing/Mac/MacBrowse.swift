@@ -25,6 +25,8 @@ struct MacSearch: View {
     @EnvironmentObject var session: Session
     @State private var q = ""
     @State private var people: [TMDB.Person] = []
+    @State private var cast: [TMDB.Person] = []   // who is in the title it thinks you mean
+    @State private var castName = ""
     @State private var shows: [Meta] = []
     @State private var movies: [Meta] = []
     @State private var searched = false
@@ -56,6 +58,14 @@ struct MacSearch: View {
                     DeskStrip { ForEach(movies.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }.id("m|" + shown)
                 }
                 if !people.isEmpty && !peopleLead { peopleStrip }
+                if !cast.isEmpty {
+                    DeskRowLabel(text: "Cast of " + castName)
+                    DeskStrip {
+                        ForEach(cast) { p in
+                            NavigationLink(value: p) { DeskPersonCard(person: p) }.buttonStyle(.plain)
+                        }
+                    }.id("c|" + shown)
+                }
                 if searched && people.isEmpty && shows.isEmpty && movies.isEmpty {
                     Text("No results for “\(q)”").foregroundStyle(Desk.muted).padding(.top, 16)
                 }
@@ -67,7 +77,7 @@ struct MacSearch: View {
         .onChange(of: q) { v in
             task?.cancel()
             let text = v.trimmingCharacters(in: .whitespaces)
-            guard text.count >= 2 else { people = []; shows = []; movies = []; searched = false; return }
+            guard text.count >= 2 else { people = []; cast = []; shows = []; movies = []; searched = false; shown = ""; return }
             task = Task {
                 try? await Task.sleep(for: .milliseconds(400))
                 guard !Task.isCancelled else { return }
@@ -78,22 +88,21 @@ struct MacSearch: View {
 
     private func run(_ text: String) async {
         async let ppl = TMDB.people(text)
-        var mv: [Meta] = [], sv: [Meta] = []
-        let enc = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        if let base = session.addonBase() {
-            let mc = session.catalogs.first { $0.type == "movie" && !$0.isLive }?.cid ?? "couchking-movies"
-            let sc = session.catalogs.first { $0.type == "series" && !$0.isLive }?.cid ?? "couchking-series"
-            async let m = API.json("/catalog/movie/\(mc)/search=\(enc).json", base: base)
-            async let s = API.json("/catalog/series/\(sc)/search=\(enc).json", base: base)
-            mv = Catalog.metas(try? await m, type: "movie"); sv = Catalog.metas(try? await s, type: "series")
-        } else {
-            async let m = API.json("/catalog/movie/top/search=\(enc).json", base: Catalog.cinemeta)
-            async let s = API.json("/catalog/series/top/search=\(enc).json", base: Catalog.cinemeta)
-            mv = Catalog.metas(try? await m, type: "movie"); sv = Catalog.metas(try? await s, type: "series")
-        }
+        // same lookup as the iPhone: the other list missed whole films (Beverly Hills Chihuahua 2 and 3)
+        async let m = TMDB.search(kind: "movie", text)
+        async let s = TMDB.search(kind: "tv", text)
+        let mv = TMDB.bestFirst(text, await m), sv = TMDB.bestFirst(text, await s)
         let pv = await ppl
         guard q.trimmingCharacters(in: .whitespaces) == text else { return }
-        shown = text; people = pv; shows = sv; movies = mv; searched = true
+        let lead = TMDB.peopleLead(text, pv, sv + mv)
+        let meant = lead ? nil : TMDB.meant(text, shows: sv, movies: mv)
+        cast = []
+        shown = text; shows = sv; movies = mv; searched = true
+        people = lead ? pv : TMDB.peopleBelow(text, pv, meant: meant)
+        if let meant {
+            let c = await TMDB.castOf(meant)
+            if shown == text { castName = meant.name; cast = c }
+        }
     }
 }
 
@@ -110,7 +119,7 @@ struct DeskPersonCard: View {
             .overlay(Circle().stroke(Desk.accent, lineWidth: hover ? 2 : 0))
             Text(person.name).font(.system(size: 12.8, weight: .semibold)).foregroundStyle(Desk.text2)
                 .lineLimit(1).frame(width: 110)
-            Text(person.known == "Directing" ? "Director" : "Actor")
+            Text(person.line).lineLimit(1)
                 .font(.system(size: 11.5, weight: .bold)).foregroundStyle(Desk.muted)
         }
         .frame(width: 110)

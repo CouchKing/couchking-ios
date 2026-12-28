@@ -974,22 +974,23 @@ extension Session {
 
     /// Clear progress = drop from Continue Watching + wipe resume positions (Android "Clear
     /// Progress" single option leaves CW) and tell the server so it can't re-hydrate.
-    func clearProgress(_ meta: Meta) {
+    func clearProgress(_ meta: Meta) { clearProgress(id: meta.id) }
+    func clearProgress(id: String) {
         var ps = pstate()
         var cw = ps["continue"] as? [[String: Any]] ?? []
-        cw.removeAll { $0["id"] as? String == meta.id }
+        cw.removeAll { $0["id"] as? String == id }
         ps["continue"] = cw
         var positions = ps["positions"] as? [String: Any] ?? [:]
-        positions = positions.filter { !($0.key == meta.id || $0.key.hasPrefix(meta.id + ":")) }
+        positions = positions.filter { !($0.key == id || $0.key.hasPrefix(id + ":")) }
         ps["positions"] = positions
         var cwlast = ps["cwlast"] as? [String: Any] ?? [:]
-        cwlast[meta.id] = nil; ps["cwlast"] = cwlast
+        cwlast[id] = nil; ps["cwlast"] = cwlast
         var cwts = ps["cwlastts"] as? [String: Any] ?? [:]
-        cwts[meta.id] = nil; ps["cwlastts"] = cwts   // stamp follows the pointer (Nov 3)
+        cwts[id] = nil; ps["cwlastts"] = cwts   // stamp follows the pointer (Nov 3)
         var removed = ps["removedTs"] as? [String: Any] ?? [:]
-        removed["cw:" + meta.id] = nowMs(); ps["removedTs"] = removed
+        removed["cw:" + id] = nowMs(); ps["removedTs"] = removed
         setPstate(ps)
-        clearServerResume(id: meta.id)
+        clearServerResume(id: id)
     }
 }
 

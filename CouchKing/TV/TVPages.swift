@@ -154,6 +154,8 @@ struct TVSearch: View {
     @StateObject private var board = BoardModel()
     @State private var q = ""
     @State private var people: [TMDB.Person] = []
+    @State private var cast: [TMDB.Person] = []   // who is in the title it thinks you mean
+    @State private var castName = ""
     @State private var shows: [Meta] = []
     @State private var movies: [Meta] = []
     @State private var task: Task<Void, Never>?
@@ -198,32 +200,41 @@ struct TVSearch: View {
                         }
                     }
                 }
+                if !cast.isEmpty {
+                    TVRow(id: "cast", label: "Cast of " + castName, page: page) {
+                        ForEach(cast) { p in
+                            NavigationLink(value: p) { TVPersonCard(person: p) }
+                                .buttonStyle(TVScaleButton(scale: 1.1, duration: 0.11))
+                                .padding(.horizontal, TV.dp(8))
+                        }
+                    }
+                }
             }
         }
         .onAppear { board.session = session }
         .onChange(of: q) { v in
             task?.cancel()
             let text = v.trimmingCharacters(in: .whitespaces)
-            guard text.count >= 2 else { people = []; shows = []; movies = []; return }
+            guard text.count >= 2 else { people = []; cast = []; shows = []; movies = []; return }
             task = Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else { return }
                 async let ppl = TMDB.people(text)
-                let enc = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-                var mv: [Meta] = [], sv: [Meta] = []
-                if let base = session.addonBase() {
-                    let mc = session.catalogs.first { $0.type == "movie" && !$0.isLive }?.cid ?? "couchking-movies"
-                    let sc = session.catalogs.first { $0.type == "series" && !$0.isLive }?.cid ?? "couchking-series"
-                    mv = Catalog.metas(try? await API.json("/catalog/movie/\(mc)/search=\(enc).json", base: base), type: "movie")
-                    sv = Catalog.metas(try? await API.json("/catalog/series/\(sc)/search=\(enc).json", base: base), type: "series")
-                } else {
-                    mv = Catalog.metas(try? await API.json("/catalog/movie/top/search=\(enc).json", base: Catalog.cinemeta), type: "movie")
-                    sv = Catalog.metas(try? await API.json("/catalog/series/top/search=\(enc).json", base: Catalog.cinemeta), type: "series")
-                }
+                async let m = TMDB.search(kind: "movie", text)   // same lookup as the iPhone
+                async let s = TMDB.search(kind: "tv", text)
+                let mv = TMDB.bestFirst(text, await m), sv = TMDB.bestFirst(text, await s)
                 let pv = await ppl
                 guard q.trimmingCharacters(in: .whitespaces) == text else { return }
-                people = pv; shows = sv; movies = mv
+                let lead = TMDB.peopleLead(text, pv, sv + mv)
+                let meant = lead ? nil : TMDB.meant(text, shows: sv, movies: mv)
+                cast = []
+                people = lead ? pv : TMDB.peopleBelow(text, pv, meant: meant)
+                shows = sv; movies = mv
                 if let first = sv.first ?? mv.first { board.narrate(first, user: false) }
+                if let meant {
+                    let c = await TMDB.castOf(meant)
+                    if !Task.isCancelled, q.trimmingCharacters(in: .whitespaces) == text { castName = meant.name; cast = c }
+                }
             }
         }
     }
@@ -239,7 +250,7 @@ struct TVPersonCard: View {
             } placeholder: { TV.card.overlay(Image(systemName: "person.fill").foregroundStyle(TV.dim)) }
             .frame(width: TV.dp(76), height: TV.dp(76)).clipShape(Circle())
             Text(person.name).font(.system(size: TV.sp(11.5))).foregroundStyle(.white).lineLimit(1)
-            Text(person.known == "Directing" ? "Director" : "Actor").font(.system(size: TV.sp(10))).foregroundStyle(TV.dim)
+            Text(person.line).lineLimit(1).font(.system(size: TV.sp(10))).foregroundStyle(TV.dim)
         }
         .frame(width: TV.dp(96))
     }

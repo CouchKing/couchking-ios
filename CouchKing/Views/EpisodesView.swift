@@ -205,6 +205,8 @@ extension Session {
         ps["removedTs"] = removed
         setPstate(ps)
         clearServerResume(id: title)
+        // that was the last of it: the show leaves Continue Watching too (Android 2.0.414)
+        if !positions.keys.contains(where: { $0.hasPrefix(title + ":") }) { clearProgress(id: title) }
     }
 
     func toggleEpisodeWatched(_ epId: String) {
@@ -265,6 +267,13 @@ struct EpisodeDetailView: View {
                     if session.canStream && !ep.unaired {
                         Text("Streams").font(.headline).padding(.top, 4)
                         StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes)
+                    } else if ep.unaired {   // a real card, not just the small date line
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("This episode hasn't aired yet").font(.headline)
+                            if !ep.airDate.isEmpty { Text("It airs \(ep.airDate).").font(.subheadline).foregroundStyle(Theme.gold) }
+                        }
+                        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
                 .padding(16)

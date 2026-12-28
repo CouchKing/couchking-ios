@@ -409,20 +409,9 @@ struct TVEpisodeCard: View {
         .onChange(of: isFocused) { f in if f { onFocus() } }
         .contextMenu {
             Button(watched ? "Mark as Unwatched" : "Mark as Watched") { session.toggleEpisodeWatched(ep.id) }
-            Button("Clear Episode Progress") { clearEpisodeProgress() }
+            Button("Clear Episode Progress") { session.clearEpisodeProgress(ep.id, title: meta.id) }
         }
         .navigationDestination(isPresented: $open) { TVEpisodePage(meta: meta, ep: ep, episodes: episodes) }
-    }
-
-    private func clearEpisodeProgress() {
-        var ps = session.pstate()
-        var positions = ps["positions"] as? [String: Any] ?? [:]
-        positions.removeValue(forKey: ep.id)
-        ps["positions"] = positions
-        var removed = ps["removedTs"] as? [String: Any] ?? [:]
-        removed["pos:" + ep.id] = Int(Date().timeIntervalSince1970 * 1000)
-        ps["removedTs"] = removed
-        session.setPstate(ps)
     }
 }
 
