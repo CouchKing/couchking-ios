@@ -31,6 +31,12 @@ final class BoardModel: ObservableObject {
             guard let self else { return }
             if self.cache[m.id] == nil { try? await Task.sleep(for: .milliseconds(160)) }
             guard !Task.isCancelled, let session = self.session else { return }
+            // the picture's address comes straight from the title's id: no waiting for the details
+            if m.id.hasPrefix("tt") {
+                let tt = String(m.id.prefix(while: { $0 != ":" }))
+                self.backdrop = "https://stream.couchking.app/tb/art/bg/\(tt).webp"
+                withAnimation(.easeOut(duration: 0.18)) { self.artAlpha = 1 }
+            }
             var f: [String: Any]
             if let cached = self.cache[m.id] { f = cached }
             else { f = await Catalog.fullMeta(session: session, type: m.type, id: m.id) }
@@ -40,6 +46,29 @@ final class BoardModel: ObservableObject {
             self.backdrop = SmallArt.bg((f["background"] as? String) ?? m.background
                 ?? "https://images.metahub.space/background/medium/\(m.id)/img")
             withAnimation(.easeOut(duration: 0.18)) { self.artAlpha = 1 }
+        }
+    }
+
+    // Backgrounds of the titles on screen load quietly, a few at a time, so moving to one shows
+    // its picture at once. They land in the shared picture cache (300 MB on disk).
+    private var warmed: Set<String> = []
+    private var wishes: [String] = []
+    private var warming = 0
+    func warm(_ m: Meta) {
+        guard m.id.hasPrefix("tt") else { return }
+        let tt = String(m.id.prefix(while: { $0 != ":" }))
+        guard warmed.insert(tt).inserted else { return }
+        wishes.append(tt); if wishes.count > 24 { warmed.remove(wishes.removeFirst()) }
+        pump()
+    }
+    private func pump() {
+        guard warming < 2, let tt = wishes.popLast(),
+              let u = URL(string: "https://stream.couchking.app/tb/art/bg/\(tt).webp") else { return }
+        warming += 1
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))   // posters first
+            _ = try? await URLSession.shared.data(from: u)
+            self?.warming -= 1; self?.pump()
         }
     }
 
@@ -72,9 +101,11 @@ struct TVBoard<Rows: View>: View {
         ZStack(alignment: .topLeading) {
             TV.bg
             // 1. backdrop, full screen
-            AsyncImage(url: URL(string: model.backdrop ?? "")) { img in
-                img.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: { Color.clear }
+            AsyncImage(url: URL(string: model.backdrop ?? ""), transaction: Transaction(animation: .easeOut(duration: 0.24))) { phase in
+                if case .success(let img) = phase {
+                    img.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+                } else { Color.clear }
+            }
             .frame(width: 1920, height: 1080).clipped()
             .opacity(model.artAlpha)
             // 2. left gradient  #E60C0B14 → #990C0B14 → #330C0B14
@@ -246,7 +277,7 @@ struct TVTile: View {
     let meta: Meta
     let rowId: String
     let page: ScrollViewProxy
-    @ObservedObject var model: BoardModel
+    let model: BoardModel   // not observed: every poster used to redraw on every move
     var progress: Double = 0
     var newEps: Int = 0
     var inContinue = false
@@ -269,6 +300,7 @@ struct TVTile: View {
             model.narrate(meta)
             withAnimation(.easeOut(duration: 0.2)) { page.scrollTo(rowId, anchor: .top) }
         }
+        .onAppear { model.warm(meta) }
         .contextMenu { TVTitleMenu(meta: meta, inContinue: inContinue) }
     }
 }
@@ -298,7 +330,7 @@ struct TVTop10Tile: View {
     let meta: Meta
     let rowId: String
     let page: ScrollViewProxy
-    @ObservedObject var model: BoardModel
+    let model: BoardModel   // not observed: every poster used to redraw on every move
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Text("\(rank)")
