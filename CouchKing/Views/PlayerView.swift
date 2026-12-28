@@ -2286,7 +2286,7 @@ struct PlayerView: View {
                     let line: String
                     switch st {
                     case "ready":    line = "Starting"
-                    case "rescuing": line = j["nocopy"] as? Bool == true ? "No working copy yet, still looking" : "Trying a better copy"
+                    case "rescuing": line = "Trying a better copy"
                     case "stalled":  line = "Finding a faster copy"
                     case "caching":  line = eta > 1800
                         ? "Finding a faster copy"
