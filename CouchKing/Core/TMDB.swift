@@ -335,7 +335,7 @@ enum TMDB {
             s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
         }
         let k = n(q)
-        return people.contains { n($0.name) == k } && !titles.contains { n($0.name) == k }
+        return people.contains { n($0.name) == k } && !titles.contains { squash(key($0.name)) == squash(key(q)) }
     }
     static func people(_ q: String) async -> [Person] {
         results(await get("/search/person", "query=\(enc(q))&include_adult=false")).compactMap { o in
