@@ -981,7 +981,17 @@ extension Session {
         var added = ps["addedTs"] as? [String: Any] ?? [:]
         var removed = ps["removedTs"] as? [String: Any] ?? [:]
         let now = nowMs()
-        if ids.contains(meta.id) {
+        let show = meta.type == "series"
+        let wasOn = ids.contains(meta.id)
+        if wasOn {
+            // the episodes that came along with the show's mark carry its exact stamp; ones really
+            // watched one by one have their own and stay (AJ Dec 28)
+            let at = StateMerge.stamp(added["wt:" + meta.id])
+            if show && at > 0 {
+                let gone = Set(ids.filter { $0.hasPrefix(meta.id + ":") && StateMerge.stamp(added["wt:" + $0]) == at })
+                ids.removeAll { gone.contains($0) }
+                for id in gone { removed["wt:" + id] = now; added["wt:" + id] = nil }
+            }
             ids.removeAll { $0 == meta.id }; wt.removeAll { $0["id"] as? String == meta.id }
             removed["wt:" + meta.id] = now; added["wt:" + meta.id] = nil
         } else {
@@ -995,6 +1005,24 @@ extension Session {
         }
         ps["watchedIds"] = ids; ps["watchedTitles"] = wt
         ps["addedTs"] = added; ps["removedTs"] = removed
+        setPstate(ps)
+        if show && !wasOn { Task { await markShowEpisodes(meta.id, at: now) } }
+    }
+
+    /// "Mark as Watched" on a SHOW: every episode that's out gets the eye and loses its blur (AJ Dec 28).
+    private func markShowEpisodes(_ id: String, at: Int) async {
+        let m = await Catalog.fullMeta(session: self, type: "series", id: id)
+        let vids = (m["videos"] as? [[String: Any]] ?? []).compactMap { Episode($0) }
+        var ps = pstate()
+        var ids = ps["watchedIds"] as? [String] ?? []
+        guard ids.contains(id) else { return }   // taken off again meanwhile
+        var added = ps["addedTs"] as? [String: Any] ?? [:]
+        var removed = ps["removedTs"] as? [String: Any] ?? [:]
+        let have = Set(ids)
+        let fresh = vids.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired && !have.contains($0.id) }.map(\.id)
+        guard !fresh.isEmpty else { return }
+        for e in fresh { ids.append(e); added["wt:" + e] = at; removed["wt:" + e] = nil }
+        ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
     }
 
