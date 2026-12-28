@@ -261,9 +261,11 @@ enum TMDB {
     }
     private static func rank(_ m: Meta?, _ q: String) -> Int {
         guard let m else { return 9 }
-        let n = key(m.name), k = key(q)
-        return n == k ? 0 : n.hasPrefix(k) ? 1 : 2
+        // "spiderman" is Spider-Man, "xmen" is X-Men: dashes and spaces don't count
+        let n = key(m.name), k = key(q), sn = squash(n), sk = squash(k)
+        return sn == sk ? 0 : n.hasPrefix(k) || (sk.count >= 4 && sn.hasPrefix(sk)) ? 1 : 2
     }
+    private static func squash(_ s: String) -> String { s.replacingOccurrences(of: " ", with: "") }
     /// The title a search most likely means (same rule as web and Android).
     static func meant(_ q: String, shows: [Meta], movies: [Meta]) -> Meta? {
         rank(movies.first, q) < rank(shows.first, q) ? movies.first : (shows.first ?? movies.first)
@@ -277,6 +279,37 @@ enum TMDB {
             if r == 0 { return n == k }
             return n.hasPrefix(k) || (n.split(separator: " ").last.map { $0.hasPrefix(k) } ?? false)
         }
+    }
+    /// Faces for a search: a movie and a show with the same name = the one people know; then everyone
+    /// who PLAYED what was typed across its films ("spiderman" = Holland, Maguire, Garfield), then its own cast.
+    static func castFor(_ q: String, meant first: Meta, movies: [Meta]) async -> (Meta, [Person]) {
+        var m = first
+        let sk = squash(key(q))
+        if m.type == "series", let film = movies.first, rank(film, q) == rank(m, q), rank(m, q) <= 1 {
+            async let a = votes(film), b = votes(first)
+            let (fv, sv) = await (a, b)
+            if fv > sv { m = film }
+        }
+        var played: [Person] = []
+        if m.type != "series", sk.count >= 4 {
+            let fam = Array(movies.filter { squash(key($0.name)).contains(sk) }.prefix(6))
+            var by: [Int: [Person]] = [:]
+            await withTaskGroup(of: (Int, [Person]).self) { g in
+                for (i, f) in fam.enumerated() { g.addTask { (i, await castOf(f)) } }
+                for await (i, c) in g { by[i] = c }
+            }
+            let hits = fam.indices.flatMap { by[$0] ?? [] }.filter { squash(key($0.role ?? "")).contains(sk) }
+            func voice(_ p: Person) -> Bool { (p.role ?? "").lowercased().contains("(voice") }
+            played = hits.filter { !voice($0) } + hits.filter { voice($0) }
+        }
+        var seen = Set<Int>()
+        let all = (played + (await castOf(m))).filter { seen.insert($0.id).inserted }
+        return (m, Array(all.prefix(16)))
+    }
+    private static func votes(_ m: Meta) async -> Int {
+        let r = await get("/find/\(m.id)", "external_source=imdb_id")
+        let l = r?[m.type == "series" ? "tv_results" : "movie_results"] as? [[String: Any]]
+        return l?.first?["vote_count"] as? Int ?? 0
     }
     /// Faces from one movie or show, stars first: the bottom row of Search.
     static func castOf(_ m: Meta) async -> [Person] {

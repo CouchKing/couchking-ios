@@ -167,8 +167,8 @@ struct SearchView: View {
         shown = text; movies = mv; shows = sv
         people = Array((lead ? pv : TMDB.peopleBelow(text, pv, meant: meant)).prefix(10))
         if let meant {   // behind the titles: never holds them up
-            let c = await TMDB.castOf(meant)
-            if shown == text { castName = meant.name; cast = c }
+            let (whose, c) = await TMDB.castFor(text, meant: meant, movies: mv)
+            if shown == text { castName = whose.name; cast = c }
         }
     }
 }

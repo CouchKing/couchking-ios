@@ -100,8 +100,8 @@ struct MacSearch: View {
         shown = text; shows = sv; movies = mv; searched = true
         people = lead ? pv : TMDB.peopleBelow(text, pv, meant: meant)
         if let meant {
-            let c = await TMDB.castOf(meant)
-            if shown == text { castName = meant.name; cast = c }
+            let (whose, c) = await TMDB.castFor(text, meant: meant, movies: mv)
+            if shown == text { castName = whose.name; cast = c }
         }
     }
 }

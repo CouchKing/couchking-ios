@@ -232,8 +232,8 @@ struct TVSearch: View {
                 shows = sv; movies = mv
                 if let first = sv.first ?? mv.first { board.narrate(first, user: false) }
                 if let meant {
-                    let c = await TMDB.castOf(meant)
-                    if !Task.isCancelled, q.trimmingCharacters(in: .whitespaces) == text { castName = meant.name; cast = c }
+                    let (whose, c) = await TMDB.castFor(text, meant: meant, movies: mv)
+                    if !Task.isCancelled, q.trimmingCharacters(in: .whitespaces) == text { castName = whose.name; cast = c }
                 }
             }
         }
