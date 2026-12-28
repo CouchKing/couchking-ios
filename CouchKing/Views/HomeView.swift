@@ -437,10 +437,7 @@ struct PosterCard: View {
                             .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10))
                     }
                     if done {
-                        Text("✓").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 5).padding(.vertical, 2)
-                            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 11))
-                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.gold, lineWidth: 1))
+                        CKWatchedEye()
                     }
                 }
                 .padding(6)
@@ -529,7 +526,7 @@ struct TitleContextMenu: ViewModifier {
                 session.toggleLibrary(meta)
             }
             Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched",
-                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "checkmark.circle") {
+                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "eye") {
                 session.toggleWatched(meta)
             }
             if canDownload {
@@ -547,7 +544,7 @@ struct TitleContextMenu: ViewModifier {
                 session.toggleLibrary(meta)
             }
             Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched",
-                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "checkmark.circle") {
+                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "eye") {
                 session.toggleWatched(meta)
             }
             Button("Clear progress", systemImage: "arrow.counterclockwise", role: .destructive) {

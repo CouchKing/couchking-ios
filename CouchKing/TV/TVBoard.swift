@@ -238,10 +238,7 @@ struct TVPoster: View {
                                 .background(TV.accent, in: RoundedRectangle(cornerRadius: TV.dp(10)))
                         }
                         if done {
-                            Text("✓").font(.system(size: TV.sp(11), weight: .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, TV.dp(5)).padding(.vertical, TV.dp(2))
-                                .background(TV.argb(0xCC000000), in: RoundedRectangle(cornerRadius: TV.dp(11)))
-                                .overlay(RoundedRectangle(cornerRadius: TV.dp(11)).stroke(TV.gold, lineWidth: TV.dp(1)))
+                            CKWatchedEye(size: TV.dp(24))
                         }
                     }
                     Spacer()

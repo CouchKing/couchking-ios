@@ -28,6 +28,7 @@ struct MacSearch: View {
     @State private var shows: [Meta] = []
     @State private var movies: [Meta] = []
     @State private var searched = false
+    @State private var shown = ""   // the search on screen: a new one starts at the first title
     @State private var task: Task<Void, Never>?
 
     var body: some View {
@@ -45,11 +46,11 @@ struct MacSearch: View {
                 }
                 if !shows.isEmpty {
                     DeskRowLabel(text: "Shows")
-                    DeskStrip { ForEach(shows.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }
+                    DeskStrip { ForEach(shows.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }.id("s|" + shown)
                 }
                 if !movies.isEmpty {
                     DeskRowLabel(text: "Movies")
-                    DeskStrip { ForEach(movies.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }
+                    DeskStrip { ForEach(movies.prefix(25)) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }.id("m|" + shown)
                 }
                 if searched && people.isEmpty && shows.isEmpty && movies.isEmpty {
                     Text("No results for “\(q)”").foregroundStyle(Desk.muted).padding(.top, 16)
@@ -88,7 +89,7 @@ struct MacSearch: View {
         }
         let pv = await ppl
         guard q.trimmingCharacters(in: .whitespaces) == text else { return }
-        people = pv; shows = sv; movies = mv; searched = true
+        shown = text; people = pv; shows = sv; movies = mv; searched = true
     }
 }
 

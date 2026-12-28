@@ -144,3 +144,15 @@ struct CKLiveTag: View {
             .foregroundStyle(.white)
     }
 }
+
+/// The watched mark, the same everywhere: a gold eye on a dark circle. The purple check only
+/// ever means "in your library".
+struct CKWatchedEye: View {
+    var size: CGFloat = 24
+    var body: some View {
+        Image(systemName: "eye.fill").font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(Color(red: 0xF5 / 255.0, green: 0xC5 / 255.0, blue: 0x18 / 255.0))
+            .frame(width: size, height: size).background(.black.opacity(0.85), in: Circle())
+            .accessibilityLabel("Watched")
+    }
+}

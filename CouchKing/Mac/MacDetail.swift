@@ -83,7 +83,7 @@ struct MacDetail: View {
         HStack(spacing: 9.6) {
             if let yt = ytId, !session.kidMode { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
             Button(session.inLibrary(meta.id) ? "✓ In My List" : "+ My List") { session.toggleLibrary(meta) }
-            Button(session.isWatched(meta.id) ? "✓ Watched" : "Mark watched") { session.toggleWatched(meta) }
+            Button(session.isWatched(meta.id) ? "Watched" : "Mark watched") { session.toggleWatched(meta) }
             // ⬇ Download (Dec 8, AJ "can we do mac too"): movies only — the same resolved stream the
             // play path would use, saved onto the Mac for offline play. Series download per episode.
             if meta.type == "movie" && session.canStream { DownloadButton(meta: meta) }
@@ -210,8 +210,7 @@ struct MacEpisodeRow: View {
                     .clipped()
                     if watched {
                         VStack { HStack { Spacer()
-                            Text("✓").font(.system(size: 12.8, weight: .bold)).foregroundStyle(Desk.seenGreen)
-                                .frame(width: 24, height: 24).background(Desk.bg.opacity(0xD9 / 255.0), in: Circle())
+                            CKWatchedEye()
                         }; Spacer() }.padding(4.8)
                     }
                     if watched || progress > 0.01 {   // watched = the full bar (iPhone parity)
@@ -237,7 +236,7 @@ struct MacEpisodeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Hovering { eyeHover in
                     Button { session.toggleEpisodeWatched(ep.id) } label: {
-                        Text(watched ? "✓" : "👁").font(.system(size: 16)).foregroundStyle(.white)
+                        Image(systemName: watched ? "eye.fill" : "eye").font(.system(size: 15)).foregroundStyle(watched ? Desk.gold : .white)
                             .padding(.horizontal, 11.2).padding(.vertical, 8)
                             .background(eyeHover ? Desk.accent : Desk.card2, in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -298,7 +297,7 @@ struct MacEpisodePage: View {
                             Text(d).font(.system(size: 16)).foregroundStyle(Desk.text2).lineSpacing(8.8)
                                 .frame(maxWidth: 660, alignment: .leading).padding(.vertical, 8)
                         }
-                        Button(session.isWatched(ep.id) ? "✓ Watched" : "Mark watched") { session.toggleEpisodeWatched(ep.id) }
+                        Button(session.isWatched(ep.id) ? "Watched" : "Mark watched") { session.toggleEpisodeWatched(ep.id) }
                             .buttonStyle(DeskButton(kind: .ghost, small: true))
                         if session.canStream {
                             DeskRowLabel(text: "Streams")

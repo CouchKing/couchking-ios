@@ -219,7 +219,7 @@ struct DeskPoster: View {
             } else {
                 VStack {
                     HStack {
-                        if done { circleBadge(fill: Desk.gold, check: Desk.bg) }   // `.badge-done` top-left
+                        if done { CKWatchedEye() }   // `.badge-done` top-left
                         Spacer()
                         if inList { circleBadge(fill: Desk.accent, check: .white) } // `.badge-list` top-right
                     }

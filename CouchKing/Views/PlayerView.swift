@@ -2814,10 +2814,7 @@ struct EpisodePanel: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                         .overlay(alignment: .topTrailing) {
                                             if session.isWatched(ep.id) {
-                                                Text("✓").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 9))
-                                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.gold, lineWidth: 1))
+                                                CKWatchedEye()
                                                     .padding(5)
                                             }
                                         }

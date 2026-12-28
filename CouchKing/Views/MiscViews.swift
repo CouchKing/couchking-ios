@@ -94,6 +94,7 @@ struct SearchView: View {
     @State private var shows: [Meta] = []
     @State private var people: [TMDB.Person] = []
     @State private var searchTask: Task<Void, Never>?
+    @State private var shown = ""   // the search on screen: a new one gets fresh rows, starting at the first title
 
     var body: some View {
         NavigationStack {
@@ -104,9 +105,9 @@ struct SearchView: View {
                     GeometryReader { geo in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 18) {
-                            if !people.isEmpty { PeopleRow(people: people) }
-                            if !shows.isEmpty { PosterRow(title: "Shows", metas: shows) }
-                            if !movies.isEmpty { PosterRow(title: "Movies", metas: movies) }
+                            if !people.isEmpty { PeopleRow(people: people).id("p|" + shown) }
+                            if !shows.isEmpty { PosterRow(title: "Shows", metas: shows).id("s|" + shown) }
+                            if !movies.isEmpty { PosterRow(title: "Movies", metas: movies).id("m|" + shown) }
                             if !q.isEmpty && movies.isEmpty && shows.isEmpty && people.isEmpty {
                                 Text("No matches for “\(q)”.").foregroundStyle(.secondary).padding(24)
                             }
@@ -152,7 +153,7 @@ struct SearchView: View {
         let pv = await ppl
         // drop a stale response after the query moved on
         guard q.trimmingCharacters(in: .whitespaces) == text else { return }
-        movies = mv; shows = sv; people = Array(pv.prefix(10))
+        shown = text; movies = mv; shows = sv; people = Array(pv.prefix(10))
     }
 }
 

@@ -610,9 +610,7 @@ struct TVEpisodeDrawer: View {
                                     .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
                                     .overlay(alignment: .topTrailing) {
                                         if session.isWatched(ep.id) {
-                                            Text("✓").font(.system(size: TV.sp(11), weight: .bold)).foregroundStyle(.white)
-                                                .padding(.horizontal, TV.dp(5)).padding(.vertical, TV.dp(1))
-                                                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: TV.dp(9)))
+                                            CKWatchedEye(size: TV.dp(22))
                                                 .padding(TV.dp(4))
                                         }
                                     }
@@ -649,7 +647,7 @@ struct TVEpisodeDrawer: View {
         return min(1, pos / dur)
     }
     private func label(_ ep: Episode) -> String {
-        let mark = (ep.id == currentId ? "▶ " : "") + (session.isWatched(ep.id) ? "✓ " : "")
+        let mark = (ep.id == currentId ? "▶ " : "")
         return mark + String(format: "S%02dE%02d", ep.season, ep.episode) + "\n" + ep.name + (ep.unaired ? "\n(not aired)" : "")
     }
 }
