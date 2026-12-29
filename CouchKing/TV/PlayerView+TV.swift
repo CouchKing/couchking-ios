@@ -427,7 +427,7 @@ extension PlayerView {
                         .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
                     VStack(alignment: .leading, spacing: TV.dp(4)) {
                         Text("UP NEXT").font(.system(size: TV.sp(11), weight: .bold)).tracking(2.6).foregroundStyle(TV.rgb(0xB7B4C6))
-                        Text("S\(ep.season)E\(ep.episode) · \(ep.name)").font(.system(size: TV.sp(14))).foregroundStyle(.white)
+                        Text("S\(ep.season) E\(ep.episode) • \(ep.name)").font(.system(size: TV.sp(14))).foregroundStyle(.white)
                             .lineLimit(2).frame(width: TV.dp(216), alignment: .leading)
                         HStack(spacing: TV.dp(8)) {
                             Button { playNextByHand(ep) } label: {

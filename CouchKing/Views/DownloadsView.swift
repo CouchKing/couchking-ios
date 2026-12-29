@@ -119,7 +119,7 @@ struct DownloadsView: View {
             if thumb { thumbView(it.poster.isEmpty ? nil : it.poster) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(thumb ? it.showName
-                           : "S\(it.season) E\(it.episode) · \(it.epName.isEmpty ? "Episode \(it.episode)" : it.epName)")
+                           : "S\(it.season) E\(it.episode) • \(it.epName.isEmpty ? "Episode \(it.episode)" : it.epName)")
                     .font(.subheadline.weight(.medium)).lineLimit(1)
                 stateLine(it)
             }

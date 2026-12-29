@@ -80,7 +80,7 @@ struct MacHome: View {
     private func chip(_ key: String) -> String? {
         let p = key.split(separator: ":")
         guard p.count >= 3 else { return nil }
-        return "S\(p[p.count - 2]) · E\(p[p.count - 1])"
+        return "S\(p[p.count - 2]) E\(p[p.count - 1])"
     }
 
     /// `#hero`: min-height 290, r16, backdrop at center 20%, bottom + left dark fades, text

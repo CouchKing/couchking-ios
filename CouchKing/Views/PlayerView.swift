@@ -418,7 +418,7 @@ struct PlayerView: View {
     var episodeLine: String {
         guard let s = request.season, let e = request.episode else { return "" }
         let n = allEpisodes.first { $0.season == s && $0.episode == e }?.name ?? ""
-        return "S\(s) E\(e)" + (n.isEmpty ? "" : " · \(n)")
+        return "S\(s) E\(e)" + (n.isEmpty ? "" : " • \(n)")
     }
     /// The line under the title: the episode, or what is on this channel right now.
     var underTitle: String { isLive ? liveNow : episodeLine }
@@ -1156,7 +1156,7 @@ struct PlayerView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Next up").font(.caption).foregroundStyle(.secondary)
-                        Text("S\(ep.season) E\(ep.episode) · \(ep.name)").font(.subheadline.bold()).lineLimit(2)
+                        Text("S\(ep.season) E\(ep.episode) • \(ep.name)").font(.subheadline.bold()).lineLimit(2)
                         HStack(spacing: 8) {
                             Button {
                                 playNextByHand(ep)
@@ -2733,7 +2733,7 @@ struct EpisodePanel: View {
                                         }
                                         .overlay(RoundedRectangle(cornerRadius: 8)
                                             .stroke(Theme.accent, lineWidth: ep.id == currentId ? 2 : 0))
-                                        Text("E\(ep.episode) · \(ep.name)").font(.caption).lineLimit(1)
+                                        Text("S\(ep.season) E\(ep.episode) • \(ep.name)").font(.caption).lineLimit(1)
                                             .frame(width: 150, alignment: .leading)
                                             .foregroundStyle(ep.id == currentId ? Theme.accent : .primary)
                                     }

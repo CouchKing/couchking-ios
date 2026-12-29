@@ -56,7 +56,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         var note: String?        // failure reason for the row ("not enough free space" etc.)
         var id: String { key }
         var isMKV: Bool { file.lowercased().hasSuffix(".mkv") }
-        var label: String { type == "series" ? "\(showName) S\(season)E\(episode)" : showName }
+        var label: String { type == "series" ? "\(showName) S\(season) E\(episode)" : showName }
     }
 
     /// What the confirm dialog offers (Android DlPick/DlOpt): one lean pick + its subtitles.

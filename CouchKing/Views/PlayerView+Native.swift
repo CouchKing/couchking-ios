@@ -108,7 +108,7 @@ extension PlayerView {
     /// transport the on-screen controls do.
     func nativeNowPlayingStart() {
         var sub = ""
-        if let s = request.season, let e = request.episode { sub = "Season \(s) · Episode \(e)" }
+        if let s = request.season, let e = request.episode { sub = "S\(s) E\(e)" }
         nowPlaying.onPlay = { if engPaused { togglePlay() } }
         nowPlaying.onPause = { if !engPaused { togglePlay() } }
         nowPlaying.onToggle = { togglePlay() }

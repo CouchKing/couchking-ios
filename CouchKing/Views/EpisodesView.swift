@@ -187,7 +187,7 @@ struct EpisodeRow: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("S\(ep.season) E\(ep.episode) · \(ep.name)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text("S\(ep.season) E\(ep.episode) • \(ep.name)").font(.subheadline.weight(.semibold)).lineLimit(2)
                         .foregroundStyle(current ? Theme.accent : .primary)
                     // blur-unwatched also holds back the write-up — it spoils as much as the still
                     if let o = ep.overview, !o.isEmpty, watched || !session.pref("blurUnwatched", false) {
@@ -598,7 +598,7 @@ struct StreamSheet: View {
                     .padding(14)
             }
             .background(Theme.bg)
-            .navigationTitle({ if let s = season, let e = episode { return "S\(s)E\(e)" } else { return meta.name } }())
+            .navigationTitle({ if let s = season, let e = episode { return "S\(s) E\(e)" } else { return meta.name } }())
             .ckInlineTitle()
         }
     }

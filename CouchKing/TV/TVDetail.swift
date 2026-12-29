@@ -323,7 +323,7 @@ struct TVEpisodeStrip: View {
                 .focusSection()
             }
             if let e = cur {
-                Text("S\(e.season) E\(e.episode) · \(e.name)").font(.system(size: TV.sp(14.5), weight: .bold))
+                Text("S\(e.season) E\(e.episode) • \(e.name)").font(.system(size: TV.sp(14.5), weight: .bold))
                     .foregroundStyle(.white).lineLimit(1)
                 // blur-unwatched also holds the write-up back (iPhone parity): no spoilers in text either
                 Text((!session.isWatched(e.id) && session.pref("blurUnwatched", false)) ? " " : (e.overview ?? " "))

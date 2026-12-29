@@ -277,7 +277,7 @@ extension PlayerView {
             HStack { Spacer()
                 VStack(alignment: .leading, spacing: 0) {
                     Text("UP NEXT").font(.system(size: 11.5, weight: .black)).tracking(1.2).foregroundStyle(Desk.muted)
-                    Text("\(request.meta.name) S\(ep.season)E\(ep.episode) — \(ep.name)")
+                    Text("\(request.meta.name) S\(ep.season) E\(ep.episode) • \(ep.name)")
                         .font(.system(size: 16, weight: .heavy)).foregroundStyle(.white)
                         .padding(.top, 4.8).padding(.bottom, 11.2)
                     HStack(spacing: 8) {
