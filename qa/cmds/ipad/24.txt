@@ -1,0 +1,14 @@
+shot now
+tree
+xy 0.183 0.95
+wait 1.5
+shot mg-1
+tree
+swipe up
+wait 1
+shot mg-3
+xy 0.4 0.6
+wait 6
+shot mg-tuned
+wait 6
+shot mg-tuned2
