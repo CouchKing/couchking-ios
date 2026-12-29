@@ -297,29 +297,13 @@ extension PlayerView {
         }
     }
 
-    /// "Are you still watching?" — purple-glow card on a rgba(8,6,20,.88) scrim.
+    /// "Are you still watching?": the shared full-screen stage; Return = keep watching.
     var deskStillWatching: some View {
-        ZStack {
-            Color(.sRGB, red: 8 / 255, green: 6 / 255, blue: 20 / 255, opacity: 0.88).ignoresSafeArea()
-            VStack(spacing: 10) {
-                Image("Logo").resizable().scaledToFit().frame(height: 40)
-                Text("Are you still watching?").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                Text(request.meta.name).font(.system(size: 15.2)).foregroundStyle(Desk.muted)
-                Button("Keep watching") {
-                    showStillWatching = false
-                    if let ep = nextEp { Task { await playEpisode(ep, idle: 0) } } else { close() }
-                }
-                .buttonStyle(DeskPillButton(fill: Desk.accent))
-                .keyboardShortcut(.defaultAction)
-                Button("I'm done for now") { close() }.buttonStyle(DeskPillButton(fill: Desk.hex(0x2C2649)))
-                Text("No answer in 5 minutes and we'll tuck the stream in for the night 😴")
-                    .font(.system(size: 12.8)).foregroundStyle(Desk.hex(0x6A6590)).multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 24)
-            .frame(maxWidth: 380)
-            .background(Desk.card, in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Desk.hex(0x2C2649), lineWidth: 1))
-            .shadow(color: Desk.accent.opacity(0.28), radius: 30, y: 12)
+        stillStage {
+            Button("Keep watching") { keepWatching() }
+                .buttonStyle(DeskPillButton(fill: Desk.accent)).frame(width: 180).keyboardShortcut(.defaultAction)
+            Button("I'm done") { close() }
+                .buttonStyle(DeskPillButton(fill: Desk.hex(0x2C2649))).frame(width: 180)
         }
     }
 

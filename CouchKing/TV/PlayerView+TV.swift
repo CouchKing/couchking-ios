@@ -457,30 +457,14 @@ extension PlayerView {
         .onAppear { pfocus = .upNext }
     }
 
-    /// "Are you still watching?" (showStillWatching ~1210): 360dp, #1B1830, r22dp, 1dp #2C2649.
+    /// "Are you still watching?": the shared full-screen stage with the remote on Keep watching.
     var tvStillWatching: some View {
-        ZStack {
-            Color.black.opacity(0.75).ignoresSafeArea()
-            VStack(spacing: TV.dp(6)) {
-                Image("Logo").resizable().scaledToFit().frame(height: TV.sp(34))
-                Text("Are you still watching?").font(.system(size: TV.sp(18.5), weight: .bold)).foregroundStyle(.white)
-                Text(request.meta.name).font(.system(size: TV.sp(14))).foregroundStyle(TV.dim)
-                Button {
-                    showStillWatching = false
-                    if let ep = nextEp { Task { await playEpisode(ep, idle: 0) } } else { close() }
-                } label: { tvPill("Keep watching", TV.accent) }
-                .buttonStyle(TVRingButton(radius: TV.dp(26)))
+        stillStage {
+            Button { keepWatching() } label: { tvPill("Keep watching", TV.accent) }
+                .buttonStyle(TVRingButton(radius: TV.dp(26))).frame(width: TV.dp(170))
                 .focused($pfocus, equals: .keep)
-                Button { close() } label: { tvPill("I'm done for now", TV.chip) }
-                    .buttonStyle(TVRingButton(radius: TV.dp(26)))
-                Text("No answer in 5 minutes and we'll tuck the stream in for the night 😴")
-                    .font(.system(size: TV.sp(11.5))).foregroundStyle(TV.rgb(0x6A6590)).multilineTextAlignment(.center)
-                    .padding(.top, TV.dp(6))
-            }
-            .padding(.horizontal, TV.dp(30)).padding(.top, TV.dp(24)).padding(.bottom, TV.dp(20))
-            .frame(width: TV.dp(360))
-            .background(TV.card, in: RoundedRectangle(cornerRadius: TV.dp(22)))
-            .overlay(RoundedRectangle(cornerRadius: TV.dp(22)).stroke(TV.chip, lineWidth: TV.dp(1)))
+            Button { close() } label: { tvPill("I'm done", TV.chip) }
+                .buttonStyle(TVRingButton(radius: TV.dp(26))).frame(width: TV.dp(170))
         }
         .onAppear { pfocus = .keep }
     }
@@ -489,7 +473,6 @@ extension PlayerView {
         Text(t).font(.system(size: TV.sp(15), weight: .bold)).foregroundStyle(.white)
             .frame(maxWidth: .infinity).padding(.vertical, TV.dp(12))
             .background(fill, in: RoundedRectangle(cornerRadius: TV.dp(26)))
-            .padding(.top, TV.dp(10))
     }
 
     /// Loading: the title's picture, its logo and the circle — the same stage as everywhere else.

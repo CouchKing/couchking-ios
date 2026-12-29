@@ -1178,28 +1178,31 @@ struct PlayerView: View {
         .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 
-    /// Crown + Keep watching / I'm done. BACK-out = dismiss; no answer for 5 minutes =
-    /// playback stops and the player exits (Android showStillWatching).
+    /// "Are you still watching?" in the loading screen's look: the show's art and logo, what is
+    /// next, two buttons. No answer for 5 minutes = playback stops and the player exits.
+    func stillStage<B: View>(@ViewBuilder _ buttons: () -> B) -> some View {
+        var next = ""
+        if let n = nextEp { next = "Up next: S\(n.season) E\(n.episode)" + (n.name.isEmpty ? "" : " • \(n.name)") }
+        return CKStage(art: request.meta.background ?? titleBackdrop, logo: request.meta.logo ?? titleLogo,
+                       name: request.meta.name, status: "Are you still watching?", note: next, ring: false,
+                       extra: AnyView(VStack(spacing: 16) { HStack(spacing: 14) { buttons() }; CKStopsIn() }.padding(.top, 8)))
+    }
+    func keepWatching() {
+        showStillWatching = false
+        if let ep = nextEp { Task { await playEpisode(ep, idle: 0) } } else { close() }
+    }
     var stillWatchingCard: some View {
-        VStack(spacing: 14) {
-            Image("Logo").resizable().scaledToFit().frame(height: 48)
-            Text("Are you still watching?").font(.title3.bold())
-            Button {
-                showStillWatching = false
-                if let ep = nextEp { Task { await playEpisode(ep, idle: 0) } } else { close() }
-            } label: {
-                Text("Keep watching").font(.headline)
-                    .padding(.horizontal, 22).padding(.vertical, 10)
-                    .background(Theme.accent, in: Capsule())
-                    .foregroundStyle(.white)
-            }
-            Button("I'm done") { close() }
-                .foregroundStyle(.secondary)
+        stillStage {
+            stillPill("Keep watching", Theme.accent) { keepWatching() }
+            stillPill("I'm done", Color(red: 0.17, green: 0.15, blue: 0.29).opacity(0.85)) { close() }
         }
-        .padding(28)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black.opacity(0.75))
+    }
+    private func stillPill(_ t: String, _ fill: Color, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(t).font(.headline).foregroundStyle(.white).lineLimit(1)
+                .frame(width: 158, height: 50).background(fill, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Player error handling (Android onPlayerError): remux once, then Retry / Close.

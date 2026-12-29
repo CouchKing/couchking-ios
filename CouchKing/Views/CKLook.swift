@@ -75,6 +75,8 @@ struct CKStage: View {
     var status = ""
     var note = ""
     var percent = -1
+    var ring = true               // false = nothing is loading ("Are you still watching?")
+    var extra: AnyView? = nil     // buttons under the words
 
     private var title: some View {
         Text(name).font(.system(size: CKSize.title, weight: .bold)).foregroundStyle(.white)
@@ -117,7 +119,7 @@ struct CKStage: View {
                 }
                 if percent > 0 {
                     CKBar(value: Double(percent) / 100, height: CKSize.barH).frame(width: CKSize.barW)
-                } else { CKRing() }
+                } else if ring { CKRing() }
                 if !status.isEmpty {
                     Text(status).font(.system(size: CKSize.big, weight: .bold).monospacedDigit())
                         .foregroundStyle(.white).multilineTextAlignment(.center)
@@ -126,11 +128,24 @@ struct CKStage: View {
                     Text(note).font(.system(size: CKSize.small)).foregroundStyle(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
                 }
+                if let x = extra { x }
             }
             .padding(.horizontal, 28)
             .shadow(color: .black.opacity(0.7), radius: 8)
         }
         .ignoresSafeArea()
+    }
+}
+
+/// "Stops by itself in 4:59" under the still-watching buttons.
+struct CKStopsIn: View {
+    @State private var until = Date().addingTimeInterval(300)
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { t in
+            let s = max(0, Int(until.timeIntervalSince(t.date).rounded(.up)))
+            Text(String(format: "Stops by itself in %d:%02d", s / 60, s % 60))
+                .font(.system(size: CKSize.small).monospacedDigit()).foregroundStyle(.white.opacity(0.65))
+        }
     }
 }
 
