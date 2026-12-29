@@ -1,0 +1,12 @@
+key esc 1
+wait 2
+shot esc
+tree
+tap "Close" 0
+wait 2
+shot closed
+hoverxy 0.5 0.4
+wait .5
+tap "‹ Back"
+wait 3
+shot guide
