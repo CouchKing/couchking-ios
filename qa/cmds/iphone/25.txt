@@ -1,0 +1,4 @@
+xy 0.5 0.65
+wait 2
+shot accent
+tree

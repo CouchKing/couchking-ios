@@ -1,0 +1,7 @@
+swipe up
+wait .5
+swipe up
+wait 1
+shot s0
+tree
+is "Show titles under posters" 1
