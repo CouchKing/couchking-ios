@@ -50,6 +50,7 @@ struct CouchKingApp: App {
                 // Android onResume parity: every foreground silently pulls state, refreshes
                 // cached expiry, picks up a just-assigned addon, and re-detects Live TV.
                 .onChange(of: scenePhase) { phase in
+                    if phase != .active { session.finishSaving() }
                     #if !os(macOS)
                     // NETFLIX-STYLE SITTINGS (Android 2.0.257): leaving the app (home button,
                     // app switcher, lock) ends the sitting — the next foreground asks "Who's

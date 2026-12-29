@@ -11,6 +11,7 @@ import SwiftUI
 struct DownloadsView: View {
     @EnvironmentObject var session: Session
     @ObservedObject private var dl = Downloads.shared
+    @ObservedObject private var meter = Downloads.shared.meter   // live byte counts
     @State private var play: PlayRequest?
     @State private var pendingDelete: Downloads.Item?
     @State private var note = ""

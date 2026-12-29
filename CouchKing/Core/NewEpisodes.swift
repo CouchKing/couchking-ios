@@ -40,9 +40,45 @@ final class MetaCache {
 }
 
 extension Session {
+    /// "2024-05-01", "2024-05-01T00:00:00Z" and "…00.000Z" read digit by digit. Building a date formatter
+    /// per episode cost a long show thousands of them on every sync, on the main thread (Dec 28, the
+    /// iPad / Mac lag and iPhone freezes). Any other shape → nil, and the formatters below decide.
+    nonisolated private static func quickMs(_ s: String) -> Int? {
+        let b = Array(s.utf8)
+        func num(_ i: Int, _ n: Int) -> Int? {
+            guard i + n <= b.count else { return nil }
+            var v = 0
+            for k in i..<(i + n) {
+                guard b[k] >= 48, b[k] <= 57 else { return nil }
+                v = v * 10 + Int(b[k] - 48)
+            }
+            return v
+        }
+        guard b.count >= 10, b[4] == 45, b[7] == 45,
+              let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2),
+              y >= 1900, (1...12).contains(mo), (1...28).contains(d) || ((29...31).contains(d) && mo != 2) else { return nil }
+        // days since 1970 (civil calendar, March-based year)
+        let yy = mo <= 2 ? y - 1 : y
+        let era = yy / 400, yoe = yy - era * 400
+        let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+        let base = days * 86_400_000
+        if b.count == 10 { return base }
+        guard b.count >= 20, b[10] == 84, b[13] == 58, b[16] == 58,
+              let h = num(11, 2), let mi = num(14, 2), let se = num(17, 2), h < 24, mi < 60, se < 60 else { return nil }
+        var i = 19, ms = 0
+        if b[i] == 46 {
+            guard let f = num(20, 3), b.count == 24 else { return nil }
+            ms = f; i = 23
+        }
+        guard i == b.count - 1, b[i] == 90 else { return nil }
+        return base + ((h * 60 + mi) * 60 + se) * 1000 + ms
+    }
+
     /// Parse "released" ISO stamps the addon/Cinemeta send ("2024-05-01T00:00:00.000Z").
     nonisolated static func airMs(_ s: String?) -> Int {
-        guard let s, s.count >= 10 else { return 0 }
+        guard let s, s.utf8.count >= 10 else { return 0 }
+        if let v = quickMs(s) { return v }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = f.date(from: s) { return Int(d.timeIntervalSince1970 * 1000) }
@@ -72,10 +108,10 @@ extension Session {
     func newEpisodes(for meta: Meta, videos: [[String: Any]]) -> NewEpsInfo {
         guard meta.type == "series", !videos.isEmpty else { return NewEpsInfo() }
         let now = Int(Date().timeIntervalSince1970 * 1000)
-        let watched = Set(pstate()["watchedIds"] as? [String] ?? [])
+        let watched = watchedSet()
         // aired episodes only, in order — the whole count is derived against these
         let aired = videos.compactMap { Episode($0) }
-            .filter { $0.season > 0 && { let a = Session.airMs($0.released); return a > 0 && a <= now }($0) }
+            .filter { $0.season > 0 && { let a = $0.airMs; return a > 0 && a <= now }($0) }
             .sorted { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
         guard !aired.isEmpty else { return NewEpsInfo() }
         let (ls, le) = lastEpisode(of: meta.id)
@@ -86,10 +122,10 @@ extension Session {
         if ls == 0 {
             let addedAt = StateMerge.stamp((pstate()["addedTs"] as? [String: Any])?["wl:" + meta.id])
             guard addedAt > 0 else { return NewEpsInfo() }
-            let fresh = aired.filter { Session.airMs($0.released) > addedAt && !watched.contains($0.id) }
+            let fresh = aired.filter { $0.airMs > addedAt && !watched.contains($0.id) }
             var info = NewEpsInfo()
             info.count = min(9, fresh.count)
-            info.latestAir = fresh.map { Session.airMs($0.released) }.max() ?? 0
+            info.latestAir = fresh.map { $0.airMs }.max() ?? 0
             info.latestKey = aired.map { $0.season * 10000 + $0.episode }.max() ?? 0
             return info
         }
@@ -104,11 +140,11 @@ extension Session {
         }
         let recentCut = Int(Date().timeIntervalSince1970 * 1000) - 14 * 86_400_000
         let fresh = ls < maxSeason - 1
-            ? freshAll.filter { Session.airMs($0.released) > recentCut }
+            ? freshAll.filter { $0.airMs > recentCut }
             : freshAll
         var info = NewEpsInfo()
         info.count = min(9, fresh.count)
-        info.latestAir = fresh.map { Session.airMs($0.released) }.max() ?? 0
+        info.latestAir = fresh.map { $0.airMs }.max() ?? 0
         info.latestKey = aired.map { $0.season * 10000 + $0.episode }.max() ?? 0
         return info
     }

@@ -61,7 +61,7 @@ struct MacHome: View {
         .background(Desk.bg)
         .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")") { await load() }
         // quiet 60s sync: repaint only the hero + Continue row + badges
-        .onReceive(session.objectWillChange) { _ in
+        .onReceive(session.settled) { _ in
             Task { await refreshCW(); await paintHero() }
         }
         // hero Resume (resumeTitle): series → the current episode's page, auto-playing the top

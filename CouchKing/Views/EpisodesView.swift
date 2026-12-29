@@ -8,6 +8,7 @@ struct Episode: Identifiable, Hashable {
     let id: String        // "tt123:1:2"
     let season: Int, episode: Int
     let name: String, thumb: String?, released: String?, overview: String?
+    let airMs: Int
     init?(_ o: [String: Any]) {
         guard let id = o["id"] as? String else { return nil }
         self.id = id
@@ -17,14 +18,14 @@ struct Episode: Identifiable, Hashable {
         thumb = o["thumbnail"] as? String
         released = o["released"] as? String
         overview = o["overview"] as? String ?? o["description"] as? String
+        airMs = Session.airMs(o["released"] as? String)
     }
-    var airMs: Int { Session.airMs(released) }
     var unaired: Bool { airMs > Int(Date().timeIntervalSince1970 * 1000) }
     var airDate: String {
         guard airMs > 0 else { return released.map { String($0.prefix(10)) } ?? "" }
-        let f = DateFormatter(); f.dateStyle = .medium
-        return f.string(from: Date(timeIntervalSince1970: Double(airMs) / 1000))
+        return Self.dayF.string(from: Date(timeIntervalSince1970: Double(airMs) / 1000))
     }
+    private static let dayF: DateFormatter = { let f = DateFormatter(); f.dateStyle = .medium; return f }()
     func hash(into h: inout Hasher) { h.combine(id) }
     static func == (a: Episode, b: Episode) -> Bool { a.id == b.id }
 }
@@ -32,11 +33,15 @@ struct Episode: Identifiable, Hashable {
 struct EpisodesView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
-    let videos: [[String: Any]]
+    private let all: [Episode]       // parsed once per list, not on every use
     @State private var season = 1
     @State private var pick: Episode?
     @State private var detail: Episode?
     @State private var landed = false
+    init(meta: Meta, videos: [[String: Any]]) {
+        self.meta = meta
+        all = videos.compactMap(Episode.init)
+    }
 
     /// Select the season of the episode the user is on (cwlast), else the first — once, as soon
     /// as episodes exist. Manual season taps set `landed` so this never yanks them back.
@@ -59,7 +64,6 @@ struct EpisodesView: View {
         }
     }
 
-    private var all: [Episode] { videos.compactMap(Episode.init) }
     private var episodes: [Episode] {
         all.filter { $0.season == season }.sorted { $0.episode < $1.episode }
     }
@@ -125,9 +129,7 @@ struct EpisodeRow: View {
     let onPlay: () -> Void
     let onDetail: () -> Void
 
-    private var watched: Bool {
-        ((session.pstate()["watchedIds"] as? [String]) ?? []).contains(ep.id)
-    }
+    private var watched: Bool { session.isWatched(ep.id) }
     /// Resume fraction from the synced positions map ("pos|dur|ts") — refreshed live by the pull.
     private var progress: Double {
         guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return 0 }

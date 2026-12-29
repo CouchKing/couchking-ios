@@ -3,7 +3,7 @@ import SwiftUI
 
 // `#shell` (index.html / style.css 32-50): a Firestick-style rail on the left that expands on
 // pointer hover (64 → 200px, .18s; icons stay, labels fade + slide in from −6px after 50ms) and
-// PUSHES the content (flex sibling, not an overlay). Items top→bottom: brand, profile, Search,
+// slides over the content (Dec 28; it used to push it). Items top→bottom: brand, profile, Search,
 // Home (default), Discover, Library, [Live TV], Settings. No Downloads (App Store build).
 struct MacShell: View {
     @EnvironmentObject var session: Session
@@ -40,12 +40,14 @@ struct MacShell: View {
 
     var body: some View {
         ZStack {
-            HStack(spacing: 0) {
-                rail
+            // the rail opens OVER the page: pushing it re-laid out every row for each step of the slide
+            ZStack(alignment: .leading) {
                 ZStack {
                     Desk.bg.ignoresSafeArea()
                     page
                 }
+                .padding(.leading, Desk.rail)
+                rail
             }
             // `#web-player`: the in-window player covers the rail + content
             if let v = overlayHost.content {

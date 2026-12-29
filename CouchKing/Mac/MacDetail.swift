@@ -18,7 +18,7 @@ struct MacDetail: View {
     @State private var season = 1
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
-    private var episodes: [Episode] { (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init) }
+    @State private var episodes: [Episode] = []     // parsed once in load(), not per row per repaint
 
     var body: some View {
         ScrollView {
@@ -167,6 +167,7 @@ struct MacDetail: View {
 
     private func load() async {
         full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
+        episodes = (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
         if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
             MetaCache.shared.put(meta.id, videos: v)
             // open on the season of the resume pointer (cwlast)

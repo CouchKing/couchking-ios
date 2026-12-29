@@ -65,7 +65,7 @@ struct TVHome: View {
         .focusScope(ns)
         .onAppear { board.session = session }
         .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")") { await load() }
-        .onReceive(session.objectWillChange) { _ in Task { await refreshCW() } }
+        .onReceive(session.settled) { _ in Task { await refreshCW() } }
         .fullScreenCover(item: $resume) { item in
             let p = item.resumeKey.split(separator: ":")
             StreamSheet(meta: item.meta, season: p.count >= 3 ? Int(p[p.count - 2]) : nil,

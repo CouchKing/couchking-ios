@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 // Home (Android buildShelvesInto "Home"): hero carousel → Continue Watching (only when the
 // account has an addon, i.e. something can PLAY) → Top 10 Today → For You — Movies / Shows →
@@ -70,7 +71,7 @@ struct HomeView: View {
                 await load()
             }
             // the 60s pull / any state change repaints the Continue row IN PLACE (no page rebuild)
-            .onReceive(session.objectWillChange) { _ in
+            .onReceive(session.settled) { _ in
                 Task { await refreshCW() }
             }
             // 🔴 live re-poll: banner appears/disappears without needing a reload or pull-to-refresh
@@ -360,29 +361,38 @@ struct PosterRow: View {
 /// • 12sp medium single-line title under the art (Settings → Titles under posters)
 /// AsyncImage that RETRIES: a failed fetch re-attempts (up to 3×, backoff) instead of
 /// sitting on the placeholder forever.
+/// The picture is decoded once, at tile size, away from the main thread, and kept: scrolling back to a
+/// tile shows it at once instead of decoding it again mid-scroll (Dec 28, iPad / Mac scrolling).
 struct RetryingImage: View {
     let url: String
     var name = ""          // shown on the card when there is no picture
-    @State private var attempt = 0
+    @State private var got: (url: String, img: CGImage)?
+    @State private var failed = false
     private var blank: some View {
         LinearGradient(colors: [Theme.card, Theme.panel], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     var body: some View {
-        AsyncImage(url: URL(string: url.isEmpty ? "" : url + (attempt > 0 ? "#r\(attempt)" : "")),
-                   transaction: Transaction(animation: .easeOut(duration: 0.22))) { phase in
-            switch phase {
-            case .success(let img):
-                img.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
-            case .failure:
-                missing.task {
-                    guard attempt < 3 else { return }
-                    try? await Task.sleep(for: .seconds(Double(attempt + 1) * 1.5))
-                    attempt += 1
+        Group {
+            if let img = (got?.url == url ? got?.img : nil) ?? PosterArt.kept(url) {
+                Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+            } else if failed || url.isEmpty { missing } else { blank }
+        }
+        .task(id: url) {
+            failed = false
+            guard !url.isEmpty else { return }
+            if let k = PosterArt.kept(url) { got = (url, k); return }
+            for n in 0..<4 {
+                if n > 0 { try? await Task.sleep(for: .seconds(Double(n) * 1.5)) }
+                if Task.isCancelled { return }
+                if let img = await PosterArt.load(url) {
+                    if Task.isCancelled { return }
+                    withAnimation(.easeOut(duration: 0.22)) { got = (url, img) }
+                    return
                 }
-            default: if url.isEmpty { missing } else { blank }
+                if Task.isCancelled { return }
+                failed = true
             }
         }
-        .id(attempt)
     }
     private var missing: some View {
         blank.overlay {
@@ -392,14 +402,44 @@ struct RetryingImage: View {
     }
 }
 
+enum PosterArt {
+    private final class Box { let img: CGImage; init(_ i: CGImage) { img = i } }
+    private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.totalCostLimit = 120 * 1024 * 1024     // about 150 posters; the system trims it when memory is short
+        return c
+    }()
+    static func kept(_ url: String) -> CGImage? { cache.object(forKey: url as NSString)?.img }
+    static func load(_ url: String) async -> CGImage? {
+        guard let u = URL(string: url), let r = try? await URLSession.shared.data(from: u),
+              ((r.1 as? HTTPURLResponse)?.statusCode ?? 200) == 200,
+              let img = decode(r.0, max: Platform.isTV ? 900 : 640) else { return nil }
+        cache.setObject(Box(img), forKey: url as NSString, cost: img.bytesPerRow * img.height)
+        return img
+    }
+    /// Decoded now (not at first draw), never bigger than `max` on its long side.
+    static func decode(_ d: Data, max px: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
+        let o: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                  kCGImageSourceCreateThumbnailWithTransform: true,
+                                  kCGImageSourceShouldCacheImmediately: true,
+                                  kCGImageSourceThumbnailMaxPixelSize: px]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, o as CFDictionary)
+    }
+}
+
 struct PosterCard: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     var progress: Double = 0
     var newEps: Int = 0
     var width: CGFloat = Platform.posterWidth
+    var menu = true          // false inside a tile that brings its own hold menu (Top 10)
     private var height: CGFloat { width * 1.5 }
     var body: some View {
+        if menu { card.titleMenu(meta) } else { card }
+    }
+    @ViewBuilder private var card: some View {
         let inLib = session.inLibrary(meta.id)
         let done = session.isWatched(meta.id)
         let pct = Int((progress * 100).rounded())
@@ -449,77 +489,31 @@ struct PosterCard: View {
                     .padding(.top, 2)
             }
         }
-        .titleMenu(meta)
     }
 }
 
 // Long-press title menu (Android titleMenu): Details · Add/Remove Library · Mark watched/unwatched ·
 // Clear progress — all mutate the synced state in place (tiles repaint, no page rebuild).
+// A tile itself carries only the gesture (or right-click menu). The dialogs, alerts and the page it can
+// push are created the first time THIS tile is held: with them on every poster, scrolling a row on an
+// iPad or Mac built hundreds of dialogs nobody opened (Dec 28).
 struct TitleContextMenu: ViewModifier {
-    @EnvironmentObject var session: Session
     let meta: Meta
-    @State private var menuOpen = false
-    @State private var detailMeta: Meta?
-    // ⬇ DOWNLOAD from a long-press / right-click (AJ Dec 8 "hold down on movie … and can
-    // download … just want it to work"): movies only (series download per episode), entitlement-
-    // gated, iPhone + Mac. The offer→confirm→enqueue flow mirrors DownloadButton.
-    #if os(iOS) || os(macOS)
-    @State private var dlBusy = false
-    @State private var dlOffer: Downloads.Offer?
-    @State private var dlConfirm = false
-    @State private var dlNote = ""
+    #if os(iOS)
+    @State private var holds = 0
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in holds += 1 })
+            .background { if holds > 0 { TitleMenuHost(meta: meta, holds: holds) } }
+    }
+    #elseif os(macOS)
+    @EnvironmentObject var session: Session
+    @State private var asks = 0
     private var canDownload: Bool {
         meta.type == "movie" && session.canStream && Downloads.ENABLED && Downloads.shared.allowed
     }
-    private var dlDone: Bool { Downloads.shared.state(meta.id, session: session) == "done" }
-    private func startDownload() {
-        guard !dlBusy else { return }
-        let st = Downloads.shared.state(meta.id, session: session)
-        if st == "done" { dlNote = "Already saved — see the Downloads tab."; return }
-        if st == "queued" || st == "downloading" { dlNote = "Already downloading — see the Downloads tab."; return }
-        dlBusy = true
-        Task {
-            let o = await Downloads.shared.resolveOffer(session: session, meta: meta, season: nil, episode: nil, epName: nil)
-            dlBusy = false
-            if let o { dlOffer = o; dlConfirm = true }
-            else { dlNote = "No stream to download yet — try again shortly." }
-        }
-    }
-    @ViewBuilder private func dlAlerts<V: View>(_ v: V) -> some View {
-        v.alert(Text("Download \(meta.name)?"), isPresented: $dlConfirm, presenting: dlOffer) { o in
-            Button("Download") {
-                Downloads.shared.enqueue(o, session: session)
-                Task { try? await Task.sleep(for: .milliseconds(450)); dlNote = "Downloading — see the Downloads tab." }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { o in Text(o.line) }
-        .alert("CouchKing", isPresented: Binding(get: { !dlNote.isEmpty }, set: { if !$0 { dlNote = "" } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(dlNote) }
-    }
-    #endif
     func body(content: Content) -> some View {
-        #if os(iOS)
-        // action SHEET, not contextMenu: the zoomed-tile context menu highlighted the whole
-        // card and the rows read badly (AJ: "you can't really tell you're clicking the
-        // individual item"). Bottom sheet rows are unmistakable — web mobile does the same.
-        dlAlerts(content
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in menuOpen = true })
-            .confirmationDialog(meta.name, isPresented: $menuOpen, titleVisibility: .visible) {
-                Button("Details") { detailMeta = meta }
-                Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library") {
-                    session.toggleLibrary(meta)
-                }
-                Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched") {
-                    session.toggleWatched(meta)
-                }
-                if canDownload { Button(dlDone ? "Saved ✓" : "Download") { startDownload() } }
-                Button("Clear progress", role: .destructive) { session.clearProgress(meta) }
-                Button("Cancel", role: .cancel) {}
-            }
-            .navigationDestination(item: $detailMeta) { DetailView(meta: $0) })
-        #elseif os(macOS)
-        dlAlerts(content.contextMenu {
+        content.contextMenu {
             NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
             Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
@@ -530,13 +524,18 @@ struct TitleContextMenu: ViewModifier {
                 session.toggleWatched(meta)
             }
             if canDownload {
-                Button(dlDone ? "Saved ✓" : "Download", systemImage: "arrow.down.circle") { startDownload() }
+                Button(Downloads.shared.state(meta.id, session: session) == "done" ? "Saved ✓" : "Download",
+                       systemImage: "arrow.down.circle") { asks += 1 }
             }
             Button("Clear progress", systemImage: "arrow.counterclockwise", role: .destructive) {
                 session.clearProgress(meta)
             }
-        })
-        #else
+        }
+        .background { if asks > 0 { TitleDownloadHost(meta: meta, asks: asks) } }
+    }
+    #else
+    @EnvironmentObject var session: Session
+    func body(content: Content) -> some View {
         content.contextMenu {
             NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
             Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
@@ -551,9 +550,96 @@ struct TitleContextMenu: ViewModifier {
                 session.clearProgress(meta)
             }
         }
-        #endif
+    }
+    #endif
+}
+
+#if os(iOS)
+/// action SHEET, not contextMenu: the zoomed-tile context menu highlighted the whole card and the rows
+/// read badly (AJ: "you can't really tell you're clicking the individual item").
+private struct TitleMenuHost: View {
+    @EnvironmentObject var session: Session
+    let meta: Meta
+    let holds: Int               // goes up per hold; `shown` keeps a scrolled-back tile from reopening
+    @State private var shown = 0
+    @State private var open = false
+    @State private var detailMeta: Meta?
+    @State private var asks = 0
+    private var canDownload: Bool {
+        meta.type == "movie" && session.canStream && Downloads.ENABLED && Downloads.shared.allowed
+    }
+    var body: some View {
+        Color.clear
+            .confirmationDialog(meta.name, isPresented: $open, titleVisibility: .visible) {
+                Button("Details") { detailMeta = meta }
+                Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library") {
+                    session.toggleLibrary(meta)
+                }
+                Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched") {
+                    session.toggleWatched(meta)
+                }
+                if canDownload {
+                    Button(Downloads.shared.state(meta.id, session: session) == "done" ? "Saved ✓" : "Download") { asks += 1 }
+                }
+                Button("Clear progress", role: .destructive) { session.clearProgress(meta) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .navigationDestination(item: $detailMeta) { DetailView(meta: $0) }
+            .background { if asks > 0 { TitleDownloadHost(meta: meta, asks: asks) } }
+            .task(id: holds) {
+                guard shown != holds else { return }
+                shown = holds; open = true
+            }
     }
 }
+#endif
+
+#if os(iOS) || os(macOS)
+/// ⬇ DOWNLOAD from a long-press / right-click (AJ Dec 8): movies only (series download per episode),
+/// entitlement-gated, iPhone + Mac. The offer → confirm → enqueue flow mirrors DownloadButton.
+private struct TitleDownloadHost: View {
+    @EnvironmentObject var session: Session
+    let meta: Meta
+    let asks: Int
+    @State private var handled = 0
+    @State private var busy = false
+    @State private var offer: Downloads.Offer?
+    @State private var confirm = false
+    @State private var note = ""
+    var body: some View {
+        Color.clear
+            .alert(Text("Download \(meta.name)?"), isPresented: $confirm, presenting: offer) { o in
+                Button("Download") {
+                    Downloads.shared.enqueue(o, session: session)
+                    Task { try? await Task.sleep(for: .milliseconds(450)); note = "Downloading — see the Downloads tab." }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { o in Text(o.line) }
+            .background {
+                Color.clear.alert("CouchKing", isPresented: Binding(get: { !note.isEmpty }, set: { if !$0 { note = "" } })) {
+                    Button("OK", role: .cancel) {}
+                } message: { Text(note) }
+            }
+            .onAppear { start() }
+            .onChange(of: asks) { _ in start() }
+    }
+    private func start() {
+        guard handled != asks else { return }
+        handled = asks
+        guard !busy else { return }
+        let st = Downloads.shared.state(meta.id, session: session)
+        if st == "done" { note = "Already saved — see the Downloads tab."; return }
+        if st == "queued" || st == "downloading" { note = "Already downloading — see the Downloads tab."; return }
+        busy = true
+        Task {
+            let o = await Downloads.shared.resolveOffer(session: session, meta: meta, season: nil, episode: nil, epName: nil)
+            busy = false
+            if let o { offer = o; confirm = true }
+            else { note = "No stream to download yet — try again shortly." }
+        }
+    }
+}
+#endif
 extension View { func titleMenu(_ meta: Meta) -> some View { modifier(TitleContextMenu(meta: meta)) } }
 
 // Continue Watching — Android Home CW row: cwOrder-sorted tiles with a resume progress bar and
@@ -626,7 +712,7 @@ struct RankedCard: View {
                     .padding(.bottom, titleH - 14 * k)
                 Spacer(minLength: 0)
             }
-            PosterCard(meta: meta, width: pw)
+            PosterCard(meta: meta, width: pw, menu: false)
         }
         .frame(width: cellW, height: ph + titleH + 4, alignment: .bottomTrailing)
         .clipped()

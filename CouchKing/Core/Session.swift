@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 // Account + profile session, mirroring Android's Store.kt semantics:
 // - per-profile content state (watchlist/watched/continue/positions/ratings/prefs)
@@ -14,7 +15,9 @@ final class Session: ObservableObject {
     @Published var email: String = UserDefaults.standard.string(forKey: "email") ?? ""
     @Published var token: String = UserDefaults.standard.string(forKey: "token") ?? ""
     @Published var profiles: [Profile] = []
-    @Published var currentProfile: String = UserDefaults.standard.string(forKey: "curProfile") ?? ""
+    @Published var currentProfile: String = UserDefaults.standard.string(forKey: "curProfile") ?? "" {
+        didSet { libIds = nil; seenIds = nil }
+    }
     @Published var addons: [Addon] = []
     @Published var liveTvOn = false
     @Published var catalogs: [AddonCatalog] = []   // the addon manifest's catalog list
@@ -28,7 +31,17 @@ final class Session: ObservableObject {
     private var lastAccentHex = ""
     /// Mandatory store update gate (Android showStoreMandatoryUpdate): set → blocking screen.
     @Published var updateRequired: StoreVersion?
-    @Published var state: [String: Any] = [:]   // full account blob; states[pid] = per-profile
+    @Published var state: [String: Any] = [:] {  // full account blob; states[pid] = per-profile
+        didSet { libIds = nil; seenIds = nil }
+    }
+    // every poster on screen asks "in the library? watched?" on every repaint: answered from these two
+    // sets (rebuilt after a change) instead of walking the whole lists per poster (Dec 28)
+    private var libIds: Set<String>?
+    private var seenIds: Set<String>?
+    /// Fires once things have gone quiet after a burst of changes (one sync = several). Home's Continue
+    /// row listens to this instead of recomputing on every single one.
+    let settled = PassthroughSubject<Void, Never>()
+    private var settledFeed: AnyCancellable?
     // cached access status (Android Store.accessExpiry/accessDaysLeft): drives the Settings
     // account card + the play-time expiry banner. Browsing never blocks on it.
     @Published var accessExpiry: String = UserDefaults.standard.string(forKey: "accessExpiry") ?? ""
@@ -79,13 +92,25 @@ final class Session: ObservableObject {
             lastAccentHex = pref("accentColor", "")
             Theme.applyAccent(lastAccentHex)
         }
+        let out = settled
+        settledFeed = objectWillChange.debounce(for: .milliseconds(400), scheduler: RunLoop.main).sink { _ in out.send() }
     }
 
+    /// Saving the account to the device: the blob is turned into bytes on its own queue (on the main
+    /// thread it was a hitch on every save, every 30 s during a video). Order is kept, an older save never
+    /// lands after a newer one, and a wipe (sign-out) cancels whatever was still waiting.
+    private nonisolated static let saveQ = DispatchQueue(label: "app.couchking.save", qos: .userInitiated)
+    private nonisolated static let saves = SaveTickets()
     private func persist() {
-        guard JSONSerialization.isValidJSONObject(state),
-              let d = try? JSONSerialization.data(withJSONObject: state) else { return }
-        UserDefaults.standard.set(d, forKey: "acctstate")
+        let snap = state, n = Self.saves.next()
+        Self.saveQ.async {
+            guard Self.saves.isNewest(n), JSONSerialization.isValidJSONObject(snap),
+                  let d = try? JSONSerialization.data(withJSONObject: snap) else { return }
+            Self.saves.ifNewest(n) { UserDefaults.standard.set(d, forKey: "acctstate") }
+        }
     }
+    /// Leaving the app: wait for the last save to be on the device.
+    func finishSaving() { Self.saveQ.sync {} }
 
     var signedIn: Bool { !email.isEmpty && !token.isEmpty }
     /// The account's synced state carries a user-added addon (any device).
@@ -269,6 +294,7 @@ final class Session: ObservableObject {
         state = [:]; profiles = []; addons = []; liveTvOn = false; catalogs = []
         currentProfile = ""
         UserDefaults.standard.set("", forKey: "curProfile")
+        _ = Self.saves.next()   // a save still in line belongs to the account that just left
         UserDefaults.standard.removeObject(forKey: "acctstate")
     }
 
@@ -312,12 +338,14 @@ final class Session: ObservableObject {
     }
 
     func setAccessStatus(expires: String, daysLeft: Int, allowed: Bool? = nil, devices: Int? = nil) {
-        accessExpiry = expires; accessDaysLeft = daysLeft
+        // only real changes: each assignment repaints everything on screen
+        if accessExpiry != expires { accessExpiry = expires }
+        if accessDaysLeft != daysLeft { accessDaysLeft = daysLeft }
         UserDefaults.standard.set(expires, forKey: "accessExpiry")
         UserDefaults.standard.set(daysLeft, forKey: "accessDaysLeft")
-        if let devices { accessDevices = devices; UserDefaults.standard.set(devices, forKey: "accessDevices") }
+        if let devices { if accessDevices != devices { accessDevices = devices }; UserDefaults.standard.set(devices, forKey: "accessDevices") }
         if let allowed {
-            accessAllowed = allowed
+            if accessAllowed != allowed { accessAllowed = allowed }
             UserDefaults.standard.set(allowed, forKey: "accessAllowed")
         }
     }
@@ -350,8 +378,8 @@ final class Session: ObservableObject {
         }
         guard r.1 == 200 else { return false }
         apply(r.0)
-        pulledOk = true
-        push()   // push the union straight back (Android Sync.pullMerge: merge, then push)
+        if !pulledOk { pulledOk = true }
+        push(save: false)   // push the union straight back (Android Sync.pullMerge: merge, then push)
         return true
     }
 
@@ -386,8 +414,9 @@ final class Session: ObservableObject {
         return true
     }
 
-    func push() {
-        persist()
+    /// save: false = apply() already saved it (or nothing changed).
+    func push(save: Bool = true) {
+        if save { persist() }
         guard signedIn else { return }
         // Dec 15 profile separation: the export body (every profile's states[pid] blob + the
         // activeProfile marker) is captured HERE, synchronously on the MainActor. switchProfile
@@ -405,7 +434,11 @@ final class Session: ObservableObject {
     /// Merge a remote/stashed blob into local state (union — nothing ever lost; offline
     /// changes since the last push survive) and re-derive profiles/addons from the result.
     private func apply(_ st: [String: Any]) {
-        state = StateMerge.merge(local: state, remote: st)
+        let merged = StateMerge.merge(local: state, remote: st)
+        // most syncs bring nothing new: leave the screen (and the saved copy) alone then
+        if !state.isEmpty, NSDictionary(dictionary: merged).isEqual(to: state),
+           currentProfile.isEmpty || profiles.contains(where: { $0.id == currentProfile }) { return }
+        state = merged
         profiles = (state["profiles"] as? [[String: Any]] ?? []).compactMap(Profile.init)
         if !currentProfile.isEmpty, !profiles.contains(where: { $0.id == currentProfile }) {
             currentProfile = ""; profilePicked = false   // the picked profile was deleted elsewhere
@@ -428,7 +461,6 @@ final class Session: ObservableObject {
         // a sync may carry an accent change made on another device — re-apply for the
         // active profile (no-op visually when unchanged; themeTick only matters to RootView).
         if !currentProfile.isEmpty { applyAccentFromPrefs(force: false) }
-        objectWillChange.send()
     }
 
     /// The ACTIVE profile's content blob (ratings, lists, prefs live here).
@@ -451,7 +483,6 @@ final class Session: ObservableObject {
             states[currentProfile] = ps
             state["states"] = states
         }
-        objectWillChange.send()
         if doPush { push() } else { persist() }
     }
 
@@ -547,10 +578,12 @@ final class Session: ObservableObject {
                 found += cats.compactMap(AddonCatalog.init)
             }
         }
-        catalogs = found
+        let sig = { (l: [AddonCatalog]) in l.map { [$0.id, $0.name] + $0.genres } }
+        if sig(found) != sig(catalogs) { catalogs = found }
         // the Live TV tab exists when the attached addon carries a `tv` catalog (Android
         // detectLiveTv); a plan without Live TV sees the locked panel inside the tab
-        liveTvOn = canStream && found.contains { $0.isLive }
+        let live = canStream && found.contains { $0.isLive }
+        if liveTvOn != live { liveTvOn = live }
     }
 
     /// Switch the active person: per-profile content leaves memory immediately (rows,
@@ -648,10 +681,19 @@ final class Session: ObservableObject {
             updateRequired = StoreVersion(minVersion: minV,
                                           latest: r["latest"] as? String ?? minV,
                                           url: (r["iosUrl"] as? String) ?? (r["url"] as? String) ?? "")
-        } else {
+        } else if updateRequired != nil {
             updateRequired = nil
         }
     }
+}
+
+/// Which save is the newest (see Session.persist).
+final class SaveTickets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var newest = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; newest += 1; return newest }
+    func isNewest(_ n: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return n == newest }
+    func ifNewest(_ n: Int, _ go: () -> Void) { lock.lock(); defer { lock.unlock() }; if n == newest { go() } }
 }
 
 struct Profile: Identifiable {
@@ -953,10 +995,17 @@ extension Session {
     private func nowMs() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
 
     func inLibrary(_ id: String) -> Bool {
-        (pstate()["watchlist"] as? [[String: Any]] ?? []).contains { $0["id"] as? String == id }
+        if let s = libIds { return s.contains(id) }
+        let s = Set((pstate()["watchlist"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        libIds = s
+        return s.contains(id)
     }
-    func isWatched(_ id: String) -> Bool {
-        (pstate()["watchedIds"] as? [String] ?? []).contains(id)
+    func isWatched(_ id: String) -> Bool { watchedSet().contains(id) }
+    func watchedSet() -> Set<String> {
+        if let s = seenIds { return s }
+        let s = Set(pstate()["watchedIds"] as? [String] ?? [])
+        seenIds = s
+        return s
     }
 
     func toggleLibrary(_ meta: Meta) {

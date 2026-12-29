@@ -151,7 +151,7 @@ struct MacDiscover: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 11.2) {
                     picker("Type", selection: $type, options: [("movie", "Movies"), ("series", "TV Series")])
                     picker("Catalog", selection: $catalog, options: catalogs.map { ($0.cid, $0.name) })
@@ -239,7 +239,7 @@ struct MacLibrary: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if !session.signedIn {
                     Text("Your library lives on your account — sign in to see it.").foregroundStyle(Desk.muted).padding(.top, 16)
                 } else {

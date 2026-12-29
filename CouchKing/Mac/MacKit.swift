@@ -148,7 +148,8 @@ struct DeskPoster: View {
                 .frame(width: Desk.posterW, height: Desk.posterH)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Desk.accent, lineWidth: hover ? 2 : 0))
-                .shadow(color: .black.opacity(hover ? 0.6 : 0.4), radius: hover ? 11 : 7, y: hover ? 6 : 3)
+                // only under the pointer: a soft shadow on every poster is redrawn on every scroll step
+                .shadow(color: .black.opacity(hover ? 0.6 : 0), radius: hover ? 11 : 0, y: hover ? 6 : 0)
                 badges
             }
             .frame(width: Desk.posterW, height: Desk.posterH)

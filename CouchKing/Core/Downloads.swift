@@ -81,7 +81,13 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
 
     @Published private(set) var items: [Item] = []
     /// Live transfer counters keyed by item key — fed by the delegate, read by the tab's bars.
-    @Published private(set) var progress: [String: Progress] = [:]
+    /// In its own object: only the Downloads page listens, the rest of the app doesn't repaint per chunk.
+    let meter = Meter()
+    final class Meter: ObservableObject { @Published fileprivate(set) var map: [String: Progress] = [:] }
+    private(set) var progress: [String: Progress] {
+        get { meter.map }
+        set { meter.map = newValue }
+    }
 
     /// handleEventsForBackgroundURLSession's completion — called once the event drain finishes.
     var backgroundCompletion: (() -> Void)?
@@ -146,7 +152,9 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
     /// ""=not downloaded, "queued", "downloading", "done", "failed" — scoped to the ACTIVE
     /// profile: another profile's copy of the same id reads as "".
     @MainActor func state(_ itemId: String, session s: Session) -> String {
-        items.first(where: { $0.key == safeKey(profileKey(s), itemId) })?.state ?? ""
+        if items.isEmpty { return "" }
+        let k = safeKey(profileKey(s), itemId)
+        return items.first(where: { $0.key == k })?.state ?? ""
     }
 
     /// The active profile's items, newest first.

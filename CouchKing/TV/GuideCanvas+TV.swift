@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 #if canImport(UIKit)
 import UIKit
 #else
@@ -19,6 +20,16 @@ import AppKit   // Mac: the UIKit names this file uses are mapped in Mac/GuideCa
 // debounce, per-channel cache). Flip `ckUseGuideV3 = false` to fall back to the old GuideGrid
 // page + mini-guide strip.
 
+/// A logo decoded once, at the size it is drawn (never the full-size original on every repaint).
+func ckSmallLogo(_ d: Data) -> UIImage? {
+    guard let cg = PosterArt.decode(d, max: Platform.isTV ? 160 : 96) else { return UIImage(data: d) }
+    #if os(macOS)
+    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    #else
+    return UIImage(cgImage: cg)
+    #endif
+}
+
 /// Master switch: the new canvas guide on the Live TV page + the corner-player guide overlay
 /// in the live player. false = the old GuideGrid + side-strip mini guide, untouched.
 let ckUseGuideV3 = true
@@ -26,7 +37,14 @@ let ckUseGuideV3 = true
 /// Event-feed channel names carry provider junk — "UFC: UFC Fight Night : English
 /// 2026-11-07 22:00" → "UFC Fight Night" (Android ckCleanChannelName, AJ Nov 7 "name it
 /// properly please").
+private let ckCleanNames = NSCache<NSString, NSString>()
 func ckCleanChannelName(_ n: String) -> String {
+    if let k = ckCleanNames.object(forKey: n as NSString) { return k as String }   // five patterns per name otherwise
+    let c = ckCleanNameNow(n)
+    ckCleanNames.setObject(c as NSString, forKey: n as NSString)
+    return c
+}
+private func ckCleanNameNow(_ n: String) -> String {
     var s = n
     func rep(_ pat: String, _ with: String) {
         s = s.replacingOccurrences(of: pat, with: with, options: [.regularExpression, .caseInsensitive])
@@ -368,6 +386,17 @@ final class GuideCanvasUIView: UIView {
         DispatchQueue.main.async { cb?(c, p) }
     }
 
+    /// While the grid is moving, the card above follows about 8 times a second, not on every row that passes.
+    private var cursorDue = false
+    private func notifyCursorSoon() {
+        guard !cursorDue else { return }
+        cursorDue = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.cursorDue = false
+            self?.notifyCursor()
+        }
+    }
+
     // ── touch (iOS only): drag pans BOTH axes (the canvas owns the gesture, same job as
     // Android's requestDisallowInterceptTouchEvent — the page scroller can't steal vertical
     // drags), tap = cursor + tune, long-press = ★ toggle ──
@@ -375,10 +404,47 @@ final class GuideCanvasUIView: UIView {
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        shiftPx = min(max(0, shiftPx - t.x), maxShift)
-        scrollYpx = min(max(0, scrollYpx - t.y), maxScrollY)
+        pan(t.x, t.y)
+        if g.state == .began { stopFling(); stoppedFling = false }
+        if g.state == .ended { startFling(g.velocity(in: self)) }
+    }
+    private func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        shiftPx = min(max(0, shiftPx - dx), maxShift)
+        scrollYpx = min(max(0, scrollYpx - dy), maxScrollY)
         syncCursorToCamera()
         setNeedsDisplay()
+    }
+
+    // GLIDE after a flick, like every other list on the phone (it used to stop dead under the finger)
+    private var flingV = CGPoint.zero
+    private var flingLink: CADisplayLink?
+    private var stoppedFling = false
+    private func startFling(_ v: CGPoint) {
+        stopFling()
+        // a mostly-vertical flick stays vertical (and the other way round): no sideways drift
+        flingV = CGPoint(x: abs(v.x) * 2 < abs(v.y) ? 0 : v.x, y: abs(v.y) * 2 < abs(v.x) ? 0 : v.y)
+        guard max(abs(flingV.x), abs(flingV.y)) > 120 else { return }
+        let l = CADisplayLink(target: self, selector: #selector(flingStep(_:)))
+        l.add(to: .main, forMode: .common)
+        flingLink = l
+    }
+    private func stopFling() { flingLink?.invalidate(); flingLink = nil }
+    @objc private func flingStep(_ l: CADisplayLink) {
+        let dt = min(0.05, max(0.001, l.targetTimestamp - l.timestamp))
+        let x0 = shiftPx, y0 = scrollYpx
+        pan(flingV.x * dt, flingV.y * dt)
+        let k = CGFloat(pow(0.998, dt * 1000))     // the system's normal scroll slow-down
+        flingV.x *= k; flingV.y *= k
+        if max(abs(flingV.x), abs(flingV.y)) < 15 || (shiftPx == x0 && scrollYpx == y0) { stopFling() }
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        stoppedFling = flingLink != nil
+        stopFling()
+        super.touchesBegan(touches, with: event)
+    }
+    override func willMove(toWindow w: UIWindow?) {
+        super.willMove(toWindow: w)
+        if w == nil { stopFling() }     // the display link holds on to this view until it is stopped
     }
     #endif
     #if os(iOS) || os(macOS)
@@ -400,11 +466,12 @@ final class GuideCanvasUIView: UIView {
         inChannelCol = false
         curEntry = entry
         travelMs = entryStart(c, entry)
-        notifyCursor()
+        notifyCursorSoon()
     }
     #endif
     #if os(iOS)
     @objc private func onTap(_ g: UITapGestureRecognizer) {
+        if stoppedFling { stoppedFling = false; return }   // a touch on a gliding guide only stops it
         let p = g.location(in: self)
         tapAt(p.x, p.y, tune: true)
     }
@@ -433,7 +500,7 @@ final class GuideCanvasUIView: UIView {
             curEntry = entryAtTime(c, t)
             travelMs = entryStart(c, curEntry)   // travel axis follows the tap (Android tapAt)
         }
-        notifyCursor()
+        if tune { notifyCursor() } else { notifyCursorSoon() }   // pointer moving over the grid (Mac)
         setNeedsDisplay()
         if tune, let ch = rows[curRow].channel { onTune?(ch) }
         return true
@@ -605,9 +672,9 @@ final class GuideCanvasUIView: UIView {
         if let img = logos[c.id] { return img }
         guard !logoPending.contains(c.id), !c.logo.isEmpty, let u = URL(string: c.logo) else { return nil }
         logoPending.insert(c.id)
-        if logos.count > 400 { logos.removeAll() }
+        if logos.count > 400 { logos.removeAll(); logoPending = [c.id] }
         Task { [weak self] in
-            guard let d = try? await URLSession.shared.data(from: u).0, let img = UIImage(data: d) else { return }
+            guard let d = try? await URLSession.shared.data(from: u).0, let img = ckSmallLogo(d) else { return }
             await MainActor.run {
                 guard let self else { return }
                 self.logos[c.id] = img
@@ -624,9 +691,9 @@ final class GuideCanvasUIView: UIView {
         if let img = urlLogos[u] { return img }
         guard !u.isEmpty, !urlPending.contains(u), let url = URL(string: u) else { return nil }
         urlPending.insert(u)
-        if urlLogos.count > 200 { urlLogos.removeAll() }
+        if urlLogos.count > 200 { urlLogos.removeAll(); urlPending = [u] }
         Task { [weak self] in
-            guard let d = try? await URLSession.shared.data(from: url).0, let img = UIImage(data: d) else { return }
+            guard let d = try? await URLSession.shared.data(from: url).0, let img = ckSmallLogo(d) else { return }
             await MainActor.run {
                 guard let self else { return }
                 self.urlLogos[u] = img
@@ -640,10 +707,12 @@ final class GuideCanvasUIView: UIView {
     }
 
     // ── text: single line, tail-truncated, inside a rect ──
+    private static let oneLine: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail; return p
+    }()
     private func drawText(_ s: String, in rect: CGRect, font: UIFont, color: UIColor) {
         guard rect.width > 4 else { return }
-        let para = NSMutableParagraphStyle()
-        para.lineBreakMode = .byTruncatingTail
+        let para = Self.oneLine
         (s as NSString).draw(with: rect,
                              options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                              attributes: [.font: font, .foregroundColor: color, .paragraphStyle: para],

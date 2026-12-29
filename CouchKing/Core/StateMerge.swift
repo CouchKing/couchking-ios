@@ -135,9 +135,10 @@ enum StateMerge {
         unionArr("continue", "cw:")
 
         var ids: [String] = []
+        var have = Set<String>()     // was ids.contains: thousands × thousands of compares per sync
         for src in [a["watchedIds"] as? [String], b["watchedIds"] as? [String]] {
-            for id in src ?? [] where !id.isEmpty && !ids.contains(id) && !deadIn("wt:", id) {
-                ids.append(id)
+            for id in src ?? [] where !id.isEmpty && !have.contains(id) && !deadIn("wt:", id) {
+                ids.append(id); have.insert(id)
             }
         }
         out["watchedIds"] = ids

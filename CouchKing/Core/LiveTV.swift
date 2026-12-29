@@ -222,9 +222,11 @@ enum LiveTV {
 
     /// "8:30 PM" in ET.
     static func clock(_ ms: Int) -> String {
-        let f = DateFormatter(); f.timeZone = et; f.dateFormat = "h:mm a"
-        return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+        clockF.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
+    private static let clockF: DateFormatter = {
+        let f = DateFormatter(); f.timeZone = et; f.dateFormat = "h:mm a"; return f
+    }()
     /// "Wed" / "Sep 30" in ET.
     static func day(_ ms: Int, _ fmt: String = "EEE") -> String {
         let f = DateFormatter(); f.timeZone = et; f.dateFormat = fmt
@@ -269,7 +271,8 @@ enum LiveTV {
         guard let r = try? await API.jsonStatus("/live/\(k)/guide.json?p=\(p)&r=\(region)", base: h, fresh: true) else { return .failed }
         if r.1 == 403 { return .locked }
         guard r.1 == 200 else { return .failed }
-        let g = LiveGuide(r.0)
+        let raw = r.0
+        let g = await Task.detached(priority: .userInitiated) { LiveGuide(raw) }.value   // ~1,500 channels: not on the main thread
         guideCache[ck] = (nowMs(), g)
         return .ok(g)
     }
