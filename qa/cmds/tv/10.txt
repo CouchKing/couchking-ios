@@ -1,0 +1,21 @@
+type "breking bad"
+wait 1
+tap "done"
+wait 4
+shot s-miss
+tree
+tap "~breking"
+wait 1.5
+type ""
+type "the office"
+wait .5
+tap "done"
+wait 4
+shot s-off
+press down 1
+wait 1
+shot s-off-focus
+press select
+wait 6
+shot show
+tree
