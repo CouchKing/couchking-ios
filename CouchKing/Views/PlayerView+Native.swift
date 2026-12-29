@@ -84,11 +84,12 @@ extension PlayerView {
         }
         nativeEngine = e
         nativeOn = true
-        nativeWaitTicks = 0
+        nativeWaitTicks = 0; pausedAt = nil
         nativeAudio = []
         posMs = fromMs; lastTickPos = fromMs
         if firstFrame { seeking = true }   // reopening mid-play: spinner until the picture is back
-        e.backgroundAudio = session.pref("nativeBgAudio", true)
+        e.backgroundAudio = Platform.isPhone && session.pref("nativeBgAudio", true)
+        if Platform.isMac { e.setVolume(volume) }
         nativeNowPlayingStart()
         e.setRate(rate)
         e.setScale(scaleMode)
@@ -116,7 +117,7 @@ extension PlayerView {
         nowPlaying.onSeek = { ms in
             guard nativeOn, !placeholder, !notice else { return }
             epTouched = true
-            seek(ms: ms)
+            seek(ms: ms, rough: true)
         }
         nowPlaying.start(title: request.meta.name, subtitle: sub, artwork: request.meta.poster,
                          skipSecs: session.pref("seekStep", 10))
@@ -126,7 +127,14 @@ extension PlayerView {
     /// `tick` AVPlayer's time observer drives (skip pills, cues, beats, next-up).
     func nativeTick() {
         guard let n = native else { return }
-        if let why = n.takeError() { nativeDidFail(why); return }
+        if let why = n.takeError() {
+            // it was playing fine: the connection broke, not the file. Same spot, same engine, twice; then the server's way
+            if firstFrame, cutReopens < 2, !request.offline, !placeholder, !notice {
+                cutReopens += 1; goodTicks = 0
+                openNative(fromMs: posMs)
+            } else { nativeDidFail(why) }
+            return
+        }
         let s = n.snapshot()
         if !s.loaded {
             // never opened in 40s (mpv's own network timeout is 30s) → treat as a failed open
@@ -253,6 +261,21 @@ extension PlayerView {
             if nativeAudio.count > 1 { pickNativeAudio(nativeAudio[1]) }
             if let i = subTracks.firstIndex(where: { $0["nsid"] != nil }) { pickSub(i) }
             seek(ms: 30_000)
+            selfTestAt = Date()
+        }
+        // how long each kind of skip takes to show a picture again: +10 (exact), then a drag (nearest)
+        if state == "playing", selfTestStep >= 1, selfTestStep < 4, let at = selfTestAt {
+            let s = native?.snapshot() ?? NativeSnapshot()
+            if !s.buffering, Date().timeIntervalSince(at) > 0.2 {
+                selfTestSkips.append(Int(Date().timeIntervalSince(at) * 1000)); selfTestAt = nil
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    selfTestStep += 1
+                    guard selfTestStep < 4 else { return }
+                    selfTestAt = Date()
+                    if selfTestStep == 2 { remoteSeek(1) } else { seek(ms: 34_000, rough: true) }
+                }
+            }
         }
         guard selfTestTicks % 4 == 0 || state.hasPrefix("failed") else { return }
         let s = native?.snapshot() ?? NativeSnapshot()
@@ -264,10 +287,11 @@ extension PlayerView {
             "subs": subTracks.map { ($0["name"] as? String) ?? ($0["lang"] as? String) ?? "?" },
             "subIndex": subIndex, "stats": native?.statsLine() ?? "",
             "step": selfTestStep, "audioSelected": nativeAudioSelected, "seeking": seeking,
-            "cutReopens": cutReopens, "playing": playing,
+            "cutReopens": cutReopens, "playing": playing, "skipMs": selfTestSkips,
         ]
         guard let d = try? JSONSerialization.data(withJSONObject: o),
-              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+              let dir = ProcessInfo.processInfo.environment["CK_NATIVE_REPORT"].map({ URL(fileURLWithPath: $0) })
+                ?? FileManager.default.urls(for: Platform.isTV ? .cachesDirectory : .documentDirectory, in: .userDomainMask).first else { return }
         try? d.write(to: dir.appendingPathComponent("native-selftest.json"))
     }
 }

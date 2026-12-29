@@ -52,6 +52,11 @@ struct PlayerView: View {
     @State var epTouched = false
     @State var epOpenedAt = Date()    // when this episode started in this sitting (idle-episode rule)
     @State var cutReopens = 0         // reopens after the stream ended short of the real end
+    @State var lastCutMs = -1         // where the last of those happened
+    @State var goodTicks = 0          // quarter seconds of clean play since then
+    @State var pausedAt: Date?        // when Pause was pressed
+    @State var subsDone = false       // every line of the chosen subtitles is here (the last one is really the last)
+    @State var lastHover = CGPoint(x: -100, y: -100)   // Mac pointer
     @State var showStillWatching = false
     @State var showReport = false
     @State var timeObserver: Any?
@@ -173,6 +178,8 @@ struct PlayerView: View {
     @State var nowPlaying = NowPlayingBridge()   // lock-screen card + buttons while the engine plays
     @State var selfTestTicks = 0
     @State var selfTestStep = 0
+    @State var selfTestAt: Date?
+    @State var selfTestSkips: [Int] = []
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
     enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide, caption(Int) }
     @FocusState var pfocus: PFocus?
@@ -207,7 +214,6 @@ struct PlayerView: View {
                     .position(x: corner?.midX ?? geo.size.width / 2,
                               y: corner?.midY ?? geo.size.height / 2)
                     .animation(.easeOut(duration: 0.22), value: corner)
-                #if os(iOS)
                 // the native engine's picture sits over the (empty) AVPlayer layer while it plays
                 if let eng = nativeEngine, eng.ready {
                     NativeSurface(engine: eng)
@@ -216,7 +222,6 @@ struct PlayerView: View {
                         .opacity(nativeOn ? 1 : 0)
                         .allowsHitTesting(false)
                 }
-                #endif
             }
             .ignoresSafeArea()
             // tap on the picture = show/hide the controls (buttons above keep their own taps).
@@ -225,6 +230,7 @@ struct PlayerView: View {
             pictureCatcher
             #if os(tvOS)
             if !firstFrame && !failed { tvLoading }
+            else if seeking && !failed, nativeOn { ProgressView().tint(.white).scaleEffect(1.6).allowsHitTesting(false) }
             else if seeking && !failed, let hf = heldFrame { seekHold(hf) }
             if placeholder { placeholderBanner }
             tvOverlay
@@ -234,6 +240,7 @@ struct PlayerView: View {
             if showStillWatching { tvStillWatching }
             #elseif os(macOS)
             if !firstFrame && !failed { loadingScreen }
+            else if seeking && !failed, nativeOn { ProgressView().tint(.white).scaleEffect(1.2).allowsHitTesting(false) }
             else if seeking && !failed, let hf = heldFrame { seekHold(hf) }
             if placeholder { placeholderBanner }
             deskOverlay
@@ -286,7 +293,13 @@ struct PlayerView: View {
         #if os(macOS)
         .background { deskKeys }
         .onContinuousHover { phase in
-            if case .active = phase { if !controlsVisible { controlsVisible = true }; scheduleHide() }
+            // only a pointer that really MOVED: the controls fading out under a still one counted as a
+            // move, and brought them (and the pointer) straight back (Dec 29)
+            if case .active(let at) = phase, abs(at.x - lastHover.x) + abs(at.y - lastHover.y) > 1 {
+                lastHover = at
+                if !controlsVisible { controlsVisible = true }
+                scheduleHide()
+            }
         }
         #endif
         .onAppear { PlayerView.openCount += 1; Task { await start() } }
@@ -522,7 +535,7 @@ struct PlayerView: View {
             }
             .animation(.easeOut(duration: 0.25), value: skipKey)
             .padding(.horizontal, 20)
-            .padding(.bottom, controlsVisible ? 8 : 40)
+            .padding(.bottom, (controlsVisible ? 8 : 24) + (showNextUp ? 104 : 0))   // above the Up Next card
             if controlsVisible { transportBar.transition(.opacity) }
         }
         }
@@ -798,7 +811,7 @@ struct PlayerView: View {
                                scrubbing = true; scrubMs = Double(posMs); hideTask?.cancel()
                            } else {
                                scrubbing = false; epTouched = true
-                               seek(ms: Int(scrubMs)); scheduleHide()
+                               seek(ms: Int(scrubMs), rough: true); scheduleHide()
                            }
                        })
                     .tint(Theme.accent)
@@ -922,7 +935,7 @@ struct PlayerView: View {
         Color.clear.contentShape(Rectangle())
             .ignoresSafeArea()
             .onTapGesture {
-                if speedMenu || showSubPanel || showStats { speedMenu = false; showSubPanel = false; showStats = false }
+                if speedMenu || showSubPanel || showStats || audioMenu { speedMenu = false; showSubPanel = false; showStats = false; audioMenu = false }
                 else { togglePlay() }
                 controlsVisible = true; scheduleHide()
             }
@@ -966,7 +979,7 @@ struct PlayerView: View {
         shuttleTimer?.invalidate(); shuttleTimer = nil
         guard shuttleLevel != 0 else { return }
         shuttleLevel = 0
-        if resume { seek(ms: posMs); engPlay(); playing = true; scheduleHide() }
+        if resume { seek(ms: posMs, rough: true); engPlay(); playing = true; scheduleHide() }
     }
 
     func remoteSeek(_ dir: Int) {
@@ -989,10 +1002,16 @@ struct PlayerView: View {
         // while the shuttle is scanning, ANY play/pause = "play from where I am" (AJ Oct 11)
         if shuttleLevel != 0 { shuttleStop(resume: true); return }
         if engPaused {
-            engPlay()              // AVPlayer resumes at defaultRate, so the chosen speed sticks
+            let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
+            pausedAt = nil
+            // a converted stream is let go by the server after a while: carry on from this exact spot on a
+            // fresh one instead of running out of picture a minute later, with the subtitles off (Dec 29)
+            if remuxed, !nativeOn, !request.offline, !placeholder, !notice, away > 75 { playRemux(fromMs: posMs) }
+            else { engPlay() }     // AVPlayer resumes at defaultRate, so the chosen speed sticks
             playing = true
         } else {
             engPause()
+            pausedAt = Date()
             playing = false
         }
         scheduleHide()
@@ -1024,6 +1043,9 @@ struct PlayerView: View {
             guard !Task.isCancelled else { return }
             if playing && !scrubbing && !showSubPanel && !showEpisodes && !speedMenu && !audioMenu {
                 controlsVisible = false
+                #if os(macOS)
+                NSCursor.setHiddenUntilMouseMoves(true)
+                #endif
                 #if os(tvOS)
                 if pfocus != .skip && pfocus != .skipDismiss { pfocus = .picture }
                 #endif
@@ -1140,19 +1162,30 @@ struct PlayerView: View {
         else { acDismissed = true }
     }
 
-    /// Next-Up card (Android showNextUpCard): thumbnail (blurred if unwatched + pref), title,
+    /// The Next-Up picture: the episode's own; the show's art when it has none, when it won't load, or when
+    /// unwatched pictures are hidden (a sharp picture that gives nothing away, instead of a blur).
+    func nextPicture(_ ep: Episode, _ empty: Color) -> some View {
+        let hide = !session.isWatched(ep.id) && session.pref("blurUnwatched", false)
+        let art = [request.meta.background, titleBackdrop, request.meta.poster].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        let own = hide ? "" : (ep.thumb ?? "")
+        return AsyncImage(url: URL(string: own.isEmpty ? art : own)) { ph in
+            if let img = ph.image { img.resizable().aspectRatio(contentMode: .fill) }
+            else if ph.error != nil, !own.isEmpty, !art.isEmpty {
+                AsyncImage(url: URL(string: art)) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { empty }
+            } else { empty }
+        }
+    }
+
+    /// Next-Up card (Android showNextUpCard): picture, title,
     /// Play / Dismiss. Shown by time-remaining OR crossed credits point; never interrupts.
     func nextUpCard(_ ep: Episode) -> some View {
-        let blur = !session.isWatched(ep.id) && session.pref("blurUnwatched", false)
-        return VStack {
+        VStack {
             Spacer()
             HStack {
                 Spacer()
                 HStack(spacing: 12) {
-                    AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Theme.card }
-                    .frame(width: 120, height: 68).blur(radius: blur ? 8 : 0).clipped()
+                    nextPicture(ep, Theme.card)
+                    .frame(width: 120, height: 68).clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Next up").font(.caption).foregroundStyle(.secondary)
@@ -1387,7 +1420,7 @@ struct PlayerView: View {
     /// carry no logo; Android always shows the graphic title).
     func fetchMetaExtras() async {
         guard !isLive, !placeholder, !request.offline else { return }
-        if (request.meta.logo ?? "").isEmpty || (request.season != nil && request.episodes.isEmpty) {
+        if (request.meta.logo ?? "").isEmpty || (request.meta.background ?? "").isEmpty || (request.season != nil && request.episodes.isEmpty) {
             let m = await Catalog.fullMeta(session: session, type: request.season != nil ? "series" : "movie",
                                            id: request.meta.id)
             if titleLogo == nil, let lg = m["logo"] as? String, !lg.isEmpty { titleLogo = lg }
@@ -1520,6 +1553,9 @@ struct PlayerView: View {
 
     func tick(_ ms: Int) {
         if shuttleLevel != 0 { return }   // the scan owns posMs — don't let the clock fight it
+        // a jump still on its way: the player reports the OLD spot until it lands, and a second quick tap
+        // on +10 used to start from there
+        let ms = !nativeOn && pendingSeeks > 0 ? posMs : ms
         // a seek requested while the item was loading — apply it now that frames flow
         if !nativeOn, pendingSeekMs >= 0, !remuxed, let it = player.currentItem, it.status == .readyToPlay {
             let t = pendingSeekMs; pendingSeekMs = -1
@@ -1563,8 +1599,16 @@ struct PlayerView: View {
             // just the first-picture latch and a spinner while it waits on data
             if !firstFrame, engRunning { firstFrame = true; seeking = false; scheduleHide() }
             if firstFrame {
-                if engWaiting { bufferTicks += 1; if bufferTicks >= 3 { seeking = true } }
-                else { bufferTicks = 0; seeking = false }
+                if engWaiting {
+                    bufferTicks += 1
+                    if bufferTicks >= 3 { seeking = true }
+                    // 15 seconds with nothing arriving = that connection is gone: open it again right here
+                    if bufferTicks >= 60, cutReopens < 2, !request.offline, !placeholder, !notice {
+                        cutReopens += 1; goodTicks = 0
+                        openNative(fromMs: posMs)
+                        return
+                    }
+                } else { bufferTicks = 0; seeking = false }
             }
         } else {
         if !firstFrame, player.rate > 0, ms > 0 { firstFrame = true; seeking = false; scheduleHide() }
@@ -1581,6 +1625,9 @@ struct PlayerView: View {
             if bufferTicks >= 3 && !seeking { seeking = true }
         } else { bufferTicks = 0 }
         }
+        // a minute of clean play and the retries start over: they were counted for the whole episode, so a
+        // third hiccup two hours in ended it
+        if cutReopens > 0 { if engRunning { goodTicks += 1; if goodTicks >= 240 { cutReopens = 0; goodTicks = 0 } } }
         let cueMs = ms - subOffsetMs
         // never draw episode-timed cues over the waiting/notice clip (AJ Dec 7 "why do i
         // see subtitles playing but it says caching") — gating the draw beats clearing
@@ -1644,15 +1691,13 @@ struct PlayerView: View {
         // "minutes early". No signal at all = 10s before file end (was effectively 90s).
         // Watched-marking (finishPointMs with its 90s default) is untouched. The 60s
         // floor scales down so sub-90s episodes (Bluey Minisodes) can still show the card.
-        let lastCue = subCues.map(\.to).max() ?? 0
-        let subsLead = lastCue > 0 ? durMs - lastCue - 2000 : -1
         // +10s: pop BEFORE the content ends (AJ Oct 16 "10 seconds before the episode is
         // over" — the learned next-click median is measured after people sat through some
         // credits, so the signal alone runs late). No signal = 60s before file end.
-        let haveSignal = (15_000...300_000).contains(subsLead)
-            || windows.creditsAt > 0
-            || (windows.credits > 0 && windows.credits < durMs)
-        let cardLead = min(haveSignal ? max(durMs - finishPointMs(durMs), 0) + 10_000 : 60_000, 180_000)
+        // The lead itself, NOT the watched mark (Dec 29): that one is capped at 92% of the episode, so on an
+        // hour-long show the card came up minutes before Android's.
+        let lead = creditsLead(durMs)
+        let cardLead = min(lead.map { max($0, 0) + 10_000 } ?? 60_000, 180_000)
         if !showNextUp && !nextUpDismissed && remain > 0 && remain <= cardLead && posMs > min(60_000, durMs / 2) {
             withAnimation { showNextUp = true }
         }
@@ -1782,22 +1827,28 @@ struct PlayerView: View {
         session.setPstate(ps, push: push)
     }
 
+    /// How long before the file's end the credits start, best sign first (Android currentLeadMs); nil = no sign.
+    func creditsLead(_ dur: Int) -> Int? {
+        // a named end-credits chapter in the served file = EXACT content end (Oct 16). One earlier than 85%
+        // of the runtime is a wrong guess, not credits (Android Oct 22)
+        let exact = windows.creditsAt < dur && windows.creditsAt >= dur * 85 / 100 ? dur - windows.creditsAt : -1
+        if windows.creditsAt > 0, (10_000...600_000).contains(exact) { return exact }
+        // the last spoken line, once the whole subtitle file is here (a half-arrived one ends anywhere)
+        let lastCue = subsDone ? (subCues.map(\.to).max() ?? 0) : 0
+        let subsLead = lastCue > 0 ? dur - lastCue - 2000 : -1
+        if (15_000...300_000).contains(subsLead) { return subsLead }
+        // server `credits` is a LEAD (ms remaining at the family's next-clicks), not an
+        // absolute position — treating it as one pushed the card to the 80% floor = a flat
+        // 3-min-early pop whenever learned credits existed (Oct 16, Android parity)
+        if windows.credits > 0 { return min(max(windows.credits + 5_000, 20_000), 240_000) }
+        return nil
+    }
+
     /// Position where the episode is "basically over" (credits rolling): last subtitle cue
     /// + 2s when plausible (15s–5min lead) → learned credits from /player/resume → 90s
     /// default, floored at 80% of the runtime (Android finishPointMs/currentLeadMs).
     func finishPointMs(_ dur: Int) -> Int {
-        let lastCue = subCues.map(\.to).max() ?? 0
-        let subsLead = lastCue > 0 ? dur - lastCue - 2000 : -1
-        let exactLead = windows.creditsAt > 0 && windows.creditsAt < dur ? dur - windows.creditsAt : -1
-        let lead: Int
-        // a named end-credits chapter in the served file = EXACT content end (Oct 16)
-        if (10_000...600_000).contains(exactLead) { lead = exactLead }
-        else if (15_000...300_000).contains(subsLead) { lead = subsLead }
-        // server `credits` is a LEAD (ms remaining at the family's next-clicks), not an
-        // absolute position — treating it as one pushed the card to the 80% floor = a flat
-        // 3-min-early pop whenever learned credits existed (Oct 16, Android parity)
-        else if windows.credits > 0 { lead = min(max(windows.credits + 5_000, 20_000), 240_000) }
-        else { lead = 90_000 }
+        let lead = creditsLead(dur) ?? 90_000
         // CAP (AJ Sep 28, parity w/ TV 2.0.123): finished by 90% (movies) / 92% (shows) so a
         // long-credits movie marks watched + leaves Continue Watching without sitting through credits.
         let cap = dur * (request.season != nil ? 92 : 90) / 100
@@ -1919,14 +1970,18 @@ struct PlayerView: View {
         }
     }
 
-    func seek(ms: Int) {
+    /// rough = dragging the bar or a big jump: land on the nearest picture that shows at once. A tap on ±10 or
+    /// a Skip button lands exactly.
+    func seek(ms: Int, rough: Bool = false) {
         let target = max(0, ms)
         if let n = native {
             // the original file: a seek is one range request, wherever it lands
             posMs = target
-            n.seek(ms: target)
+            n.seek(ms: target, rough: rough)
             return
         }
+        // asking for the exact frame makes AVPlayer decode its way there; half a second either way is instant
+        let tol = CMTime(seconds: rough ? 3 : 0.4, preferredTimescale: 1000)
         if remuxed {
             // inside what ffmpeg has ALREADY transcoded → instant in-playlist seek; only a
             // jump beyond the live edge reopens the session at the target (web parity)
@@ -1938,7 +1993,7 @@ struct PlayerView: View {
                 seeking = true   // segment fetch can take a second+ — held frame, not black (AJ)
                 pendingSeeks += 1
                 player.seek(to: CMTime(seconds: Double(local) / 1000, preferredTimescale: 1000),
-                            toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                            toleranceBefore: tol, toleranceAfter: tol) { _ in
                     Task { @MainActor in pendingSeeks = max(0, pendingSeeks - 1) }
                 }
                 posMs = target
@@ -1957,7 +2012,7 @@ struct PlayerView: View {
         posMs = target
         pendingSeeks += 1
         player.seek(to: CMTime(seconds: Double(target) / 1000, preferredTimescale: 1000),
-                    toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                    toleranceBefore: tol, toleranceAfter: tol) { _ in
             Task { @MainActor in pendingSeeks = max(0, pendingSeeks - 1) }
         }
     }
@@ -2058,11 +2113,11 @@ struct PlayerView: View {
         subIndex = i
         guard i >= 0, i < subTracks.count else {
             native?.selectSub(nil)
-            subCues = []; currentCue = ""; flashLabel("Subtitles off"); return
+            subCues = []; subsDone = false; currentCue = ""; flashLabel("Subtitles off"); return
         }
         let t = subTracks[i]
         flashLabel("Subtitles: \(t["lang"] as? String ?? t["name"] as? String ?? "on")")
-        subxTask?.cancel(); subxTask = nil
+        subxTask?.cancel(); subxTask = nil; subsDone = false
         // a track inside the file, drawn by the native engine itself (text or picture subs)
         if let sid = t["nsid"] as? Int {
             subCues = []; currentCue = ""
@@ -2085,7 +2140,7 @@ struct PlayerView: View {
                     ?? String(data: data, encoding: .windowsCP1252)
                     ?? String(data: data, encoding: .isoLatin1)
                     ?? String(data: data, encoding: .utf16) else { return }
-            if subIndex == i { subCues = SubCue.parse(text) }
+            if subIndex == i { subCues = SubCue.parse(text); subsDone = true }
         }
     }
 
@@ -2097,11 +2152,12 @@ struct PlayerView: View {
               let url = URL(string: API.serviceBase + "/webplay/subx?u=\(API.b64url(playURL.absoluteString))&i=\(index)&t=\(fromMs / 1000)")
         else { return }
         subxFrom = fromMs
+        subxTask?.cancel(); subsDone = false
         subxTask = Task {
             var req = URLRequest(url: url); req.timeoutInterval = 600
             guard let res = try? await URLSession.shared.bytes(for: req) else { return }
             let bytes = res.0
-            var block: [String] = []
+            var block: [String] = [], whole = false
             do {
                 for try await line in bytes.lines {
                     if Task.isCancelled { return }
@@ -2111,9 +2167,11 @@ struct PlayerView: View {
                         if !cues.isEmpty { await MainActor.run { if subIndex == track { subCues += cues } } }
                     } else { block.append(line) }
                 }
+                whole = true
             } catch { }
             let tail = SubCue.parse(block.joined(separator: "\n"))
             if !tail.isEmpty { await MainActor.run { if subIndex == track { subCues += tail } } }
+            if whole, !Task.isCancelled { await MainActor.run { if subIndex == track { subsDone = true } } }
         }
     }
 
@@ -2407,7 +2465,7 @@ struct PlayerView: View {
     /// Swap the loaded episode without opening a new player screen (Android = same activity,
     /// new media). Tears the current session down, resets per-episode state, reopens.
     func reloadInPlace(_ r: PlayRequest) async {
-        epOpenedAt = Date(); cutReopens = 0
+        epOpenedAt = Date(); cutReopens = 0; lastCutMs = -1; goodTicks = 0; pausedAt = nil
         // save where we were leaving before we drop the old item — never a message clip's clock
         if !isLive && !placeholder && !notice && !finishedHandled && durMs > 0 {
             savePos(posMs, durMs, push: true)
@@ -2424,7 +2482,7 @@ struct PlayerView: View {
         firstFrame = false; failed = false; remuxed = false; remuxBaseMs = 0; pendingSeeks = 0
         heldFrame = nil; holdOut = nil
         posMs = 0; durMs = 0; probedDurMs = 0; pendingSeekMs = -1
-        subCues = []; currentCue = ""; subTracks = []; subIndex = -1
+        subCues = []; subsDone = false; currentCue = ""; subTracks = []; subIndex = -1
         nextEp = nil; nextReq = nil; showNextUp = false; nextUpDismissed = false
         noticePoll?.cancel(); noticePoll = nil
         notice = false; noticeConfirmed = false; noticeCleared = false
@@ -2432,6 +2490,14 @@ struct PlayerView: View {
         finishedHandled = false; startStamped = false; controlsVisible = true
         windows = PlayerWindows()
         await start()
+    }
+
+    /// Did the picture stop short of the real end? Minutes left = yes. 20 seconds to 3 minutes left = yes the
+    /// first time; stopping at that same spot again means the file really is that short.
+    func brokeOff(_ pos: Int, _ dur: Int) -> Bool {
+        let left = dur - pos
+        if left > 180_000 { return true }
+        return left > 20_000 && cutReopens < 2 && (lastCutMs < 0 || pos > lastCutMs + 3000)
     }
 
     func onEnded() {
@@ -2459,8 +2525,8 @@ struct PlayerView: View {
         if remuxed, !isLive, !request.offline, probedDurMs > 0 {
             let pos = max(remuxBaseMs + Self.safeMs(player.currentTime().seconds), posMs)
             let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
-            if probedDurMs - pos > 180_000 && !pastCredits {
-                if cutReopens < 2 { cutReopens += 1; playRemux(fromMs: pos) } else { failed = true }
+            if !pastCredits, brokeOff(pos, probedDurMs) {
+                if cutReopens < 2 { cutReopens += 1; goodTicks = 0; lastCutMs = pos; playRemux(fromMs: pos) } else { failed = true }
                 return
             }
         }
@@ -2472,8 +2538,8 @@ struct PlayerView: View {
             let d = n.snapshot().durMs
             let pos = max(n.snapshot().posMs, posMs)
             let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
-            if d > 0, d - pos > 180_000, !pastCredits {
-                if cutReopens < 2 { cutReopens += 1; openNative(fromMs: pos) }
+            if d > 0, !pastCredits, brokeOff(pos, d) {
+                if cutReopens < 2 { cutReopens += 1; goodTicks = 0; lastCutMs = pos; openNative(fromMs: pos) }
                 else { nativeDidFail("stream ended early") }
                 return
             }

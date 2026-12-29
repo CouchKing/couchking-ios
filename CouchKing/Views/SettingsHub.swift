@@ -538,6 +538,14 @@ struct HubPlayer: View {
                 let i = steps.firstIndex(of: seek) ?? 1
                 session.setPref("seekStep", steps[(i + 1) % steps.count])
             }
+            // plays the original file instead of asking the server to convert it; off = the old way
+            if NativeEngine.available {
+                let eng: Bool = session.pref("nativePlayer", true)
+                HubToggle(label: "New player engine", on: eng) {
+                    session.setPref("nativePlayer", $0)
+                    if $0 { NativeEngine.resetTrip() }
+                }
+            }
         }
     }
 

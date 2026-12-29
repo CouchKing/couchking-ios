@@ -16,7 +16,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: "9DQ4PK94U6"
     SWIFT_VERSION: "5.9"
-# Native player engine (iPhone / iPad only): libmpv + FFmpeg, prebuilt. `MPVKit` is the LGPL
+# Native player engine (iPhone / iPad / Apple TV / Mac): libmpv + FFmpeg, prebuilt. `MPVKit` is the LGPL
 # product — never switch to `MPVKit-GPL`. Pinned exactly: each release swaps the mpv / FFmpeg
 # underneath, so a version bump is a deliberate, tested change.
 packages:
@@ -101,6 +101,9 @@ targets:
     sources:
       - path: CouchKing
         excludes: ["Info.plist"]   # the iOS target's generated plist lives in CouchKing/
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
     info:
       path: Platforms/tvOS/Info.plist
       properties:
@@ -121,6 +124,9 @@ targets:
     sources:
       - path: CouchKing
         excludes: ["Info.plist"]   # the iOS target's generated plist lives in CouchKing/
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
     info:
       path: Platforms/macOS/Info.plist
       properties:

@@ -417,6 +417,7 @@ final class Session: ObservableObject {
         return true
     }
 
+    static var pushNo = 0
     /// save: false = apply() already saved it (or nothing changed).
     func push(save: Bool = true) {
         if save { persist() }
@@ -427,17 +428,29 @@ final class Session: ObservableObject {
         // states[pid] slot — so a racing switch can't pair one profile's content with another's
         // id (Android Store.kt had that window; its switchProfile/exportState are @Synchronized
         // for the same reason). Keep the capture before any await.
+        Session.pushNo += 1
+        let no = Session.pushNo
         var out = state
         out["v"] = 2
         out["activeProfile"] = currentProfile   // per-profile settings guard (server 2.0.93+)
         let body: [String: Any] = ["email": email, "token": token, "appVer": Self.appVer, "state": out]
-        Task { _ = try? await API.postJSON("/tvapp/state", body: body) }
+        let sent = pstate()["prefs"] as? [String: Any] ?? [:], pid = currentProfile
+        Task { @MainActor in
+            for wait in [0, 5, 20, 60] {   // a save that didn't get through is tried again (a newer one replaces it)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard Session.pushNo == no else { return }
+                if let (r, code) = try? await API.postStatus("/tvapp/state", body: body), code == 200, r["ok"] as? Bool == true {
+                    prefsSaved(sent, profile: pid)
+                    return
+                }
+            }
+        }
     }
 
     /// Merge a remote/stashed blob into local state (union — nothing ever lost; offline
     /// changes since the last push survive) and re-derive profiles/addons from the result.
     private func apply(_ st: [String: Any]) {
-        let merged = StateMerge.merge(local: state, remote: st)
+        let merged = keepUnsent(StateMerge.merge(local: state, remote: st))
         // most syncs bring nothing new: leave the screen (and the saved copy) alone then
         if !state.isEmpty, NSDictionary(dictionary: merged).isEqual(to: state),
            currentProfile.isEmpty || profiles.contains(where: { $0.id == currentProfile }) { return }
@@ -803,8 +816,40 @@ extension Session {
         var ps = pstate()
         var prefs = ps["prefs"] as? [String: Any] ?? [:]
         prefs[key] = value
+        // the other apps only take a colour that is newer than their own: say when it was picked
+        if key == "accentColor" || key == "accentName" {
+            prefs["accentTs"] = Int(Date().timeIntervalSince1970 * 1000)
+            markUnsent("accentTs")
+        }
+        markUnsent(key)
         ps["prefs"] = prefs
         setPstate(ps)
+    }
+    // A SETTING YOU JUST CHANGED STAYS CHANGED (Android rule, Dec 29): until the account has it, a sync that
+    // reads the account's older copy must not flip it back. Kept per profile, and through a restart.
+    private var unsentKey: String { "prefsUnsent:" + currentProfile }
+    private var unsent: [String] { UserDefaults.standard.stringArray(forKey: unsentKey) ?? [] }
+    private func markUnsent(_ k: String) {
+        guard signedIn, !currentProfile.isEmpty else { return }
+        UserDefaults.standard.set(Array(Set(unsent + [k])), forKey: unsentKey)
+    }
+    /// The account's copy with this device's not-yet-saved settings put back on top.
+    func keepUnsent(_ merged: [String: Any]) -> [String: Any] {
+        let keys = unsent
+        guard !keys.isEmpty, !currentProfile.isEmpty, let mine = pstate()["prefs"] as? [String: Any],
+              var states = merged["states"] as? [String: Any], var ps = states[currentProfile] as? [String: Any] else { return merged }
+        var prefs = ps["prefs"] as? [String: Any] ?? [:]
+        for k in keys { if let v = mine[k] { prefs[k] = v } }
+        ps["prefs"] = prefs; states[currentProfile] = ps
+        var out = merged; out["states"] = states
+        return out
+    }
+    /// The account took this save: settings that haven't moved since are no longer waiting.
+    func prefsSaved(_ sent: [String: Any], profile: String) {
+        guard profile == currentProfile else { return }
+        let now = pstate()["prefs"] as? [String: Any] ?? [:]
+        let left = unsent.filter { k in !((sent[k] as? NSObject)?.isEqual(now[k]) ?? false) }
+        UserDefaults.standard.set(left, forKey: unsentKey)
     }
 
     /// Push the active profile's accent pref into Theme and repaint the tree (Android

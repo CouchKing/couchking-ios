@@ -9,8 +9,7 @@ import AppKit
 // centered row of #241F3DCC buttons each with a small muted label ABOVE it:
 // Back 10s · Play/Pause · Forward 10s · [Next] · Subtitles · Sub Size · Size · Speed · Info ·
 // Volume · Fullscreen. Mouse idle 3s (while playing) fades the UI over .25s. Click the video =
-// play/pause. Keys: Space, ←, →, Esc only. Skip pill bottom-left and Up Next card bottom-right
-// at 170px. No PiP / AirPlay / audio menu (the desktop has none).
+// play/pause. Keys: Space, ←, →, Esc only. Skip pill and Up Next card bottom-right. No PiP / AirPlay / audio menu (the desktop has none).
 extension PlayerView {
     var deskOverlay: some View {
         ZStack {
@@ -30,22 +29,25 @@ extension PlayerView {
                 }
                 .allowsHitTesting(false)
             }
-            // skip pill — left 2rem, bottom 170px
+            // skip + dismiss — bottom right like the TV app, above the icons, down in the corner once they fade
             if !placeholder, !notice, let st = skipState {
                 VStack { Spacer()
-                    HStack {
+                    HStack(spacing: 8) {
+                        Spacer()
                         DeskPill(text: deskSkipLabel(st.0)) {
                             epTouched = true
                             if st.0 == "Skip Recap" { recapHandled = true }
                             if st.0 == "Skip Intro" { introHandled = true }
                             seek(ms: st.1)
                         }
-                        Spacer()
+                        DeskPill(text: "Dismiss") { epTouched = true; dismissSkip(st.0) }
                     }
-                    .padding(.leading, 32).padding(.bottom, 170)
+                    .padding(.trailing, 24).padding(.bottom, deskCorner + (showNextUp ? 116 : 0))
                 }
+                .animation(.easeInOut(duration: 0.25), value: controlsVisible)
             }
             if speedMenu { deskSpeedMenu }
+            if audioMenu { deskAudioMenu }
             if showSubPanel { deskSubPanel }
             if showStats { deskInfoBox }
             if !flash.isEmpty || !toast.isEmpty {
@@ -60,11 +62,15 @@ extension PlayerView {
         }
     }
 
+    /// Where Skip and Up Next sit: just above the icons, or near the edge when those are hidden.
+    private var deskCorner: CGFloat { controlsVisible ? 150 : 28 }
+
     private var deskCueBottom: CGFloat {
+        let up: CGFloat = controlsVisible ? 150 : 0   // captions sit above the icons
         switch session.pref("subPos", 0) {
         case 2: return 1080 * 0.24
-        case 1: return 1080 * 0.16
-        default: return 1080 * 0.09
+        case 1: return max(up, 1080 * 0.16)
+        default: return max(up, 1080 * 0.09)
         }
     }
 
@@ -150,10 +156,13 @@ extension PlayerView {
                     deskCell("Speed") {
                         Button(rate == 1 ? "1×" : String(format: "%g×", rate)) { speedMenu.toggle(); showSubPanel = false }
                     }
+                    if nativeOn && nativeAudio.count > 1 {
+                        deskCell("Audio") { Button("♫") { audioMenu.toggle(); speedMenu = false; showSubPanel = false } }
+                    }
                     deskCell("Info") { Button("ⓘ") { showStats.toggle() }.buttonStyle(DeskPlayerButton(on: showStats)) }
                 }
                 deskCell("Volume") {
-                    Slider(value: Binding(get: { volume }, set: { volume = $0; player.volume = Float($0) }),
+                    Slider(value: Binding(get: { volume }, set: { volume = $0; player.volume = Float($0); nativeEngine?.setVolume($0) }),
                            in: 0...1, step: 0.05)
                         .frame(width: 110).tint(Desk.accent)
                 }
@@ -194,7 +203,7 @@ extension PlayerView {
                 }
                 .onEnded { _ in
                     scrubbing = false
-                    seek(ms: Int(scrubMs)); scheduleHide()
+                    seek(ms: Int(scrubMs), rough: true); scheduleHide()
                 })
         }
         .frame(height: 26)
@@ -237,6 +246,18 @@ extension PlayerView {
         }
     }
 
+    /// The file's own audio tracks (iPhone parity).
+    private var deskAudioMenu: some View {
+        VStack { Spacer()
+            DeskMenuCard(title: "Audio", width: 320) {
+                ForEach(nativeAudio) { t in
+                    DeskMenuItem(text: t.audioLabel, on: t.id == nativeAudioSelected) { pickNativeAudio(t); audioMenu = false; scheduleHide() }
+                }
+            }
+            .padding(.bottom, 150)
+        }
+    }
+
     /// `.wp-subpanel`: pinned to the right edge, 280px, stays open while picking.
     private var deskSubPanel: some View {
         HStack { Spacer()
@@ -271,30 +292,35 @@ extension PlayerView {
         .allowsHitTesting(false)
     }
 
-    /// `.wp-next` Up Next card — right 2rem, bottom 170px.
+    /// `.wp-next` Up Next card — the TV app's: small, picture on the left, bottom right.
     func deskNextUp(_ ep: Episode) -> some View {
         VStack { Spacer()
             HStack { Spacer()
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("UP NEXT").font(.system(size: 11.5, weight: .black)).tracking(1.2).foregroundStyle(Desk.muted)
-                    Text("\(request.meta.name) S\(ep.season) E\(ep.episode) • \(ep.name)")
-                        .font(.system(size: 16, weight: .heavy)).foregroundStyle(.white)
-                        .padding(.top, 4.8).padding(.bottom, 11.2)
+                HStack(spacing: 12) {
+                    nextPicture(ep, Desk.card2)
+                        .frame(width: 150, height: 84).clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 0) {
+                    Text("UP NEXT").font(.system(size: 11, weight: .black)).tracking(1.5).foregroundStyle(Desk.muted)
+                    Text("S\(ep.season) E\(ep.episode) • \(ep.name)")
+                        .font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                        .padding(.top, 3).padding(.bottom, 7)
                     HStack(spacing: 8) {
                         Button("▶ Play now") { playNextByHand(ep) }
                             .buttonStyle(DeskButton(kind: .primary, small: true))
                         Button("Dismiss") { epTouched = true; showNextUp = false; nextUpDismissed = true }
                             .buttonStyle(DeskButton(kind: .ghost, small: true))
                     }
+                    }
                 }
-                .padding(.horizontal, 19.2).padding(.vertical, 16)
-                .frame(maxWidth: 340, alignment: .leading)
-                .background(Desk.hex(0x16132A, 0xF0 / 255.0), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Desk.border, lineWidth: 1))
+                .padding(10)
+                .frame(maxWidth: 400, alignment: .leading)
+                .background(Desk.hex(0x1B1830, 0xE6 / 255.0), in: RoundedRectangle(cornerRadius: 14))
                 .shadow(color: .black.opacity(0.8), radius: 13, y: 6)
             }
-            .padding(.trailing, 32).padding(.bottom, 170)
+            .padding(.trailing, 24).padding(.bottom, deskCorner)
         }
+        .animation(.easeInOut(duration: 0.25), value: controlsVisible)
     }
 
     /// "Are you still watching?": the shared full-screen stage; Return = keep watching.
@@ -315,7 +341,7 @@ extension PlayerView {
             Button("") { epTouched = true; remoteSeek(1) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") {
                 // Esc peels one layer: an open panel first, then full screen, then the player
-                if showSubPanel || speedMenu || showStats { showSubPanel = false; speedMenu = false; showStats = false; scheduleHide() }
+                if showSubPanel || speedMenu || showStats || audioMenu { showSubPanel = false; speedMenu = false; showStats = false; audioMenu = false; scheduleHide() }
                 else if let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
                 else { close() }
             }

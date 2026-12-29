@@ -227,6 +227,7 @@ extension PlayerView {
     }
 
     private var bufferedMs: Int {
+        if let n = native { return n.bufferedMs() }
         guard let r = player.currentItem?.loadedTimeRanges.first?.timeRangeValue else { return 0 }
         return Int((r.start + r.duration).seconds * 1000)
     }
@@ -268,7 +269,7 @@ extension PlayerView {
         out.append(TVControl(id: "subs", caption: "Subtitles", icon: "captions.bubble") { showSubPanel = true; hideTask?.cancel() })
         out.append(TVControl(id: "subsize", caption: "Sub Size", icon: "textformat.size") { cycleTVSubSize() })
         out.append(TVControl(id: "size", caption: "Size", icon: "aspectratio") { cycleTVSize() })
-        if audioOpts.count > 1 {
+        if nativeOn ? nativeAudio.count > 1 : audioOpts.count > 1 {
             out.append(TVControl(id: "audio", caption: "Audio", icon: "waveform") { audioMenu = true; hideTask?.cancel() })
         }
         out.append(TVControl(id: "speed", caption: "Speed", icon: "speedometer") { speedMenu = true; hideTask?.cancel() })
@@ -329,7 +330,7 @@ extension PlayerView {
                 .buttonStyle(TVRingButton(radius: TV.dp(30), ring: TV.accent))
                 .focused($pfocus, equals: .skipDismiss)
             }
-            .padding(.trailing, TV.dp(24)).padding(.bottom, TV.dp(28))
+            .padding(.trailing, TV.dp(24)).padding(.bottom, TV.dp(showNextUp ? 144 : 28))   // above the Up Next card
         }
         .transition(.opacity.combined(with: .offset(y: TV.dp(12))))
     }
@@ -394,7 +395,9 @@ extension PlayerView {
         })
     }
     private var tvAudioSheet: some View {
-        TVPickSheet(title: "Audio", options: audioOpts.indices.map { i in
+        TVPickSheet(title: "Audio", options: nativeOn ? nativeAudio.map { t in
+            (t.audioLabel, t.id == nativeAudioSelected, { pickNativeAudio(t); audioMenu = false; showControls() })
+        } : audioOpts.indices.map { i in
             (audioOpts[i].displayName, player.currentItem?.currentMediaSelection.selectedMediaOption(in: audioGroup!) == audioOpts[i], {
                 userPickAudio(i, flash: false)
                 audioMenu = false; showControls()
@@ -417,13 +420,11 @@ extension PlayerView {
 
     // MARK: next-up card (bottom-end, slides in from the right, focus trap)
     func tvNextUp(_ ep: Episode) -> some View {
-        let blur = !session.isWatched(ep.id) && session.pref("blurUnwatched", false)
-        return VStack { Spacer()
+        VStack { Spacer()
             HStack { Spacer()
                 HStack(alignment: .top, spacing: TV.dp(10)) {
-                    AsyncImage(url: URL(string: ep.thumb ?? "")) { img in img.resizable().aspectRatio(contentMode: .fill) }
-                        placeholder: { TV.argb(0x22FFFFFF) }
-                        .frame(width: TV.dp(150), height: TV.dp(84)).blur(radius: blur ? 12 : 0).clipped()
+                    nextPicture(ep, TV.argb(0x22FFFFFF))
+                        .frame(width: TV.dp(150), height: TV.dp(84)).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: TV.dp(8)))
                     VStack(alignment: .leading, spacing: TV.dp(4)) {
                         Text("UP NEXT").font(.system(size: TV.sp(11), weight: .bold)).tracking(2.6).foregroundStyle(TV.rgb(0xB7B4C6))
@@ -625,7 +626,7 @@ struct TVEpisodeDrawer: View {
     }
     private func label(_ ep: Episode) -> String {
         let mark = (ep.id == currentId ? "▶ " : "")
-        return mark + String(format: "S%02dE%02d", ep.season, ep.episode) + "\n" + ep.name + (ep.unaired ? "\n(not aired)" : "")
+        return mark + "S\(ep.season) E\(ep.episode)\n" + ep.name + (ep.unaired ? "\n(not aired)" : "")
     }
 }
 
