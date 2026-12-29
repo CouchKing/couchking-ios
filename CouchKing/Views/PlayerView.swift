@@ -1902,7 +1902,8 @@ struct PlayerView: View {
             var list = allEpisodes
             if list.isEmpty { list = (MetaCache.shared.cached(request.meta.id) ?? []).compactMap(Episode.init) }
             if !list.isEmpty {
-                let eps = list.filter { $0.season > 0 && !$0.unaired }.map { ($0.season, $0.episode) }
+                // more of this season still to come = not finished: no eye, stays in Continue Watching (AJ Dec 29)
+                let eps = list.filter { $0.season > 0 && (!$0.unaired || $0.season == request.season) }.map { ($0.season, $0.episode) }
                     .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
                 let cs = request.season ?? 0, ce = request.episode ?? 0
                 if eps.last.map({ $0.0 == cs && $0.1 == ce }) == true {
