@@ -1,0 +1,13 @@
+tap "Search"
+wait 2
+shot search
+tree
+type "breking bad"
+wait 4
+shot s-miss
+tree
+type ""
+type "the dark knight"
+wait 4
+shot s-dk
+tree

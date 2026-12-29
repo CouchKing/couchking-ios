@@ -1,0 +1,19 @@
+hover "🧭"
+wait 1
+shot hover-side
+tap "🧭"
+wait 4
+shot discover
+tree
+tap "📚"
+wait 3
+shot library
+tree
+tap "⚙️"
+wait 2
+shot settings
+tree
+tap "🔍"
+wait 2
+shot search
+tree
