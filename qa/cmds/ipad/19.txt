@@ -1,0 +1,4 @@
+xy 850 256
+wait 3
+shot look
+tree
