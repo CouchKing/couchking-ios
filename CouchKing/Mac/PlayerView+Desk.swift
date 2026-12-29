@@ -108,7 +108,7 @@ extension PlayerView {
             if !isLive && !placeholder && !notice && durMs > 0 {
                 deskScrubber.padding(.bottom, 6.4)
                 HStack {
-                    Text(clock(posMs)); Spacer(); Text(durMs > 0 ? clock(durMs) : "–:––")
+                    Text(clock(deskShownMs)); Spacer(); Text(durMs > 0 ? clock(durMs) : "–:––")
                 }
                 .font(.system(size: 13.6, weight: .bold)).foregroundStyle(Desk.text2)
                 .padding(.bottom, 8)
@@ -173,27 +173,33 @@ extension PlayerView {
         }
     }
 
-    /// `.wp-bar` 6px #FFFFFF3A pill, accent fill, 14px white knob; click to seek (no drag).
+    /// `.wp-bar` 6px #FFFFFF3A pill, accent fill, 14px white knob; click or drag. While dragging only the
+    /// knob and the time move; the jump happens once, on release (iPhone parity).
     private var deskScrubber: some View {
         GeometryReader { g in
-            let frac = CGFloat(Double(posMs) / Double(max(durMs, 1)))
+            let frac = CGFloat(min(1, max(0, Double(deskShownMs) / Double(max(durMs, 1)))))
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0x3A / 255.0)).frame(height: 6)
                 Capsule().fill(Desk.accent).frame(width: max(0, g.size.width * frac), height: 6)
-                Circle().fill(.white).frame(width: 14, height: 14)
+                Circle().fill(.white).frame(width: scrubbing ? 18 : 14, height: scrubbing ? 18 : 14)
                     .shadow(color: .black.opacity(0.67), radius: 3)
-                    .offset(x: max(0, g.size.width * frac - 7))
+                    .offset(x: max(0, g.size.width * frac - (scrubbing ? 9 : 7)))
             }
-            .frame(height: 14)
+            .frame(height: 26)               // easier to grab than the thin line itself
             .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { p in
-                epTouched = true
-                seek(ms: Int(Double(p.x / max(1, g.size.width)) * Double(durMs)))
-                scheduleHide()
-            }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { d in
+                    if !scrubbing { scrubbing = true; epTouched = true; hideTask?.cancel() }
+                    scrubMs = Double(min(1, max(0, d.location.x / max(1, g.size.width)))) * Double(durMs)
+                }
+                .onEnded { _ in
+                    scrubbing = false
+                    seek(ms: Int(scrubMs)); scheduleHide()
+                })
         }
-        .frame(height: 14)
+        .frame(height: 26)
     }
+    private var deskShownMs: Int { scrubbing ? Int(scrubMs) : posMs }
 
     /// Sub Size cycles Small → Normal → Large → Huge (label flashes 1200ms).
     private func cycleSubSize() {
@@ -239,6 +245,14 @@ extension PlayerView {
                 ForEach(subTracks.indices, id: \.self) { i in
                     let t = subTracks[i]
                     DeskMenuItem(text: t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
+                }
+                Text("LOOK").font(.system(size: 11.5, weight: .heavy)).tracking(0.9).foregroundStyle(Desk.muted)
+                    .padding(.horizontal, 14.4).padding(.top, 10)
+                DeskMenuItem(text: "Background", on: session.pref("subBg", false)) { session.setPref("subBg", !session.pref("subBg", false)) }
+                DeskMenuItem(text: "Outline", on: session.pref("subOutline", true)) { session.setPref("subOutline", !session.pref("subOutline", true)) }
+                let pos = session.pref("subPos", 0)
+                DeskMenuItem(text: "Position: " + (pos == 2 ? "High" : pos == 1 ? "Raised" : "Normal"), on: false) {
+                    session.setPref("subPos", (pos + 1) % 3)
                 }
             }
         }

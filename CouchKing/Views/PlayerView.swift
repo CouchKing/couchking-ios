@@ -173,7 +173,7 @@ struct PlayerView: View {
     @State var selfTestTicks = 0
     @State var selfTestStep = 0
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
-    enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide }
+    enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide, caption(Int) }
     @FocusState var pfocus: PFocus?
 
     var isLive: Bool { request.meta.type == "tv" }
@@ -297,13 +297,8 @@ struct PlayerView: View {
         .alert("Too many devices", isPresented: $vodKicked) {
             Button("OK") { close() }
         } message: { Text("Too many devices are streaming on this account.\nStop one, then press play again.") }
-        #if os(tvOS) || os(macOS)
-        .sheet(isPresented: $showSubPanel) {
-            SubtitlePanel(tracks: subTracks, index: $subIndex, onPick: { i in
-                userPickSub(i)
-            })
-        }
-        #endif
+        // subtitles: Mac and Apple TV draw their own panel in the overlay. A second one used to open as a
+        // sheet on top of it (Dec 28).
         #if os(macOS)
         // ⊞ Multiview from the live player (iPhone parity): the desktop's 4-up grid as a large
         // sheet over the paused channel; closing it carries on with what was playing

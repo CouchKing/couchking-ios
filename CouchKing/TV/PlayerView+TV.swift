@@ -365,9 +365,11 @@ extension PlayerView {
                 ScrollView {
                     VStack(alignment: .leading, spacing: TV.dp(2)) {
                         tvCaptionRow("Off", on: subIndex < 0) { userPickSub(-1, global: false) }
+                            .focused($pfocus, equals: .caption(-1))
                         ForEach(subTracks.indices, id: \.self) { i in
                             let t = subTracks[i]
                             tvCaptionRow(t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
+                                .focused($pfocus, equals: .caption(i))
                         }
                     }
                 }
@@ -378,6 +380,7 @@ extension PlayerView {
             .focusSection()
         }
         .ignoresSafeArea()
+        .onAppear { pfocus = .caption(max(-1, subIndex)) }   // the remote starts on the one that's on
     }
 
     private func tvCaptionRow(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
