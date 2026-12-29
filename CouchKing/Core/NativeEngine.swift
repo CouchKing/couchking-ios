@@ -81,12 +81,16 @@ final class CKMetalLayer: CAMetalLayer {
         set { if Int(newValue.width) > 1 && Int(newValue.height) > 1 { super.drawableSize = newValue } }
     }
     #if !os(tvOS)
+    private func applyEDR(_ on: Bool) { super.wantsExtendedDynamicRangeContent = on }
     // the render thread flips this; the screen only honours it from the main thread
     override var wantsExtendedDynamicRangeContent: Bool {
         get { super.wantsExtendedDynamicRangeContent }
         set {
             if Thread.isMainThread { super.wantsExtendedDynamicRangeContent = newValue }
-            else { DispatchQueue.main.sync { super.wantsExtendedDynamicRangeContent = newValue } }
+            else {
+                // never wait here: the main thread may itself be waiting on the engine (both stuck for good)
+                DispatchQueue.main.async { [weak self] in self?.applyEDR(newValue) }
+            }
         }
     }
     #endif
@@ -281,6 +285,13 @@ final class NativeEngine {
             ("input-media-keys", "no"),           // the player answers those itself
         ]
         for (k, v) in opts { mpv_set_option_string(h, k, v) }
+        // build-machine test only: extra engine options, "name=value;name=value"
+        if NativeEngine.selfTestURL != nil, let x = ProcessInfo.processInfo.environment["CK_MPV_OPTS"] {
+            for o in x.split(separator: ";") {
+                let kv = o.split(separator: "=", maxSplits: 1).map(String.init)
+                if kv.count == 2 { mpv_set_option_string(h, kv[0], kv[1]) }
+            }
+        }
         mpv_request_log_messages(h, "no")
         guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return }
         mpv = h

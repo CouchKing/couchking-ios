@@ -1,0 +1,48 @@
+name: mac-check
+# Player test on a Mac only: no signing, no upload. Runs several setups in one turn, because a Mac turn is scarce,
+# and brings back crash reports, a stack sample of a hang, and the engine's own log.
+on:
+  push: { branches: [check-mac] }
+  workflow_dispatch: {}
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          NEW=$(ls -d /Applications/Xcode_2*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$NEW" ] && sudo xcode-select -s "$NEW"
+          xcodebuild -project CouchKing.xcodeproj -scheme CouchKing-macOS -destination 'generic/platform=macOS' \
+            -derivedDataPath dd-mac CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-macos.log | tail -5 || { grep -E "error:" build-macos.log | sort -u | head -60; exit 1; }
+      - name: Try the player in several setups
+        run: |
+          APP=$(find dd-mac/Build/Products -name "CouchKing.app" -type d | head -1)
+          mkdir -p out
+          HDR="https://github.com/mpvkit/video-test/raw/master/resources/hdr.mkv"
+          SDR="https://github.com/mpvkit/video-test/raw/master/resources/subrip.mkv"
+          one() {   # name, file, extra engine options
+            mkdir -p "/tmp/ck-$1"
+            CK_NATIVE_SELFTEST="$2" CK_NATIVE_REPORT="/tmp/ck-$1" CK_MPV_OPTS="log-file=/tmp/ck-$1/engine.log;msg-level=all=v;$3" \
+              "$APP/Contents/MacOS/CouchKing" > "/tmp/ck-$1/app.log" 2>&1 &
+            PID=$!; died=no
+            for s in $(seq 1 55); do sleep 1; kill -0 $PID 2>/dev/null || { died="after ${s}s"; break; }; done
+            if [ "$died" = no ]; then sample $PID 2 -file "/tmp/ck-$1/sample.txt" > /dev/null 2>&1 || true; kill $PID || true; sleep 2; fi
+            echo "==== $1 quit by itself: $died"; cat "/tmp/ck-$1/native-selftest.json" 2>/dev/null; echo
+            tail -4 "/tmp/ck-$1/engine.log" 2>/dev/null
+            cp -R "/tmp/ck-$1" out/ || true
+          }
+          bash .github/strip-static-frameworks.sh "$APP" > /dev/null; codesign --force --deep --sign - "$APP" || true
+          one hdr "$HDR" ""
+          one hdr-software "$HDR" "hwdec=no"
+          one hdr-nohint "$HDR" "target-colorspace-hint=no"
+          one hdr-noedr "$HDR" "target-colorspace-hint=no;hwdec=no;target-trc=srgb;target-prim=bt.709"
+          one sdr "$SDR" ""
+          sysctl -n machdep.cpu.brand_string; sw_vers; system_profiler SPDisplaysDataType | head -20
+          sleep 5; ls -t ~/Library/Logs/DiagnosticReports | head; cp ~/Library/Logs/DiagnosticReports/*ouch* out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-check, path: out, if-no-files-found: warn }
