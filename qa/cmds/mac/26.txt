@@ -1,0 +1,6 @@
+hoverxy 0.5 0.45
+wait .5
+tap "⊞"
+wait 3
+shot mv
+tree
