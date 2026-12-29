@@ -110,7 +110,7 @@ jobs:
     # runs in parallel with compile — it does its own archive, so it needn't wait behind the
     # flaky screenshot step + unsigned-IPA build (~12 min of dead time). A broken build fails
     # its own archive step, so nothing bad uploads.
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && !contains(github.event.head_commit.message, '[mac only]')
     runs-on: macos-15
     env:
       KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -299,7 +299,7 @@ jobs:
   # unsigned → export signs → altool). The ASC app record is a universal record with the
   # tvOS platform already enabled, so the upload lands under TestFlight → tvOS.
   testflight-tvos:
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && !contains(github.event.head_commit.message, '[mac only]')
     runs-on: macos-15
     env:
       KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -426,6 +426,9 @@ jobs:
           ok=no
           for t in 1 2 3; do
             rm -rf /tmp/ckrep; mkdir -p /tmp/ckrep
+            # GitHub's Macs draw with Apple's virtual graphics driver, which crashes on shared graphics heaps (HDR); a real
+            # Mac doesn't use that driver. Only there, only for this check: without them.
+            if [ "$(sysctl -n kern.hv_vmm_present)" = 1 ]; then export MVK_CONFIG_USE_MTLHEAP=0; fi
             CK_NATIVE_SELFTEST="https://github.com/mpvkit/video-test/raw/master/resources/hdr.mkv" CK_NATIVE_REPORT=/tmp/ckrep "$APP/Contents/MacOS/CouchKing" > mac-run.log 2>&1 &
             PID=$!; sleep $((40 + t * 10)); kill $PID || true; tail -5 mac-run.log
             [ -f /tmp/ckrep/native-selftest.json ] || continue
@@ -577,6 +580,9 @@ jobs:
           APP=$(find dd-mac/Build/Products -name "CouchKing.app" -type d | head -1)
           codesign --force --deep --sign - "$APP" || true
           mkdir -p /tmp/ckrep
+          # GitHub's Macs draw with Apple's virtual graphics driver, which crashes on shared graphics heaps (HDR); a real
+          # Mac doesn't use that driver. Only there, only for this check: without them.
+          if [ "$(sysctl -n kern.hv_vmm_present)" = 1 ]; then export MVK_CONFIG_USE_MTLHEAP=0; fi
           CK_NATIVE_SELFTEST="https://github.com/mpvkit/video-test/raw/master/resources/hdr.mkv" CK_NATIVE_REPORT=/tmp/ckrep \
             "$APP/Contents/MacOS/CouchKing" > mac-run.log 2>&1 &
           sleep 45
