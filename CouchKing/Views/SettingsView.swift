@@ -722,10 +722,17 @@ struct SubtitlePreview: View {
 struct SubtitleText: View {
     @EnvironmentObject var session: Session
     let text: String
+    var base: CGFloat = 17   // "Normal"
+    /// "Normal" grows with the picture. It was 17 points on every screen, so a full-screen Mac or an
+    /// Apple TV got phone-sized words and Huge looked like Normal (AJ Dec 29).
+    static func base(_ screen: CGSize) -> CGFloat {
+        let h = min(screen.height, screen.width * 9 / 16)
+        return max(17, h * (Platform.isTV ? 0.045 : 0.04))
+    }
     var body: some View {
         let outline = session.pref("subOutline", true)
         Text(text)
-            .font(.system(size: 17 * session.pref("subScale", 1.0), weight: .medium))
+            .font(.system(size: base * session.pref("subScale", 1.0), weight: .medium))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .shadow(color: .black.opacity(outline ? 1 : 0), radius: 1, x: 1, y: 1)

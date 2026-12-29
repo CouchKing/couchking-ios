@@ -23,9 +23,12 @@ extension PlayerView {
             .animation(.easeInOut(duration: 0.25), value: controlsVisible)
 
             if !currentCue.isEmpty {
-                VStack { Spacer()
-                    SubtitleText(text: currentCue).frame(maxWidth: 900)
-                        .padding(.bottom, deskCueBottom)
+                GeometryReader { geo in
+                    VStack { Spacer()
+                        SubtitleText(text: currentCue, base: SubtitleText.base(geo.size)).frame(maxWidth: geo.size.width * 0.8)
+                            .padding(.bottom, deskCueBottom)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .allowsHitTesting(false)
             }

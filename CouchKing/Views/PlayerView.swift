@@ -525,8 +525,13 @@ struct PlayerView: View {
                 }
             }
             if !currentCue.isEmpty {
+                #if os(iOS)
+                SubtitleText(text: currentCue, base: SubtitleText.base(UIScreen.main.bounds.size))
+                    .padding(.bottom, subBottomPad)
+                #else
                 SubtitleText(text: currentCue)
                     .padding(.bottom, subBottomPad)
+                #endif
             }
             // the skip pill never hides with the controls (seek steps live in the center now)
             HStack(spacing: 10) {
