@@ -1,0 +1,11 @@
+tap "The Dark Knight" 0
+wait 6
+shot movie
+tree
+swipe up
+wait 1.5
+shot movie2
+tree
+key escape
+wait 1.5
+shot after-esc
