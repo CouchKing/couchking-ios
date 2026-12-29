@@ -263,7 +263,7 @@ extension PlayerView {
             }
             if !allEpisodes.isEmpty {
                 out.append(TVControl(id: "eps", caption: "Episodes", icon: "list.bullet.rectangle") {
-                    showEpisodes = true; hideTask?.cancel() })
+                    showEpisodes = true; hideTask?.cancel(); controlsVisible = false })
             }
         }
         out.append(TVControl(id: "subs", caption: "Subtitles", icon: "captions.bubble") { showSubPanel = true; hideTask?.cancel() })
@@ -546,6 +546,7 @@ struct TVEpisodeDrawer: View {
     let currentId: String
     let onPick: (Episode) -> Void
     @State private var season = 0
+    @FocusState private var row: String?
     @Namespace private var ns
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).filter { $0 > 0 }.sorted() }
     var body: some View {
@@ -565,6 +566,7 @@ struct TVEpisodeDrawer: View {
                 }
                 .focusSection()
             }
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(episodes.filter { $0.season == season }.sorted { $0.episode < $1.episode }) { ep in
@@ -609,10 +611,20 @@ struct TVEpisodeDrawer: View {
                         .disabled(ep.unaired)
                         .opacity(ep.unaired ? 0.4 : 1)
                         .prefersDefaultFocus(ep.id == currentId, in: ns)
+                        .focused($row, equals: ep.id).id(ep.id)
                     }
                 }
             }
-            .focusScope(ns)
+            .focusScope(ns).focusSection()
+            .task {
+                // the remote stayed on the picture and couldn't get in (test crew, Dec 29): put it on the
+                // episode that's playing, as soon as its row exists
+                for _ in 0..<12 where row == nil {
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    proxy.scrollTo(currentId, anchor: .center); row = currentId
+                }
+            }
+            }
         }
         .padding(TV.dp(16))
         .onAppear { season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0 }
