@@ -1,0 +1,43 @@
+tap "Search"
+wait 1
+tap "~Movies, shows, people"
+type "the office"
+wait 3
+tap "The Office" 0
+wait 5
+shot us-1
+swipe up
+wait 1.5
+shot us-eps
+swipe left 0.07
+wait 1
+shot us-seasons
+tap "Season 3"
+wait 2
+shot us-s3
+swipe up
+swipe up
+swipe up
+swipe up
+wait 0.3
+shot us-s3-fast
+swipe up
+swipe up
+swipe up
+wait 1
+shot us-s3-end
+tree
+swipe down
+swipe down
+swipe down
+swipe down
+swipe down
+wait 1
+shot us-top
+tree
+tap "~S3 E2 "
+wait 4
+shot ep-page
+tree
+wait 5
+shot ep-page2
