@@ -1,0 +1,14 @@
+tap "Password"
+type ""
+wait .5
+is "Password" 1
+tree
+type "rig"
+tree
+type "-"
+tree
+type "test"
+tree
+type "-"
+type "2026"
+tree
