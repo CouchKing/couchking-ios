@@ -30,7 +30,7 @@ extension PlayerView {
             }
             if !currentCue.isEmpty {
                 VStack { Spacer()
-                    SubtitleText(text: currentCue).frame(maxWidth: 1400)
+                    SubtitleText(text: currentCue, base: SubtitleText.base(CGSize(width: 1920, height: 1080))).frame(maxWidth: 1500)
                         .padding(.bottom, 1080 * tvCueFraction)
                 }
                 .allowsHitTesting(false)

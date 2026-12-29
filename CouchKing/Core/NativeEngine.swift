@@ -289,6 +289,9 @@ final class NativeEngine {
             ("input-media-keys", "no"),           // the player answers those itself
         ]
         for (k, v) in opts { mpv_set_option_string(h, k, v) }
+        // subtitles inside the file: the same "Normal" as the player's own (of 720 lines)
+        if Platform.isTV { mpv_set_option_string(h, "sub-font-size", "32") }
+        else if !Platform.isPhone { mpv_set_option_string(h, "sub-font-size", "29") }
         mpv_request_log_messages(h, "no")
         guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return }
         mpv = h
