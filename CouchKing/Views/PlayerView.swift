@@ -471,9 +471,10 @@ struct PlayerView: View {
             }
             Button { togglePlay(); scheduleHide() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 42, weight: .bold))   // just the icon, no circle (AJ Dec 28)
                     .frame(width: 68, height: 68)
-                    .background(.black.opacity(0.55), in: Circle())
+                    .contentShape(Rectangle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
                     .foregroundStyle(.white)
             }
             .accessibilityLabel(playing ? "Pause" : "Play")
@@ -740,8 +741,9 @@ struct PlayerView: View {
     var topBar: some View {
         HStack(spacing: 8) {
             Button { close() } label: {
-                Image(systemName: "xmark").padding(10)
-                    .background(.black.opacity(0.5), in: Circle())
+                Image(systemName: "xmark").font(.title3.bold()).padding(10)
+                    .contentShape(Rectangle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             }
             Spacer()
             // "Ends 9:47 PM" — hidden in live mode (rolling HLS duration lies) and while a
@@ -755,8 +757,9 @@ struct PlayerView: View {
             // Picture-in-Picture pop-out (top corner, next to AirPlay)
             if PiPModel.supported && !nativeOn {
                 Button { epTouched = true; pip.toggle(); scheduleHide() } label: {
-                    Image(systemName: pip.active ? "pip.exit" : "pip.enter").padding(10)
-                        .background(.black.opacity(0.5), in: Circle())
+                    Image(systemName: pip.active ? "pip.exit" : "pip.enter").font(.title3).padding(10)
+                        .contentShape(Rectangle())
+                        .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
                 }
                 .disabled(!pip.possible && !pip.active)
                 .opacity(pip.possible || pip.active ? 1 : 0.4)
@@ -765,7 +768,7 @@ struct PlayerView: View {
             if !Platform.isTV && !nativeOn {
                 AirPlayButton()
                     .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.5), in: Circle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             }
         }
         .padding()
@@ -2660,11 +2663,12 @@ struct SeekButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Image(systemName: icon).font(.title2)
-                Text(label).font(.system(size: 9, weight: .bold)).offset(y: 1)
+                Image(systemName: icon).font(.system(size: 32, weight: .medium))
+                Text(label).font(.system(size: 10, weight: .bold)).offset(y: 1)
             }
-            .frame(width: 44, height: 44)
-            .background(.black.opacity(0.5), in: Circle())
+            .frame(width: 52, height: 52)
+            .contentShape(Rectangle())
+            .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             .foregroundStyle(.white)
         }
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in onHold?() })

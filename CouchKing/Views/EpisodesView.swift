@@ -251,6 +251,7 @@ extension Session {
         } else {
             ids.removeAll { these.contains($0) }
             for id in list where have.contains(id) { removed["wt:" + id] = now }
+            Self.showNotFinished(list[0], &ps, &ids, &added, &removed, now)
         }
         ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
@@ -260,12 +261,28 @@ extension Session {
         var ps = pstate()
         var ids = ps["watchedIds"] as? [String] ?? []
         let watched = ids.contains(epId)
-        var stamps = ps[watched ? "removedTs" : "addedTs"] as? [String: Any] ?? [:]
-        if watched { ids.removeAll { $0 == epId } } else { ids.append(epId) }
-        stamps["wt:" + epId] = Int(Date().timeIntervalSince1970 * 1000)
-        ps["watchedIds"] = ids
-        ps[watched ? "removedTs" : "addedTs"] = stamps
+        var added = ps["addedTs"] as? [String: Any] ?? [:]
+        var removed = ps["removedTs"] as? [String: Any] ?? [:]
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        if watched {
+            ids.removeAll { $0 == epId }; removed["wt:" + epId] = now
+            Self.showNotFinished(epId, &ps, &ids, &added, &removed, now)
+        } else { ids.append(epId); added["wt:" + epId] = now }
+        ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+    }
+
+    /// An episode or a season was un-marked: the show isn't all watched any more, so its own mark
+    /// comes off too (same as Android and web, Dec 29). Every other episode keeps its mark.
+    private static func showNotFinished(_ epId: String, _ ps: inout [String: Any], _ ids: inout [String],
+                                        _ added: inout [String: Any], _ removed: inout [String: Any], _ now: Int) {
+        guard epId.hasPrefix("tt"), let show = epId.split(separator: ":").first.map(String.init),
+              show != epId, ids.contains(show) else { return }
+        ids.removeAll { $0 == show }
+        var wt = ps["watchedTitles"] as? [[String: Any]] ?? []
+        wt.removeAll { $0["id"] as? String == show }
+        ps["watchedTitles"] = wt
+        removed["wt:" + show] = now; added["wt:" + show] = nil
     }
 }
 

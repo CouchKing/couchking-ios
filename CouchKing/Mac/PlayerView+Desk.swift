@@ -351,15 +351,16 @@ extension PlayerView {
     }
 }
 
-/// `.wp-btn`: #241F3DCC, white 1.25rem, padding .55rem 1rem, r12; hover / `.on` = accent.
+/// `.wp-btn`: just the icon, nothing behind it (AJ Dec 28); hover / `.on` = accent.
 struct DeskPlayerButton: ButtonStyle {
     var on = false
     func makeBody(configuration: Configuration) -> some View {
         Hovering { hover in
             configuration.label
-                .font(.system(size: 20)).foregroundStyle(.white)
-                .padding(.horizontal, 16).padding(.vertical, 8.8)
-                .background(hover || on ? Desk.accent : Desk.card2.opacity(0xCC / 255.0), in: RoundedRectangle(cornerRadius: 12))
+                .font(.system(size: 24)).foregroundStyle(hover || on ? Desk.accent : .white)
+                .padding(.horizontal, 12).padding(.vertical, 8.8)
+                .contentShape(Rectangle())
+                .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
         }
     }
 }
