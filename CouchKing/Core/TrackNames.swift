@@ -68,7 +68,8 @@ enum TrackNames {
         if t["forced"] as? Bool == true || has(name, "forced") || has(file, #"[. _-]forced[. _-]"#), !has(title, "forced") {
             parts.append("Forced")
         }
-        if t["hi"] as? Bool == true || has(name, #"\b(sdh|hi|cc)\b|hearing"#) || has(file, #"\bsdh\b|\.(hi|cc)\.|hearing"#),
+        if t["hi"] as? Bool == true || has(name, #"\b(sdh|hi|cc)\b|hearing"#) || has(file, #"\bsdh\b|[.-](hi|cc)\.|hearing"#),
+           !has(file, #"\bnon-?(hi|sdh)\b"#),   // "NonHI.cc.en.srt" says it is the plain one
            !has(title, #"\b(sdh|hi|cc)\b|hearing"#) {
             parts.append("SDH")
         }
