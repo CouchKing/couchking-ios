@@ -22,20 +22,23 @@ final class MetaCache {
     static let shared = MetaCache()
     private var videos: [String: [[String: Any]]] = [:]
     private var inflight: Set<String> = []
+    private var at: [String: Date] = [:]
 
     /// Episode list for a series (cached for the app's life; the 60s pull re-derives CW
     /// against it, the Details page refreshes it).
     func videos(for meta: Meta, session: Session) async -> [[String: Any]] {
-        if let v = videos[meta.id] { return v }
-        if inflight.contains(meta.id) { return [] }
+        // six hours, not the app's whole life: a Mac left open for days never learned of newly listed episodes (Dec 29)
+        let had = videos[meta.id]
+        if let had, let t = at[meta.id], Date().timeIntervalSince(t) < 6 * 3600 { return had }
+        if inflight.contains(meta.id) { return had ?? [] }
         inflight.insert(meta.id)
         let m = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
         inflight.remove(meta.id)
-        let v = m["videos"] as? [[String: Any]] ?? []
-        videos[meta.id] = v
+        let v = m["videos"] as? [[String: Any]] ?? had ?? []
+        videos[meta.id] = v; at[meta.id] = Date()
         return v
     }
-    func put(_ id: String, videos v: [[String: Any]]) { videos[id] = v }
+    func put(_ id: String, videos v: [[String: Any]]) { videos[id] = v; at[id] = Date() }
     func cached(_ id: String) -> [[String: Any]]? { videos[id] }
 }
 
@@ -120,8 +123,11 @@ extension Session {
         // episodes that aired AFTER the show was added. No add-stamp → the whole back
         // catalogue is not "new", so no badge. Capped at 9, exactly like Android/web/desktop.
         if ls == 0 {
-            let addedAt = StateMerge.stamp((pstate()["addedTs"] as? [String: Any])?["wl:" + meta.id])
-            guard addedAt > 0 else { return NewEpsInfo() }
+            let stamps = pstate()["addedTs"] as? [String: Any]
+            var addedAt = StateMerge.stamp(stamps?["wl:" + meta.id])
+            if addedAt == 0 { addedAt = StateMerge.stamp(stamps?[meta.id]) }
+            // saved before dates were kept: what aired in the last two weeks is what's new
+            if addedAt == 0 { addedAt = now - 14 * 86_400_000 }
             let fresh = aired.filter { $0.airMs > addedAt && !watched.contains($0.id) }
             var info = NewEpsInfo()
             info.count = min(9, fresh.count)
@@ -159,6 +165,58 @@ extension Session {
         return info.latestKey > seen
     }
 
+    /// The "+N" numbers for the library's shows (every Apple screen shares this): opened since = no number,
+    /// like Continue Watching, Android and the web.
+    func libraryNewEps(_ metas: [Meta]) async -> [String: NewEpsInfo] {
+        var out: [String: NewEpsInfo] = [:]
+        for m in metas where m.type == "series" {
+            let vids = await MetaCache.shared.videos(for: m, session: self)
+            guard !vids.isEmpty else { continue }
+            let info = newEpisodes(for: m, videos: vids)
+            setEpBoost(m.id, info.latestAir)
+            if newEpsBadgeVisible(m.id, info) { out[m.id] = info }
+        }
+        return out
+    }
+    /// "Hide watched titles": a watched show with a new episode out isn't finished.
+    func hiddenAsWatched(_ m: Meta) -> Bool {
+        isWatched(m.id) && !(m.type == "series" && (epBoosts()[m.id] ?? 0) > 0)
+    }
+
+    /// They went back to something already marked watched (mark = the mark's id: the episode, or its show): the
+    /// show's pointer or its saved spot moved after the mark, and it isn't at the end again. Same rule on Android
+    /// and web (Dec 29, "what if it's marked watched and I'm watching it again").
+    func replaying(_ id: String, key: String, mark: String) -> Bool {
+        let ps = pstate()
+        let marked = StateMerge.stamp((ps["addedTs"] as? [String: Any])?["wt:" + mark])
+        guard marked > 0 else { return false }
+        let raw = (ps["positions"] as? [String: Any])?[key] as? String
+        if let p = raw?.split(separator: "|"), p.count >= 2, let at = Double(p[0]), let dur = Double(p[1]),
+           dur > 0, at / dur >= 0.8 { return false }
+        let pointer = key == id ? 0 : StateMerge.stamp((ps["cwlastts"] as? [String: Any])?[id])
+        return max(StateMerge.posStamp(raw), pointer) > marked + 60_000
+    }
+
+    /// The episode Continue Watching plays (Android resumeFromCw): the one they're on; the next one out when that
+    /// one is finished; nil = caught up, nothing new yet → the show's own page.
+    func resumeEpisode(_ item: CWItem) async -> Episode? {
+        let list = await MetaCache.shared.videos(for: item.meta, session: self).compactMap { Episode($0) }
+            .filter { $0.season > 0 }
+            .sorted { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
+        let p = item.resumeKey.split(separator: ":")
+        guard p.count >= 3, let s = Int(p[p.count - 2]), let e = Int(p[p.count - 1]) else { return nil }
+        guard let i = list.firstIndex(where: { $0.season == s && $0.episode == e }) else {
+            // no episode list came back: play the one they were on
+            return list.isEmpty ? Episode(["id": item.resumeKey, "season": s, "episode": e]) : nil
+        }
+        let ep = list[i]
+        if ep.unaired { return nil }
+        if !isWatched(ep.id) || replaying(item.meta.id, key: ep.id, mark: ep.id) { return ep }
+        let after = list[(i + 1)...]
+        if after.contains(where: { isWatched($0.id) }) { return ep }   // they went back to this one
+        return after.first { !$0.unaired }
+    }
+
     func dismissNewEpsBadge(_ id: String, latestKey: Int) {
         guard latestKey > 0 else { return }
         var ps = pstate()
@@ -192,7 +250,18 @@ extension Session {
         for i in items.indices where items[i].meta.type == "series" {
             items[i].order = max(items[i].order, boosts[items[i].meta.id] ?? 0)
         }
-        return items.sorted { $0.order > $1.order }
+        return shown(items).sorted { $0.order > $1.order }
+    }
+
+    /// What Continue Watching SHOWS (Android Store.continueShown): a show with every aired episode watched has
+    /// nothing to continue, so it steps aside (still in the list, the library and the eye) and is back in front,
+    /// +1, the day a new episode airs, or as soon as they start it over.
+    private func shown(_ items: [CWItem]) -> [CWItem] {
+        let boosts = epBoosts(), stamps = pstate()["addedTs"] as? [String: Any]
+        return items.filter { it in
+            it.meta.type != "series" || !isWatched(it.id) || StateMerge.stamp(stamps?["wt:" + it.id]) == 0
+                || (boosts[it.id] ?? 0) > 0 || replaying(it.id, key: it.resumeKey, mark: it.id)
+        }
     }
 
     /// The CW row fully ordered (Android cwOrder): newest activity first, a show with a fresh
@@ -217,6 +286,6 @@ extension Session {
             if newEpsBadgeVisible(id, info) { items[i].newEps = info.count }
             setEpBoost(id, info.latestAir)
         }
-        return items.sorted { $0.order > $1.order }
+        return shown(items).sorted { $0.order > $1.order }
     }
 }

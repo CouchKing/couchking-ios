@@ -605,6 +605,35 @@ struct StreamSheet: View {
     }
 }
 
+/// Continue Watching's tap: finds the right episode first (resumeEpisode), then the usual sheet. Caught up with
+/// nothing new = the show's page, not the finished episode over again (Dec 29).
+struct ResumeSheet: View {
+    @EnvironmentObject var session: Session
+    let item: CWItem
+    @State private var ready = false
+    @State private var ep: Episode?
+    var body: some View {
+        Group {
+            if item.meta.type != "series" {
+                StreamSheet(meta: item.meta, autoplay: true)
+            } else if !ready {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+                    .task { ep = await session.resumeEpisode(item); ready = true }
+            } else if let ep {
+                StreamSheet(meta: item.meta, season: ep.season, episode: ep.episode, autoplay: true)
+            } else {
+                NavigationStack {
+                    #if os(tvOS)
+                    TVDetail(meta: item.meta).navigationDestination(for: Meta.self) { TVDetail(meta: $0) }
+                    #else
+                    DetailView(meta: item.meta).navigationDestination(for: Meta.self) { DetailView(meta: $0) }
+                    #endif
+                }
+            }
+        }
+    }
+}
+
 struct PlayRequest: Identifiable {
     let id = UUID()
     let url: URL

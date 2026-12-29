@@ -202,14 +202,13 @@ struct MacResume: View {
     @EnvironmentObject var session: Session
     let item: CWItem
     @State private var episodes: [Episode]?
+    @State private var target: Episode?   // the one they are on, or the next one out
 
     var body: some View {
         Group {
             if item.meta.type == "series" {
                 if let episodes {
-                    let p = item.resumeKey.split(separator: ":")
-                    let s = p.count >= 3 ? Int(p[p.count - 2]) : nil, e = p.count >= 3 ? Int(p[p.count - 1]) : nil
-                    if let ep = episodes.first(where: { $0.season == s && $0.episode == e }) {
+                    if let ep = target {
                         MacEpisodePage(meta: item.meta, ep: ep, episodes: episodes, autoplay: true)
                     } else {
                         MacDetail(meta: item.meta)
@@ -224,6 +223,8 @@ struct MacResume: View {
         .task {
             guard item.meta.type == "series", episodes == nil else { return }
             let full = await Catalog.fullMeta(session: session, type: "series", id: item.meta.id)
+            if let v = full["videos"] as? [[String: Any]], !v.isEmpty { MetaCache.shared.put(item.meta.id, videos: v) }
+            target = await session.resumeEpisode(item)
             episodes = (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
         }
     }

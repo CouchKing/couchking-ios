@@ -67,9 +67,7 @@ struct TVHome: View {
         .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")|\(session.shelfLabels().joined(separator: ","))") { await load() }
         .onReceive(session.settled) { _ in Task { await refreshCW() } }
         .fullScreenCover(item: $resume) { item in
-            let p = item.resumeKey.split(separator: ":")
-            StreamSheet(meta: item.meta, season: p.count >= 3 ? Int(p[p.count - 2]) : nil,
-                        episode: p.count >= 3 ? Int(p[p.count - 1]) : nil, autoplay: true)
+            ResumeSheet(item: item)
         }
     }
 
@@ -383,12 +381,7 @@ struct TVLibrary: View {
         .task(id: watchlist.map(\.id).joined()) {
             board.session = session
             if let f = watchlist.first { board.narrate(f, user: false) }
-            var out: [String: NewEpsInfo] = [:]
-            for m in watchlist where m.type == "series" {
-                let info = session.newEpisodes(for: m, videos: await MetaCache.shared.videos(for: m, session: session))
-                if info.count > 0 { out[m.id] = info }
-            }
-            newEps = out
+            newEps = await session.libraryNewEps(watchlist)
         }
     }
 
@@ -405,7 +398,7 @@ struct TVLibrary: View {
     private func visible(_ type: String) -> [Meta] {
         var list = watchlist.filter { $0.type == type }
         // "Hide watched titles" (Android Store.hideWatched) — the Watched sort still shows them.
-        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.isWatched($0.id) } }
+        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.hiddenAsWatched($0) } }
         let added = session.pstate()["addedTs"] as? [String: Any] ?? [:]
         switch sort {
         case 1: list = list.filter { (newEps[$0.id]?.count ?? 0) > 0 }.sorted { (newEps[$0.id]?.count ?? 0) > (newEps[$1.id]?.count ?? 0) }

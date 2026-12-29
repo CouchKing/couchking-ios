@@ -1010,8 +1010,8 @@ extension Session {
                 }
                 stamp = max(stamp, StateMerge.posStamp(s))
             }
-            // drop a movie that's marked fully watched (a finished show stays — next episode)
-            if meta.type == "movie" && watchedIds.contains(id) { continue }
+            // a movie marked watched is done, unless they're watching it again
+            if meta.type == "movie" && watchedIds.contains(id) && !replaying(id, key: id, mark: id) { continue }
             out.append(CWItem(meta: meta, progress: prog, resumeKey: key, order: stamp))
         }
         return out.sorted { $0.order > $1.order }
@@ -1096,9 +1096,10 @@ extension Session {
             ids.append(meta.id)
             if !wt.contains(where: { $0["id"] as? String == meta.id }) { wt.insert(meta.dict, at: 0) }
             added["wt:" + meta.id] = now; removed["wt:" + meta.id] = nil
-            // finished → leaves Continue Watching, with the stamp that keeps the next sync from putting it back
+            // a finished MOVIE leaves Continue Watching, with the stamp that keeps the next sync from putting it
+            // back; a show stays, so its next new episode still brings it to the front (Dec 29)
             var cw = ps["continue"] as? [[String: Any]] ?? []
-            if cw.contains(where: { $0["id"] as? String == meta.id }) {
+            if !show, cw.contains(where: { $0["id"] as? String == meta.id }) {
                 cw.removeAll { $0["id"] as? String == meta.id }
                 ps["continue"] = cw; removed["cw:" + meta.id] = now
             }
@@ -1106,6 +1107,7 @@ extension Session {
         ps["watchedIds"] = ids; ps["watchedTitles"] = wt
         ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+        if show && !wasOn { setEpBoost(meta.id, 0) }   // every episode out is watched now: nothing new
         if show && !wasOn { Task { await markShowEpisodes(meta.id, at: now) } }
     }
 

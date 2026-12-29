@@ -267,19 +267,14 @@ struct MacLibrary: View {
         }
         .background(Desk.bg)
         .task(id: watchlist.map(\.id).joined()) {
-            var out: [String: NewEpsInfo] = [:]
-            for m in watchlist where m.type == "series" {
-                let info = session.newEpisodes(for: m, videos: await MetaCache.shared.videos(for: m, session: session))
-                if info.count > 0 { out[m.id] = info }
-            }
-            newEps = out
+            newEps = await session.libraryNewEps(watchlist)
         }
     }
 
     private func visible(_ type: String) -> [Meta] {
         var list = watchlist.filter { $0.type == type }
         // "Hide watched titles" (Android Store.hideWatched) — the Watched sort still shows them.
-        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.isWatched($0.id) } }
+        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.hiddenAsWatched($0) } }
         let text = q.trimmingCharacters(in: .whitespaces).lowercased()
         if !text.isEmpty { list = list.filter { $0.name.lowercased().contains(text) } }
         let added = session.pstate()["addedTs"] as? [String: Any] ?? [:]

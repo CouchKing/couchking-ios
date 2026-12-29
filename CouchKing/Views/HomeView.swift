@@ -80,10 +80,7 @@ struct HomeView: View {
             }
             .refreshable { await load() }
             .sheet(item: $resume) { item in
-                let p = item.resumeKey.split(separator: ":")
-                let s = p.count >= 3 ? Int(p[p.count - 2]) : nil
-                let e = p.count >= 3 ? Int(p[p.count - 1]) : nil
-                StreamSheet(meta: item.meta, season: s, episode: e, autoplay: true)
+                ResumeSheet(item: item)
                     .ckDetents()
             }
         }

@@ -1913,6 +1913,7 @@ struct PlayerView: View {
                         wt.insert(request.meta.dict, at: 0)
                     }
                     ps["watchedTitles"] = wt
+                    session.setEpBoost(request.meta.id, 0)   // caught up: nothing new until the next one airs
                 }
             }
         } else {

@@ -226,7 +226,7 @@ struct LibraryView: View {
         if let t = type { list = list.filter { $0.type == t } }
         // "Hide watched titles" (Android Store.hideWatched): drop fully-watched titles from the
         // library grid. The Watched sort (case 4) still shows them so they're never lost.
-        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.isWatched($0.id) } }
+        if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.hiddenAsWatched($0) } }
         let text = q.trimmingCharacters(in: .whitespaces).lowercased()
         if !text.isEmpty { list = list.filter { $0.name.lowercased().contains(text) } }
         let added = session.pstate()["addedTs"] as? [String: Any] ?? [:]
@@ -302,13 +302,7 @@ struct LibraryView: View {
 
     /// New-episode badges for the shows in the library (Android paintGrids(counts)).
     private func countNewEps() async {
-        var out: [String: NewEpsInfo] = [:]
-        for m in watchlist where m.type == "series" {
-            let vids = await MetaCache.shared.videos(for: m, session: session)
-            let info = session.newEpisodes(for: m, videos: vids)
-            if info.count > 0 { out[m.id] = info }
-        }
-        newEps = out
+        newEps = await session.libraryNewEps(watchlist)
     }
 }
 
