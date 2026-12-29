@@ -1,0 +1,17 @@
+hold "~CAR @ PIT"
+wait 2
+shot reminder
+tree
+xy 0.8 0.03
+wait 1
+tap "Channels & shows airing soon"
+type "espn"
+wait 2
+shot live-search
+tree
+tap "Tomorrow"
+wait 2
+shot tomorrow
+tap "On Now"
+wait 2
+shot onnow
