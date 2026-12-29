@@ -1,0 +1,24 @@
+relaunch
+waitfor "syncer" 15
+tap "syncer"
+wait 3
+tap "Live TV"
+wait 5
+xy 0.13 0.215
+wait 0.4
+xy 0.183 0.95
+wait 1
+shot mg-1
+tree
+wait 3
+shot mg-2
+swipe up
+wait 1
+shot mg-3
+tree
+xy 0.4 0.6
+wait 6
+shot mg-tuned
+tap "Full screen"
+wait 2
+shot mg-closed
