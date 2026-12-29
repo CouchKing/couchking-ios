@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var err = ""
     @State private var showLogin = false
     @State private var confirmDelete = false
+    @State private var confirmOut = false
     @State private var syncMsg = ""
     @State private var showReport = false
 
@@ -64,7 +65,7 @@ struct SettingsView: View {
                             syncMsg = ""
                         }
                     }
-                    SettingRow(label: "Sign out") { session.signOut() }
+                    SettingRow(label: "Sign out") { confirmOut = true }
                     SettingRow(label: "Delete account") { confirmDelete = true }
                     if !err.isEmpty { Text(err).font(.caption).foregroundStyle(.red) }
                 }
@@ -183,6 +184,7 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         // silent service-assignment refresh on open (Android showSettings)
         .task { await session.checkAccess() }
+        .confirmSignOut($confirmOut) { session.signOut() }
         .fullScreenCover(isPresented: $showLogin) {
             LoginView { showLogin = false }.environmentObject(session)
         }
@@ -612,6 +614,7 @@ struct ProfileEditView: View {
     @State private var pin = ""
     @State private var pinError = ""
     @State private var loaded = false
+    @State private var toDelete: Profile?
 
     var body: some View {
         Form {
@@ -666,12 +669,11 @@ struct ProfileEditView: View {
                 Button(first ? "Start watching" : (profile == nil ? "Create" : "Save")) { save() }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let p = profile, session.profiles.count > 1 {
-                    Button("Delete profile", role: .destructive) {
-                        session.deleteProfile(p.id); dismiss()
-                    }
+                    Button("Delete profile", role: .destructive) { toDelete = p }
                 }
             }
         }
+        .confirmDeleteProfile($toDelete) { session.deleteProfile($0.id); dismiss() }
         .navigationTitle(first ? "Create your profile" : (profile == nil ? "Add a profile" : "Edit profile"))
         .onAppear {
             guard !loaded else { return }   // coming back from the picture chooser must not reset the form

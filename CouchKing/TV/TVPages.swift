@@ -26,6 +26,7 @@ struct TVHome: View {
     @StateObject private var board = BoardModel()
     @State private var cw: [CWItem] = []
     @State private var top10: [Meta] = []
+    @State private var trend: [Meta] = []        // the showcase when there is nothing to continue
     @State private var rows: [(String, [Meta])] = []
     @State private var loadGen = 0
     @State private var resume: CWItem?
@@ -92,7 +93,8 @@ struct TVHome: View {
         // HOME showcase source (AJ Nov 15): the person's own Continue Watching, newest first —
         // "no top 10 [banner] if there is a continue watching"; empty CW falls back to trending
         // (Android heroSource).
-        board.startShowcase(Array((cw.isEmpty ? pool : cw.map(\.meta)).prefix(8)))
+        trend = pool
+        showcase()
         var fresh: [(String, [Meta])] = []
         rows = []
         // Android buildShelvesInto: For You — Movies / Shows always on Home (addon algo →
@@ -122,13 +124,28 @@ struct TVHome: View {
         }
     }
 
+    /// What the picture and title at the top cycle through when the remote is idle.
+    private func showcase() {
+        let list = Array((cw.isEmpty ? trend : cw.map(\.meta)).prefix(8))
+        board.startShowcase(list)
+    }
+
     /// Re-derive the Continue row (badges + air-time boosts) and repaint ONLY when something
     /// on screen actually changes (Android 2.0.256) — identical lists don't churn the row.
     private func refreshCW() async {
         guard session.canStream else { if !cw.isEmpty { cw = [] }; return }
         let fresh = await session.continueWatchingOrdered()
         let sig = { (l: [CWItem]) in l.map { "\($0.id)|\($0.newEps)|\($0.progress)|\($0.resumeKey)" } }
-        if sig(fresh) != sig(cw) { cw = fresh }
+        if sig(fresh) != sig(cw) {
+            let before = cw.map(\.id)
+            cw = fresh
+            // a title that left the row (Clear Progress, finished) leaves the top of the page too
+            if before != fresh.map(\.id), !trend.isEmpty {
+                showcase()
+                if let on = board.meta?.id, before.contains(on), !fresh.contains(where: { $0.id == on }),
+                   let next = fresh.first?.meta ?? trend.first { board.narrate(next, user: false) }
+            }
+        }
         Task { try? await Task.sleep(for: .seconds(6)); await session.refreshEyes() }
     }
 }

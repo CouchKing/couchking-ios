@@ -12,6 +12,7 @@ struct HomeView: View {
     @State private var because: [(String, [Meta])] = []   // "Because you watched …" (≤3, server-built)
     @State private var top10: [Meta] = []
     @State private var hero: [Meta] = []
+    @State private var trendHero: [Meta] = []    // the banner when there is nothing to continue
     @State private var cw: [CWItem] = []
     @State private var loading = true
     @State private var loadGen = 0
@@ -116,8 +117,8 @@ struct HomeView: View {
         // HOME hero source (AJ Nov 15): the person's own Continue Watching, newest first —
         // "no top 10 [banner] if there is a continue watching". Empty CW (new profile) falls
         // back to the trending mix exactly as before. Top 10 ROW is unaffected.
-        let cwHero = cw.map(\.meta).filter { $0.background != nil || $0.poster != nil }
-        hero = Array((cwHero.isEmpty ? mix.filter { $0.background != nil || $0.poster != nil } : cwHero).prefix(7))
+        trendHero = Array(mix.filter { $0.background != nil || $0.poster != nil }.prefix(7))
+        paintHero()
         // For You — Movies then Shows, always on Home (addon algo → library rec graph → trending)
         let (fyM, fyS) = await forYouT
         guard gen == loadGen else { return }
@@ -164,13 +165,22 @@ struct HomeView: View {
         loading = false
     }
 
+    /// The banner follows Continue Watching: a title that left it (Clear Progress, finished) leaves the
+    /// banner too, right away.
+    private func paintHero() {
+        let cwHero = cw.map(\.meta).filter { $0.background != nil || $0.poster != nil }
+        let want = cwHero.isEmpty ? trendHero : Array(cwHero.prefix(7))
+        if want.map(\.id) != hero.map(\.id) { hero = want }
+    }
+
     /// Re-derive the Continue row (badges + air-time boosts) and repaint ONLY when something
     /// on screen actually changes (Android 2.0.256) — identical lists don't churn the row.
     private func refreshCW() async {
-        guard session.canStream else { if !cw.isEmpty { cw = [] }; return }
+        guard session.canStream else { if !cw.isEmpty { cw = []; paintHero() }; return }
         let fresh = await session.continueWatchingOrdered()
         let sig = { (l: [CWItem]) in l.map { "\($0.id)|\($0.newEps)|\($0.progress)|\($0.resumeKey)" } }
         if sig(fresh) != sig(cw) { cw = fresh }
+        if !hero.isEmpty || !trendHero.isEmpty { paintHero() }
         Task { try? await Task.sleep(for: .seconds(6)); await session.refreshEyes() }
     }
 }
@@ -296,9 +306,19 @@ struct HeroCard: View {
     let meta: Meta
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? meta.poster ?? "")) { img in
-                img.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: { Theme.card }
+            // the wide picture; without one the whole poster, never a zoomed-in piece of it
+            AsyncImage(url: URL(string: SmallArt.wide(meta) ?? "")) { phase in
+                if case .success(let img) = phase { img.resizable().aspectRatio(contentMode: .fill) }
+                else if case .empty = phase, SmallArt.wide(meta) != nil { Theme.card }
+                else {
+                    AsyncImage(url: URL(string: meta.poster ?? "")) { img in
+                        img.resizable().aspectRatio(contentMode: .fit)
+                    } placeholder: { Color.clear }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .padding(.trailing, Platform.isPad ? 40 : 14)
+                    .background(Theme.card)
+                }
+            }
             .frame(maxWidth: .infinity).frame(height: Platform.heroHeight).clipped()
             LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.35), location: 0.55),
                                    .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
