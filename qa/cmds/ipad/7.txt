@@ -1,0 +1,55 @@
+tap "Home"
+wait 2
+shot home-after
+tap "Settings"
+wait 1
+tap "Home" 0
+wait 1
+shot set-home
+tree
+tap "Live TV & Sports"
+wait 1
+shot set-live
+tap "Playback"
+wait 1
+shot set-playback
+tap "~Player"
+wait 1
+shot set-player
+tree
+swipe up
+wait 1
+shot set-player2
+tap "BackButton"
+wait 1
+tap "~Addons"
+wait 2
+shot set-addons
+tap "BackButton"
+wait 1
+tap "Look"
+wait 1
+shot set-look
+tap "~Accent color"
+wait 1
+shot set-accent
+tree
+tap "BackButton"
+wait 1
+tap "Notifications"
+wait 1
+shot set-notif
+tap "Help & About"
+wait 1
+shot set-help
+tap "~Report a problem"
+wait 1
+shot set-report
+tap "Cancel"
+wait 1
+tap "~Legal & About"
+wait 1
+shot set-legal
+tap "~Terms"
+wait 1
+shot set-terms

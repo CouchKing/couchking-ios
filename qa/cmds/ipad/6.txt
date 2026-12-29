@@ -1,0 +1,50 @@
+tap "Search"
+wait 2
+shot search-empty
+tap "~Movies, shows, people"
+wait 1
+type "shrek"
+wait 3
+shot s-shrek
+type ""
+type "steve carell"
+wait 3
+shot s-person
+type ""
+type "brekaing bad"
+wait 3
+shot s-misspell
+type ""
+type "zzqxjv"
+wait 3
+shot s-none
+type ""
+type "ESPN"
+wait 3
+shot s-channel
+type ""
+wait 2
+shot s-cleared
+type "shrek"
+wait 3
+tap "Shrek"
+wait 5
+shot movie-1
+tree
+wait 6
+shot movie-2
+tap "Library"
+wait 1
+shot movie-lib
+tap "Watched"
+wait 1
+tap "Like"
+wait 1
+shot movie-marks
+swipe up
+wait 2
+shot movie-scroll
+treeall
+swipe up
+wait 2
+shot movie-scroll2
