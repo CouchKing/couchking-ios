@@ -1,0 +1,17 @@
+tap "Look"
+wait 1.5
+tap "~Accent color"
+wait 1.5
+tap "Emerald"
+wait 4
+shot accent-kick
+tap "Settings"
+wait 2
+tap "Look"
+wait 1.5
+shot look
+tree
+xy 0.93 0.35
+wait 1
+shot look2
+tree
