@@ -179,6 +179,7 @@ struct TVDetail: View {
                             NavigationLink(value: m) { TVPoster(meta: m) }
                                 .buttonStyle(TVScaleButton(scale: 1.08, duration: 0.12))
                                 .padding(.horizontal, TV.dp(8)).padding(.vertical, TV.dp(6))
+                                .contextMenu { TVTitleMenu(meta: m) }
                         }
                     }
                     .padding(.leading, TV.dp(6)).padding(.top, TV.dp(8))
@@ -195,7 +196,12 @@ struct TVDetail: View {
         // every failure path = empty = no row)
         async let ml = MoreLike.items(session: session, titleId: meta.id)
         full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
-        if meta.type == "series", let v = full["videos"] as? [[String: Any]] { MetaCache.shared.put(meta.id, videos: v) }
+        if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
+            MetaCache.shared.put(meta.id, videos: v)
+            // opening the show clears its "+N" on every device (iPhone parity)
+            let key = episodes.filter { $0.airMs > 0 && !$0.unaired }.map { $0.season * 10000 + $0.episode }.max() ?? 0
+            session.dismissNewEpsBadge(meta.id, latestKey: key)
+        }
         if !session.canStream {
             providers = await TMDB.providers(imdb: meta.id, kind: meta.type == "series" ? "tv" : "movie") ?? TMDB.Providers()
         }
@@ -279,9 +285,11 @@ struct TVEpisodeStrip: View {
     @Binding var focused: Episode?
     @Namespace private var ns
     @State private var jump: String?
+    @State private var opened: String?      // where the strip opened: marking a season must not move it
 
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).sorted() }
     private var startId: String {
+        if let opened { return opened }
         if let last = (session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String,
            episodes.contains(where: { $0.id == last }) { return last }
         return episodes.first { !session.isWatched($0.id) && !$0.unaired }?.id ?? episodes.first?.id ?? ""
@@ -291,6 +299,9 @@ struct TVEpisodeStrip: View {
         let cur = focused ?? episodes.first { $0.id == startId }
         VStack(alignment: .leading, spacing: TV.dp(8)) {
             if seasons.count > 1 {
+                // a long show's seasons run past the edge: the row scrolls, and opens on the season you're on
+                ScrollViewReader { row in
+                ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: TV.dp(7)) {
                     ForEach(seasons, id: \.self) { s in
                         Button { jump = episodes.first { $0.season == s }?.id } label: {
@@ -300,9 +311,15 @@ struct TVEpisodeStrip: View {
                                 .background(cur?.season == s ? TV.accent : TV.chip, in: RoundedRectangle(cornerRadius: TV.dp(14)))
                         }
                         .buttonStyle(TVRingButton(radius: TV.dp(14)))
+                        .contextMenu { SeasonMarkButton(ids: Session.airedIds(episodes, season: s)) }
+                        .id(s)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, TV.dp(6)).padding(.vertical, TV.dp(6))
+                }
+                .onAppear { if let s = cur?.season { row.scrollTo(s, anchor: .center) } }
+                .onChange(of: cur?.season) { s in if let s { withAnimation { row.scrollTo(s, anchor: .center) } } }
+                }
                 .focusSection()
             }
             if let e = cur {
@@ -330,7 +347,7 @@ struct TVEpisodeStrip: View {
                 }
                 .focusScope(ns)
                 .onChange(of: jump) { id in if let id { withAnimation { proxy.scrollTo(id, anchor: .leading) }; jump = nil } }
-                .onAppear { proxy.scrollTo(startId, anchor: .leading) }
+                .onAppear { if opened == nil { opened = startId }; proxy.scrollTo(startId, anchor: .leading) }
             }
             .focusSection()
         }

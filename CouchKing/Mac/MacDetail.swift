@@ -190,6 +190,10 @@ struct MacDetail: View {
                 }
                 .labelsHidden().frame(width: 140)
             }
+            if !episodes.isEmpty {
+                SeasonMarkButton(ids: Session.airedIds(episodes, season: season))
+                    .buttonStyle(DeskButton(kind: .ghost, small: true))
+            }
         }
         .padding(.top, 19.2).padding(.bottom, 11.2)
         ForEach(episodes.filter { $0.season == season }.sorted { $0.episode < $1.episode }) { ep in

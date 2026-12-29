@@ -86,6 +86,7 @@ struct EpisodesView: View {
                                 Button("Season \(s)") { season = s }
                                     .buttonStyle(.bordered)
                                     .tint(s == season ? Theme.accent : .gray)
+                                    .contextMenu { SeasonMarkButton(ids: Session.airedIds(all, season: s)) }
                                     .id(s)
                             }
                         }
@@ -114,6 +115,19 @@ struct EpisodesView: View {
             EpisodeDetailView(meta: meta, ep: ep, episodes: all)
                 .ckLargeSheet()
         }
+    }
+}
+
+/// "Mark season Watched / Unwatched": the hold menu of a season (every platform).
+struct SeasonMarkButton: View {
+    @EnvironmentObject var session: Session
+    let ids: [String]
+    var body: some View {
+        let on = session.seasonWatched(ids)
+        Button(on ? "Mark season Unwatched" : "Mark season Watched", systemImage: on ? "eye.slash" : "eye") {
+            session.setWatchedMany(ids, !on)
+        }
+        .disabled(ids.isEmpty)
     }
 }
 
@@ -215,6 +229,30 @@ extension Session {
         clearServerResume(id: title)
         // that was the last of it: the show leaves Continue Watching too (Android 2.0.414)
         if !positions.keys.contains(where: { $0.hasPrefix(title + ":") }) { clearProgress(id: title) }
+    }
+
+    /// The episodes of a season that are out (only those can be marked).
+    static func airedIds(_ eps: [Episode], season: Int) -> [String] {
+        eps.filter { $0.season == season && $0.airMs > 0 && !$0.unaired }.map(\.id)
+    }
+    func seasonWatched(_ ids: [String]) -> Bool { !ids.isEmpty && ids.allSatisfy { isWatched($0) } }
+    /// Hold a season = the whole season watched or unwatched (Android setWatchedMany).
+    func setWatchedMany(_ list: [String], _ on: Bool) {
+        guard !list.isEmpty else { return }
+        var ps = pstate()
+        var ids = ps["watchedIds"] as? [String] ?? []
+        var added = ps["addedTs"] as? [String: Any] ?? [:]
+        var removed = ps["removedTs"] as? [String: Any] ?? [:]
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let have = Set(ids), these = Set(list)
+        if on {
+            for id in list where !have.contains(id) { ids.append(id); added["wt:" + id] = now; removed["wt:" + id] = nil }
+        } else {
+            ids.removeAll { these.contains($0) }
+            for id in list where have.contains(id) { removed["wt:" + id] = now }
+        }
+        ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
+        setPstate(ps)
     }
 
     func toggleEpisodeWatched(_ epId: String) {

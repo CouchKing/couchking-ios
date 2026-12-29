@@ -64,7 +64,7 @@ struct TVHome: View {
         }
         .focusScope(ns)
         .onAppear { board.session = session }
-        .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")") { await load() }
+        .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")|\(session.shelfLabels().joined(separator: ","))") { await load() }
         .onReceive(session.settled) { _ in Task { await refreshCW() } }
         .fullScreenCover(item: $resume) { item in
             let p = item.resumeKey.split(separator: ":")
@@ -108,12 +108,18 @@ struct TVHome: View {
         // person's shelf line-up); resolved long ago — empty = no strips, never an error
         let because = await becauseT
         guard gen == loadGen else { return }
-        for (label, items) in because { fresh.append((label, items)); rows = fresh }
-        for cat in session.enabledShelves() {
+        // the first one above the shelves, the rest after every third shelf, never side by side
+        let shelves = session.enabledShelves()
+        let strips = Array(because.prefix(max(1, min(5, 1 + shelves.count / 3))))
+        if let s = strips.first { fresh.append(s); rows = fresh }
+        var si = 1, shown = 0
+        for cat in shelves {
             let metas = await Catalog.shelf(session: session, cat)
             guard gen == loadGen else { return }
             if metas.isEmpty { continue }
             fresh.append((cat.name, Array(metas.prefix(60))))
+            shown += 1
+            if shown % 3 == 0 && si < strips.count { fresh.append(strips[si]); si += 1 }
             rows = fresh
         }
     }
