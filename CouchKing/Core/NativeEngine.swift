@@ -32,30 +32,20 @@ struct NativeTrack: Identifiable, Equatable {
     let codec: String
     let selected: Bool
     let forced: Bool
+    let hearing: Bool      // for the deaf and hard of hearing (SDH)
+    let described: Bool    // audio description
     let channels: Int
 
     /// "English · 5.1 · EAC3" style label for the audio menu.
     var audioLabel: String {
         var parts: [String] = []
-        let l = NativeTrack.langName(lang)
+        let l = TrackNames.language(lang)
         if !title.isEmpty { parts.append(title) } else if !l.isEmpty { parts.append(l) } else { parts.append("Track \(id)") }
-        if !title.isEmpty, !l.isEmpty, !title.lowercased().contains(l.lowercased()) { parts.insert(l, at: 0) }
-        if channels >= 8 { parts.append("7.1") } else if channels >= 6 { parts.append("5.1") }
-        else if channels == 2 { parts.append("Stereo") }
+        if !title.isEmpty, !l.isEmpty, !title.lowercased().contains(TrackNames.plain(l).lowercased()) { parts.insert(l, at: 0) }
+        if described, !title.lowercased().contains("descri") { parts.append("Audio description") }
+        if let c = TrackNames.channelText(channels), !title.contains(c) { parts.append(c) }
         if !codec.isEmpty { parts.append(codec.uppercased()) }
         return parts.joined(separator: " · ")
-    }
-
-    static func langName(_ code: String) -> String {
-        let c = code.lowercased()
-        if c.isEmpty || c == "und" { return "" }
-        let known = ["en": "English", "eng": "English", "es": "Spanish", "spa": "Spanish",
-                     "fr": "French", "fre": "French", "fra": "French", "de": "German",
-                     "ger": "German", "deu": "German", "it": "Italian", "ita": "Italian",
-                     "pt": "Portuguese", "por": "Portuguese", "ja": "Japanese", "jpn": "Japanese",
-                     "ko": "Korean", "kor": "Korean", "zh": "Chinese", "chi": "Chinese",
-                     "zho": "Chinese", "ru": "Russian", "rus": "Russian"]
-        return known[c] ?? code
     }
 }
 
@@ -460,8 +450,13 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-delay", String(format: "%.3f", Double(ms) / 1000))
     }
     /// The profile's subtitle look applied to in-file text tracks.
-    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {
-        let sig = "\(scale)|\(background)|\(outline)|\(position)"
+    /// `raise` = how much of the screen's height the controls cover right now: the text sits above them.
+    func applySubStyle(scale wanted: Double, background: Bool, outline: Bool, position: Int,
+                       raise: Double = 0, maxScale: Double = 9) {
+        let scale = min(wanted, max(0.4, maxScale))
+        let rest: Double = position >= 2 ? 82 : (position == 1 ? 91 : 100)
+        let pos = Int(max(30, min(rest, 100 - raise * 100)))
+        let sig = "\(scale)|\(background)|\(outline)|\(pos)"
         guard sig != lastStyle, let h = mpv else { return }
         lastStyle = sig
         mpv_set_property_string(h, "sub-scale", String(format: "%.2f", scale))
@@ -470,7 +465,7 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-outline-size", outline ? "3" : "0")
         mpv_set_property_string(h, "sub-border-size", outline ? "3" : "0")   // the same setting's older name
         mpv_set_property_string(h, "sub-shadow-offset", outline ? "1" : "0")
-        mpv_set_property_string(h, "sub-pos", position >= 2 ? "82" : (position == 1 ? "91" : "100"))
+        mpv_set_property_string(h, "sub-pos", String(pos))
     }
     /// fit / fill (stretch) / zoom (crop) — the player's Screen button.
     /// The engine only re-measures the screen when the video's own shape changes, so turning an iPad
@@ -646,6 +641,8 @@ final class NativeEngine {
                 out.append(NativeTrack(id: id, kind: type, lang: s(base + "lang"), title: s(base + "title"),
                                        codec: s(base + "codec"), selected: s(base + "selected") == "yes",
                                        forced: s(base + "forced") == "yes",
+                                       hearing: s(base + "hearing-impaired") == "yes",
+                                       described: s(base + "visual-impaired") == "yes",
                                        channels: Int(s(base + "demux-channel-count")) ?? 0))
             }
         }
@@ -738,7 +735,8 @@ final class NativeEngine {
     func selectAudio(_ id: Int) {}
     func selectSub(_ id: Int?) {}
     func setSubDelay(ms: Int) {}
-    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {}
+    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int,
+                       raise: Double = 0, maxScale: Double = 9) {}
     func setScale(_ mode: String) {}
     func statsLine() -> String { "" }
     func shutdown() {}

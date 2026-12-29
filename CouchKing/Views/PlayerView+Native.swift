@@ -94,7 +94,8 @@ extension PlayerView {
         e.setRate(rate)
         e.setScale(scaleMode)
         e.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
-                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
+                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0),
+                        raise: nativeCueLift.raise, maxScale: nativeCueLift.maxScale)
         e.setSubDelay(ms: subOffsetMs)
         e.open(url: playURL, startMs: fromMs, audioLang: audioLangWanted,
                headers: request.offline ? [:] : ["X-CK-Device": API.deviceId, "X-CK-Model": API.deviceModel])
@@ -148,7 +149,8 @@ extension PlayerView {
         n.setScale(scaleMode)
         n.setSubDelay(ms: subOffsetMs)
         n.applySubStyle(scale: session.pref("subScale", 1.0), background: session.pref("subBg", false),
-                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0))
+                        outline: session.pref("subOutline", true), position: session.pref("subPos", 0),
+                        raise: nativeCueLift.raise, maxScale: nativeCueLift.maxScale)
         tick(s.posMs)
         nowPlaying.update(posMs: s.posMs, durMs: s.durMs, playing: s.started && !s.paused && !s.eof, rate: rate)
         selfTestReport("playing")
@@ -216,8 +218,9 @@ extension PlayerView {
             let untagged = (rawLang.isEmpty || rawLang == "und") && t.title.isEmpty
             let lang = untagged ? "eng" : (rawLang.isEmpty ? "und" : rawLang)
             var name = "Embedded · " + (untagged ? "English (in-video)"
-                                        : (t.title.isEmpty ? (NativeTrack.langName(lang).isEmpty ? lang : NativeTrack.langName(lang)) : t.title))
-            if t.forced { name += " (forced)" }
+                                        : (t.title.isEmpty ? (TrackNames.language(lang).isEmpty ? "Unknown language" : TrackNames.language(lang)) : t.title))
+            if t.forced, !name.lowercased().contains("forced") { name += " (forced)" }
+            if t.hearing, !name.lowercased().contains("sdh") { name += " (SDH)" }
             return ["lang": lang, "name": name, "nsid": t.id]
         }
         // keep whatever is selected selected across the re-rank
@@ -237,6 +240,8 @@ extension PlayerView {
            subsWanted { pickSub(defaultSubIndex()) }
         else { upgradeSubToRemembered() }
     }
+
+    var nativeAudioNames: [String] { TrackNames.distinct(nativeAudio.map(\.audioLabel)) }
 
     var nativeAudioSelected: Int { nativeAudio.first(where: { $0.selected })?.id ?? -1 }
 

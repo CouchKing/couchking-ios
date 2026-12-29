@@ -161,6 +161,13 @@ extension ToolbarItemPlacement {
 }
 
 extension View {
+    /// Tells `set` how tall this view is, now and whenever that changes.
+    func ckHeight(_ set: @escaping (CGFloat) -> Void) -> some View {
+        background(GeometryReader { g in
+            Color.clear.onAppear { set(g.size.height) }.onChange(of: g.size.height) { h in set(h) }
+        })
+    }
+
     /// Inline navigation title (iPhone only — TV/Mac have no large-title bar).
     @ViewBuilder func ckInlineTitle() -> some View {
         #if os(iOS)
