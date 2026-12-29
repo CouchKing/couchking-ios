@@ -2,7 +2,7 @@ import SwiftUI
 
 // 🧒 KIDS PROFILES on iPhone / iPad (Android 2.0.369 + web parity).
 // A Kids profile gets ONE page built only from kid-rated lists: movies rated G or PG, shows
-// from the Kids category. No tabs, no settings, no Live TV. The optional PIN is asked on the
+// from the Kids category. No tabs, no Live TV; its few settings sit behind the PIN. The optional PIN is asked on the
 // "Who's watching?" screen when leaving; "Forgot PIN?" takes the account password.
 // Apple TV and Mac draw the same thing with their own pages (TV/KidsTVMac.swift); the lists,
 // the kid search and the PIN request below are shared.
@@ -10,6 +10,9 @@ import SwiftUI
 struct KidPinRequest: Identifiable {
     let id = UUID()
     let profile: Profile
+    var why = "leave it"
+    /// false = the PIN only opens this profile's settings; the device stays locked into it
+    var leaving = true
     let go: () -> Void
 }
 
@@ -43,7 +46,7 @@ struct KidPinSheet: View {
                         SecureField("PIN", text: $pin).keyboardType(.numberPad)
                         if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
                     } footer: {
-                        Text("\(request.profile.name) is a Kids profile. Its PIN is needed to leave it.")
+                        Text("\(request.profile.name) is a Kids profile. Its PIN is needed to \(request.why).")
                     }
                     Section {
                         Button("Unlock") { unlock() }.disabled(pin.isEmpty)
@@ -59,7 +62,7 @@ struct KidPinSheet: View {
     }
 
     private func finish() {
-        session.setKidLock("")
+        if request.leaving { session.setKidLock("") }
         let go = request.go
         dismiss()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { go() }   // after the sheet is gone
@@ -167,6 +170,8 @@ struct KidsHomeView: View {
     @State private var results: [Meta] = []
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var pinAsk: KidPinRequest?
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -201,18 +206,31 @@ struct KidsHomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { openSettings() } label: { Image(systemName: "gearshape.fill").foregroundStyle(Theme.dim) }
+                        .accessibilityLabel("Settings")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { session.switchProfile("") } label: {   // back to "Who's watching?" (PIN asked there)
                         FaceCircle(profile: session.activeProfile, size: 30)
                     }
                 }
             }
             .navigationDestination(for: Meta.self) { DetailView(meta: $0) }
+            .navigationDestination(isPresented: $showSettings) { KidsSettingsView() }
+            .sheet(item: $pinAsk) { r in KidPinSheet(request: r) }
             .onChange(of: q) { _ in runSearch() }
             .task(id: session.currentProfile) {
                 if let p = session.activeProfile, p.kid, !p.pin.isEmpty { session.setKidLock(p.id) }
                 await load()
             }
         }
+    }
+
+    /// The grown-up's page: PIN first, when there is one.
+    private func openSettings() {
+        guard let p = session.activeProfile else { return }
+        if p.pin.isEmpty { showSettings = true }
+        else { pinAsk = KidPinRequest(profile: p, why: "change its settings", leaving: false) { showSettings = true } }
     }
 
     private func runSearch() {
@@ -248,6 +266,39 @@ struct KidsHomeView: View {
         }
         rows = built
         loading = false
+    }
+}
+
+/// A Kids profile's own settings (AJ Dec 29): color, playing on, "Are you still watching?",
+/// subtitles. Only touches this profile.
+struct KidsSettingsView: View {
+    @EnvironmentObject var session: Session
+    var body: some View {
+        let subLang: String = session.pref("subLang", "off")
+        List {
+            Section {
+                NavigationLink { AccentPickerView() } label: {
+                    SettingRowLabel(label: "Color", value: session.pref("accentName", "Royal (default)"))
+                }
+                SettingSwitch(label: "Autoplay next episode", key: "autoplayNext", def: true)
+                PrefPicker(label: "Ask \"Are you still watching?\"", key: "stillEps", def: 3,
+                           options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
+                SettingRow(label: "Subtitles", value: subLang == "off" ? "Off" : "English") {
+                    session.setPref("subLang", subLang == "off" ? "en" : "off")
+                }
+                PrefPicker(label: "Subtitle size", key: "subScale", def: 1.0,
+                           options: [(0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge")])
+            } footer: {
+                Text((session.activeProfile?.pin ?? "").isEmpty
+                     ? "Only for this profile. Add a PIN in Edit profile to lock this page."
+                     : "Only for this profile. Locked with its PIN.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .ckPadColumn()
+        .background(Theme.bg)
+        .navigationTitle("\(session.activeProfile?.name ?? "Kids")'s settings")
     }
 }
 #endif

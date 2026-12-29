@@ -658,7 +658,7 @@ struct ProfileEditView: View {
                     }
                 } footer: {
                     if kid {
-                        Text("Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile; leave it empty for no PIN.")
+                        Text("Only G and PG movies and kids' shows. Add a PIN if you want one to be needed to leave this profile or change its settings; leave it empty for no PIN.")
                     }
                 }
             }

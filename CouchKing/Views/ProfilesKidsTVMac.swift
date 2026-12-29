@@ -163,7 +163,7 @@ struct HubKidPin: View {
                 HubPill(text: busy ? "Checking…" : "Remove PIN") { removePin() }
                 HubRow(label: "Back") { forgot = false; error = "" }
             } else {
-                HubDim(text: "\(request.profile.name) is a Kids profile. Its PIN is needed to leave it.")
+                HubDim(text: "\(request.profile.name) is a Kids profile. Its PIN is needed to \(request.why).")
                 HubField(hint: "PIN", text: $pin, secure: true).ckNumberField()
                 if !error.isEmpty { HubErrorText(text: error) }
                 HubPill(text: "Unlock") { unlock() }
@@ -174,7 +174,7 @@ struct HubKidPin: View {
     }
 
     private func finish() {
-        session.setKidLock("")
+        if request.leaving { session.setKidLock("") }
         let go = request.go
         onClose()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { go() }   // after the prompt is gone
@@ -222,6 +222,35 @@ struct HubErrorText: View {
     }
 }
 
+/// A Kids profile's own settings (AJ Dec 29): color, playing on, "Are you still watching?",
+/// subtitles. Behind the profile's PIN; only touches this profile.
+struct HubKidsSettings: View {
+    @EnvironmentObject var session: Session
+    @State private var colors = false
+    private let sizes: [(String, Double)] = [("Small", 0.8), ("Normal", 1.0), ("Large", 1.3), ("Huge", 1.6)]
+    var body: some View {
+        let scale: Double = session.pref("subScale", 1.0)
+        let cur: Int = sizes.firstIndex { abs($0.1 - scale) < 0.01 } ?? 1
+        let subLang: String = session.pref("subLang", "off")
+        let ask: Int = min(10, max(0, session.pref("stillEps", 3)))
+        let locked = !(session.activeProfile?.pin ?? "").isEmpty
+        HubPage(title: "\(session.activeProfile?.name ?? "Kids")'s settings") {
+            HubDim(text: locked ? "Only for this profile. Locked with its PIN."
+                                : "Only for this profile. Add a PIN in Edit profile to lock this page.")
+            HubRow(label: "Color", value: session.pref("accentName", "Royal (default)")) { colors = true }
+            HubSwitch(label: "Autoplay next episode", key: "autoplayNext", def: true)
+            HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
+                session.setPref("stillEps", (ask + 1) % 11)
+            }
+            HubToggle(label: "Subtitles", on: subLang != "off") { session.setPref("subLang", $0 ? "en" : "off") }
+            HubRow(label: "Subtitle size", value: sizes[cur].0) {
+                session.setPref("subScale", sizes[(cur + 1) % sizes.count].1)
+            }
+        }
+        .navigationDestination(isPresented: $colors) { HubAccent() }
+    }
+}
+
 // MARK: - kids home
 
 #if os(tvOS)
@@ -237,6 +266,8 @@ struct TVKidsHome: View {
     @State private var results: [Meta] = []
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var pinAsk: KidPinRequest?
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
@@ -248,6 +279,12 @@ struct TVKidsHome: View {
                             .padding(TV.dp(12))
                             .background(TV.card, in: RoundedRectangle(cornerRadius: TV.dp(8)))
                             .frame(width: TV.dp(420))
+                        Button { openSettings() } label: {
+                            Text("Settings").font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
+                                .padding(.horizontal, TV.dp(16)).padding(.vertical, TV.dp(12))
+                                .background(TV.card2, in: RoundedRectangle(cornerRadius: TV.dp(22)))
+                        }
+                        .buttonStyle(TVRingButton(radius: TV.dp(22)))
                         Button { session.switchProfile("") } label: {
                             HStack(spacing: TV.dp(8)) {
                                 FaceCircle(profile: session.activeProfile, size: TV.dp(28))
@@ -282,6 +319,10 @@ struct TVKidsHome: View {
                 }
             }
             .navigationDestination(for: Meta.self) { TVDetail(meta: $0) }
+            .navigationDestination(isPresented: $showSettings) { HubKidsSettings() }
+        }
+        .fullScreenCover(item: $pinAsk) { r in
+            HubKidPin(request: r, onClose: { pinAsk = nil }).environmentObject(session)
         }
         .onAppear { board.session = session }
         .onChange(of: q) { _ in runSearch() }
@@ -297,6 +338,13 @@ struct TVKidsHome: View {
     private func kidNote(_ t: String) -> some View {
         Text(t).font(.system(size: TV.sp(13))).foregroundStyle(TV.dim)
             .padding(.leading, TV.dp(14)).padding(.vertical, TV.dp(12))
+    }
+
+    /// The grown-up's page: PIN first, when there is one.
+    private func openSettings() {
+        guard let p = session.activeProfile else { return }
+        if p.pin.isEmpty { showSettings = true }
+        else { pinAsk = KidPinRequest(profile: p, why: "change its settings", leaving: false) { showSettings = true } }
     }
 
     private func runSearch() {
@@ -328,6 +376,8 @@ struct MacKidsHome: View {
     @State private var results: [Meta] = []
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var pinAsk: KidPinRequest?
+    @State private var showSettings = false
 
     var body: some View {
         ZStack {
@@ -337,6 +387,8 @@ struct MacKidsHome: View {
                         HStack(spacing: 12) {
                             DeskField(placeholder: "Search kids' movies and shows", text: $q)
                             Spacer(minLength: 0)
+                            Button("Settings") { openSettings() }
+                                .buttonStyle(DeskButton(kind: .ghost, small: true))
                             Button { session.switchProfile("") } label: {
                                 HStack(spacing: 8) {
                                     FaceCircle(profile: session.activeProfile, size: 26)
@@ -374,7 +426,9 @@ struct MacKidsHome: View {
                 }
                 .background(Desk.bg)
                 .navigationDestination(for: Meta.self) { MacDetail(meta: $0) }
+                .navigationDestination(isPresented: $showSettings) { HubKidsSettings() }
             }
+            if let r = pinAsk { HubKidPin(request: r, onClose: { pinAsk = nil }).zIndex(50) }
             // the in-window player covers the page (MacShell does this for the normal app)
             if let v = overlayHost.content {
                 v.transition(.opacity).zIndex(100)
@@ -390,6 +444,13 @@ struct MacKidsHome: View {
             rows = await KidsCatalog.loadRows()
             loading = false
         }
+    }
+
+    /// The grown-up's page: PIN first, when there is one.
+    private func openSettings() {
+        guard let p = session.activeProfile else { return }
+        if p.pin.isEmpty { showSettings = true }
+        else { pinAsk = KidPinRequest(profile: p, why: "change its settings", leaving: false) { showSettings = true } }
     }
 
     private func runSearch() {
