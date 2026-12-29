@@ -1,0 +1,24 @@
+tap "BackButton"
+wait 3
+shot home-cw
+tree
+hold "~The Office" 0
+wait 1
+shot cw-hold
+xy 0.5 0.92
+wait 1
+tap "~The Office" 0
+wait 4
+shot cw-tap
+wait 8
+shot cw-resumed
+gone "xmark" 10
+xy 0.5 0.3
+wait 0.5
+shot cw-resumed-controls
+tap "Episodes"
+wait 1.5
+shot eps-menu
+tree
+wait 3
+shot eps-menu2
