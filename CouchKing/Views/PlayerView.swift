@@ -268,6 +268,9 @@ struct PlayerView: View {
             }
             #if os(iOS)
             if showSubPanel { subSidePanel.transition(.move(edge: .trailing)) }
+            // drawn inside the player: a sheet covers the whole screen sideways, iOS then told the player it was
+            // gone, and it stopped, reloaded and started a paused video (test crew, Dec 29)
+            if showEpisodes, !allEpisodes.isEmpty { phoneEpisodes.transition(.move(edge: .bottom)) }
             if showGuideOverlay { phoneGuide.transition(.opacity) }
             #endif
         }
@@ -353,19 +356,6 @@ struct PlayerView: View {
             afterMultiview()
         }) {
             MultiviewView(seed: request.meta, onFull: { mvFull = $0 })
-        }
-        .sheet(isPresented: $showEpisodes) {
-            // NO detents: a medium sheet is illegal in landscape (compact height) and iOS
-            // dismisses it the moment it appears — the "episode list opens then closes
-            // instantly" bug. Full sheet works in both orientations.
-            EpisodePanel(meta: request.meta, episodes: allEpisodes,
-                         currentId: posKey()) { ep in
-                showEpisodes = false
-                epTouched = true
-                Task { await playEpisode(ep, idle: 0) }
-            }
-            .id(posKey())   // play-next swaps the episode in place — rebuild so the purple
-                            // current-episode highlight and auto-scroll follow (AJ)
         }
         #endif
     }
@@ -673,6 +663,26 @@ struct PlayerView: View {
     /// watch while picking a track. Full style options behind the ⚙︎.
     #if os(iOS)
     @State private var subLook = false
+    #if os(iOS)
+    /// The episode list along the bottom of the picture. A tap on the picture closes it.
+    var phoneEpisodes: some View {
+        VStack(spacing: 0) {
+            Color.black.opacity(0.35).contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showEpisodes = false }; scheduleHide() }
+            EpisodePanel(meta: request.meta, episodes: allEpisodes, currentId: posKey(), inPlayer: true,
+                         onClose: { withAnimation(.easeOut(duration: 0.2)) { showEpisodes = false }; scheduleHide() }) { ep in
+                showEpisodes = false
+                epTouched = true
+                Task { await playEpisode(ep, idle: 0) }
+            }
+            .id(posKey())   // the next episode swaps in place: the highlight and the scroll follow
+            .frame(height: 236)
+            .background(Theme.bg.opacity(0.96).ignoresSafeArea())
+        }
+        .environment(\.colorScheme, .dark)
+    }
+    #endif
+
     var subSidePanel: some View {
         HStack(spacing: 0) {
             Spacer()
@@ -2752,6 +2762,8 @@ struct EpisodePanel: View {
     let meta: Meta
     let episodes: [Episode]
     let currentId: String
+    var inPlayer = false
+    var onClose: () -> Void = {}
     let onPick: (Episode) -> Void
     @State private var season = 0
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).filter { $0 > 0 }.sorted() }
@@ -2763,7 +2775,39 @@ struct EpisodePanel: View {
         return min(1, pos / dur)
     }
     var body: some View {
+        if inPlayer {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(meta.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                    Spacer()
+                    Button(action: onClose) { Image(systemName: "xmark").foregroundStyle(.white).frame(width: 44, height: 32) }
+                }
+                .padding(.leading, Platform.gutter).padding(.trailing, 8)
+                rows
+            }
+            .padding(.top, 8)
+            .onAppear { season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0 }
+        } else { sheet }
+    }
+    private var sheet: some View {
         NavigationStack {
+            rows
+            .padding(.top, 10)
+            .background(Theme.bg)
+            .navigationTitle(meta.name)
+            .ckInlineTitle()
+            #if os(macOS)
+            // a Mac sheet has no swipe-down: Close (and Esc) dismisses it
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { panelDismiss() } }
+            }
+            #endif
+            .onAppear {
+                season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0
+            }
+        }
+    }
+    @ViewBuilder private var rows: some View {
             VStack(alignment: .leading, spacing: 10) {
                 ScrollViewReader { row in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -2828,23 +2872,11 @@ struct EpisodePanel: View {
                         }.padding(.horizontal, Platform.gutter)
                     }
                     .onAppear { proxy.scrollTo(currentId, anchor: .center) }
+                    // the season is known a moment after the row is drawn
+                    .onChange(of: season) { _ in DispatchQueue.main.async { proxy.scrollTo(currentId, anchor: .center) } }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(.top, 10)
-            .background(Theme.bg)
-            .navigationTitle(meta.name)
-            .ckInlineTitle()
-            #if os(macOS)
-            // a Mac sheet has no swipe-down: Close (and Esc) dismisses it
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { panelDismiss() } }
-            }
-            #endif
-            .onAppear {
-                season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0
-            }
-        }
     }
 }
 
