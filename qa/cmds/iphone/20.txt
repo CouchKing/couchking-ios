@@ -1,0 +1,23 @@
+tap "Live TV"
+wait 8
+shot live
+swipe up
+wait 2
+shot live-down
+tap "On Now"
+wait 4
+shot onnow
+swipe up
+wait 2
+shot onnow-down
+tap "Settings"
+wait 3
+shot set1
+swipe up
+wait 2
+shot set2
+tree
+swipe up
+wait 2
+shot set3
+tree
