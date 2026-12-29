@@ -42,8 +42,13 @@ import ObjectiveC
         func walk(_ e: XCUIElementSnapshot) {
             let v = (e.value as? String) ?? (e.value.map { "\($0)" } ?? "")
             let lab = e.label.isEmpty ? (e.title.isEmpty ? (e.placeholderValue ?? "") : e.title) : e.label
+            #if os(macOS)
+            let foc = false
+            #else
+            let foc = e.hasFocus
+            #endif
             r.append(El(label: lab, value: v, ident: e.identifier, type: "\(e.elementType.rawValue)", f: e.frame,
-                        focus: e.hasFocus, on: e.isSelected, enabled: e.isEnabled))
+                        focus: foc, on: e.isSelected, enabled: e.isEnabled))
             e.children.forEach(walk)
         }
         walk(s)
