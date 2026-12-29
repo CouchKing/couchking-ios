@@ -1,34 +1,22 @@
 launch
 waitfor "Sign in" 30
 wait 1
-shot login
-tree
-tap "Sign in"
-wait 1
-shot login-noterms
 tap "~I agree to the Terms"
-tap "Sign in"
-wait 1
-shot login-empty
-tap "Forgot password?"
-wait 1
-shot forgot
-tap "~Back"
-tap "New here? Create account"
-wait 1
-shot create
-tap "Create account"
-wait 1
-shot create-empty
-tap "Already have an account? Sign in"
-wait 1
 tap "Email"
 type "ck-rig@couchking.app"
 tap "Password"
-type "wrong-pass"
-wait 1
-shot login-filled
+type "rig-test-2026"
 tap "Sign in"
-wait 4
-shot wrong-pass
+wait 3
+shot after
+sys "Don’t Allow" 5
+wait 1
+tap "Not Now"
+wait 1.5
+tap "Not now"
+wait 1
+shot picker
+tap "~syncer"
+wait 5
+shot home
 tree
