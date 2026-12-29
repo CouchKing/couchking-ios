@@ -1,0 +1,14 @@
+tap "~🔍"
+wait 1.5
+tap "~Search movies"
+wait .5
+type "the office"
+wait 4
+xy 173 280
+wait 6
+shot show
+tree
+swipe up
+wait 1.5
+shot show2
+tree

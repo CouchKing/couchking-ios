@@ -1,0 +1,19 @@
+drag 0.5 0.1 0.5 0.95
+wait 2
+shot closed
+tree
+drag 0.42 0.757 0.7 0.757
+wait 1
+shot seek0
+wait 4
+shot seek5
+wait 5
+shot seek10
+wait 5
+shot seek15
+wait 10
+shot seek25
+tree
+xy 0.5 0.3
+wait 0.5
+shot ctl
