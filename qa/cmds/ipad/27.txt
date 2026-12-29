@@ -1,0 +1,18 @@
+tap "Clear text"
+wait 1
+swipe down
+xy 0.8 0.2
+wait 2
+shot cleared
+holdxy 0.7 0.47
+wait 1.5
+shot reminder
+tree
+xy 0.95 0.12
+wait 1
+tap "Tomorrow"
+wait 2
+shot tomorrow
+tap "On Now"
+wait 2
+shot onnow
