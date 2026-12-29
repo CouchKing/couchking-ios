@@ -190,6 +190,8 @@ enum ShelfCatalog {
         tm("Apple TV+", "series", prov("tv", "350")),
         tm("Paramount+", "series", prov("tv", "2303|2616|531")),
         tm("Peacock", "series", prov("tv", "386")),
+        tm("Acorn TV", "series", prov("tv", "87")),
+        tm("BritBox", "series", prov("tv", "151")),
         cine("Action", "movie", "top", "Action"),
         cine("Comedy", "movie", "top", "Comedy"),
         cine("Horror", "movie", "top", "Horror"),
@@ -211,7 +213,7 @@ enum ShelfCatalog {
                            "Top Rated Movies", "Top Rated Series", "True Crime"]
 
     /// Shelf-picker groups (Android showShelfPicker sections).
-    static let providers = ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock"]
+    static let providers = ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock", "Acorn TV", "BritBox"]
     static let channels = ["Hallmark", "Hallmark New", "Hallmark Series", "Hallmark Christmas Movies",
                            "Anime", "Anime Movies",
                            "Marvel: Release Order", "Marvel: Chronological", "Marvel Movies", "Marvel Series", "X-Men Movies"]
