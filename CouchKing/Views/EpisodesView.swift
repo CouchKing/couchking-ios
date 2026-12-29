@@ -255,6 +255,7 @@ extension Session {
         }
         ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+        if on { Task { await finishedByMarks(list[0]) } }
     }
 
     func toggleEpisodeWatched(_ epId: String) {
@@ -270,6 +271,7 @@ extension Session {
         } else { ids.append(epId); added["wt:" + epId] = now }
         ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+        if !watched { Task { await finishedByMarks(epId) } }
     }
 
     /// An episode or a season was un-marked: the show isn't all watched any more, so its own mark
