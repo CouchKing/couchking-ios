@@ -1,5 +1,24 @@
 import SwiftUI
 
+extension View {
+    /// "Delete profile “Sam”?" — every way to delete a profile asks first (Dec 29).
+    func confirmDeleteProfile(_ asked: Binding<Profile?>, _ go: @escaping (Profile) -> Void) -> some View {
+        alert("Delete profile “\(asked.wrappedValue?.name ?? "")”?",
+              isPresented: Binding(get: { asked.wrappedValue != nil }, set: { if !$0 { asked.wrappedValue = nil } }),
+              presenting: asked.wrappedValue) { p in
+            Button("Delete", role: .destructive) { go(p) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Its library, progress and watched marks go with it.") }
+    }
+    /// "Sign out?" — with an easy way back.
+    func confirmSignOut(_ asked: Binding<Bool>, _ go: @escaping () -> Void) -> some View {
+        alert("Sign out?", isPresented: asked) {
+            Button("Sign out", role: .destructive) { go() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("You need your email and password to sign back in on this device.") }
+    }
+}
+
 struct ProfilePickerView: View {
     @EnvironmentObject var session: Session
     var body: some View {
@@ -16,6 +35,7 @@ struct ProfilePickerView: View {
     // each, "＋ Add profile" while < 5, long-press a face to edit or remove it.
     @State private var edit: Profile?
     @State private var adding = false
+    @State private var toDelete: Profile?
     #if os(iOS)
     @State private var pinAsk: KidPinRequest?
     /// Run `go` — after the PIN when this iPhone is locked into a Kids profile and `go` leaves it.
@@ -25,6 +45,11 @@ struct ProfilePickerView: View {
     #else
     private func kidGate(_ target: String?, _ go: @escaping () -> Void) { go() }
     #endif
+    /// Behind a PIN the question waits until the PIN page is gone, or iOS would drop it.
+    private func askDelete(_ p: Profile) {
+        let locked = session.kidLock != nil
+        kidGate(nil) { DispatchQueue.main.asyncAfter(deadline: .now() + (locked ? 0.7 : 0)) { toDelete = p } }
+    }
     private var phonePicker: some View {
         NavigationStack {
             ScrollView {
@@ -48,7 +73,7 @@ struct ProfilePickerView: View {
                             .contextMenu {
                                 Button("Edit profile", systemImage: "pencil") { kidGate(nil) { edit = p } }
                                 if session.profiles.count > 1 {
-                                    Button("Delete profile", systemImage: "trash", role: .destructive) { kidGate(nil) { session.deleteProfile(p.id) } }
+                                    Button("Delete profile", systemImage: "trash", role: .destructive) { askDelete(p) }
                                 }
                             }
                         }
@@ -77,6 +102,7 @@ struct ProfilePickerView: View {
             .background(Theme.bg)
             .sheet(item: $edit) { p in NavigationStack { ProfileEditView(profile: p) } }
             .sheet(isPresented: $adding) { NavigationStack { ProfileEditView(profile: nil) } }
+            .confirmDeleteProfile($toDelete) { session.deleteProfile($0.id) }
             #if os(iOS)
             .sheet(item: $pinAsk) { r in KidPinSheet(request: r) }
             #endif

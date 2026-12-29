@@ -54,9 +54,16 @@ struct TVWhoIsWatching: View {
     @Namespace private var ns
     @State private var path: [ProfileRoute] = []
     @State private var pinAsk: KidPinRequest?
+    @State private var toDelete: Profile?
     /// Run `go` — after the PIN when this Apple TV is locked into a Kids profile and `go` leaves it.
     private func kidGate(_ target: String?, _ go: @escaping () -> Void) {
         if let kp = session.kidLock, target != kp.id { pinAsk = KidPinRequest(profile: kp, go: go) } else { go() }
+    }
+
+    /// Behind a PIN the question waits until the PIN page is gone, or it would not show.
+    private func askDelete(_ p: Profile) {
+        let locked = session.kidLock != nil
+        kidGate(nil) { DispatchQueue.main.asyncAfter(deadline: .now() + (locked ? 0.7 : 0)) { toDelete = p } }
     }
 
     var body: some View {
@@ -82,7 +89,7 @@ struct TVWhoIsWatching: View {
                         .contextMenu {
                             Button("Edit profile") { kidGate(nil) { path.append(.edit(p.id)) } }
                             if session.profiles.count > 1 {
-                                Button("Delete profile", role: .destructive) { kidGate(nil) { session.deleteProfile(p.id) } }
+                                Button("Delete profile", role: .destructive) { askDelete(p) }
                             }
                         }
                     }
@@ -119,6 +126,7 @@ struct TVWhoIsWatching: View {
         .fullScreenCover(item: $pinAsk) { r in
             HubKidPin(request: r, onClose: { pinAsk = nil }).environmentObject(session)
         }
+        .confirmDeleteProfile($toDelete) { session.deleteProfile($0.id) }
     }
 
     private func face<A: View>(_ avatar: A, _ name: String, dim: Bool, tag: String = "") -> some View {
@@ -154,6 +162,7 @@ struct ProfileFormHub: View {
     @State private var pin = ""
     @State private var pinError = ""
     @State private var loaded = false
+    @State private var toDelete: Profile?
 
     #if os(tvOS)
     private static let faceSize = TV.dp(84)
@@ -190,9 +199,10 @@ struct ProfileFormHub: View {
             }
             HubPill(text: first ? "Start watching" : (profile == nil ? "Create" : "Save")) { save() }
             if let p = profile, session.profiles.count > 1 {
-                HubRow(label: "Delete profile") { session.deleteProfile(p.id); dismiss() }
+                HubRow(label: "Delete profile") { toDelete = p }
             }
         }
+        .confirmDeleteProfile($toDelete) { session.deleteProfile($0.id); dismiss() }
         .onAppear {
             guard !loaded else { return }   // coming back from the picture chooser must not reset the form
             loaded = true
@@ -252,7 +262,7 @@ struct MacProfileManager: View {
             .fixedSize()
             .background(Desk.card, in: RoundedRectangle(cornerRadius: 16))
             if let p = confirmDelete {
-                ConfirmCard(title: "Delete profile \"\(p.name)\"?", text: "Its watch history goes with it.", confirm: "Delete") {
+                ConfirmCard(title: "Delete profile \"\(p.name)\"?", text: "Its library, progress and watched marks go with it.", confirm: "Delete") {
                     let wasCurrent = p.id == session.currentProfile
                     session.deleteProfile(p.id)
                     if wasCurrent, let first = session.profiles.first { session.switchProfile(first.id) }
@@ -283,9 +293,9 @@ struct MacProfileManager: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(DeskButton(kind: p.id == session.currentProfile ? .primary : .ghost))
-                    Button("✎") { kidGate(nil) { open(p) } }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Edit")
+                    Button { kidGate(nil) { open(p) } } label: { Image(systemName: "pencil") }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Edit")
                     if session.profiles.count > 1 {
-                        Button("🗑") { kidGate(nil) { confirmDelete = p } }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Delete profile")
+                        Button { kidGate(nil) { confirmDelete = p } } label: { Image(systemName: "trash") }.buttonStyle(DeskButton(kind: .ghost, small: true)).help("Delete profile")
                     }
                 }
             }
