@@ -46,6 +46,8 @@ jobs:
           CK_NATIVE_SELFTEST="$HDR" CK_NATIVE_REPORT=/tmp/ck-lldb lldb -b -o run -k 'bt all' -k 'register read' -k quit -- "$APP/Contents/MacOS/CouchKing" -ApplePersistenceIgnoreState YES > out/lldb.txt 2>&1 &
           L=$!; for s in $(seq 1 60); do sleep 1; kill -0 $L 2>/dev/null || break; done; pkill -x CouchKing; kill $L 2>/dev/null
           grep -a -A60 "stop reason" out/lldb.txt | cut -c1-220 | head -90
+          MVK_CONFIG_USE_MTLHEAP=0 one hdr-noheap "$HDR" ""
+          MVK_CONFIG_USE_MTLHEAP=0 one sdr-noheap "$SDR" ""
           MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 one hdr-noargbuf "$HDR" ""
           MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0 one sdr-noargbuf "$SDR" ""
           one sdr "$SDR" ""
