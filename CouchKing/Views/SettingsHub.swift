@@ -529,6 +529,10 @@ struct HubPlayer: View {
             }
             HubSection(text: "PLAYBACK")
             HubToggle(label: "Autoplay next episode", on: autoNext) { session.setPref("autoplayNext", $0) }
+            let ask: Int = min(10, max(0, session.pref("stillEps", 3)))
+            HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
+                session.setPref("stillEps", (ask + 1) % 11)
+            }
             HubRow(label: "Seek step", value: "\(seek)s") {
                 let steps = [5, 10, 15, 30]
                 let i = steps.firstIndex(of: seek) ?? 1

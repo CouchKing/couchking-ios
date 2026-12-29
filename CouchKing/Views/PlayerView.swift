@@ -2491,12 +2491,13 @@ struct PlayerView: View {
         }
         guard !isLive, session.pref("autoplayNext", true), request.season != nil,
               let ep = nextEp else { close(); return }
-        // 2 consecutive fully-input-less auto-advances → ask before rolling a third
+        // N consecutive fully-input-less auto-advances → ask before rolling the next
         // …and only an episode that really ran in this sitting (10+ minutes on screen) counts;
         // a short hop to the end neither adds to nor clears the tally
         let ranHere = Date().timeIntervalSince(epOpenedAt) >= 600
         let idle = epTouched ? 0 : request.idleEps + (ranHere ? 1 : 0)
-        if idle >= 2 {
+        let askAfter: Int = min(10, max(0, session.pref("stillEps", 3)))   // the profile's own setting, 0 = never ask
+        if askAfter > 0, idle >= askAfter {
             showNextUp = false
             showStillWatching = true
             Task {   // no answer in 5 minutes = stop playback and exit

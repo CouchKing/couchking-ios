@@ -313,6 +313,8 @@ struct PlayerSettingsView: View {
     /// Audio-track preference codes (Android audioLang): the language the player defaults to,
     /// "any" = whatever the file's first/original track is. Matched by language-code prefix.
     static let audioCodes = ["en", "es", "fr", "de", "it", "pt", "ja", "any"]
+    /// "Are you still watching?" choices: 0 = Off, else after that many hands-off episodes.
+    static func askName(_ n: Int) -> String { n == 0 ? "Off" : n == 1 ? "After 1 episode" : "After \(n) episodes" }
     static func audioName(_ c: String) -> String {
         ["en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
          "pt": "Portuguese", "ja": "Japanese", "any": "Original"][c] ?? "English"
@@ -358,6 +360,8 @@ struct PlayerSettingsView: View {
                 SettingRow(label: "Autoplay next episode", value: autoNext ? "On" : "Off") {
                     session.setPref("autoplayNext", !autoNext)
                 }
+                PrefPicker(label: "Ask \"Are you still watching?\"", key: "stillEps", def: 3,
+                           options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
                 SettingRow(label: "Seek step", value: "\(seek)s") {
                     let steps = [5, 10, 15, 30]
                     let i = steps.firstIndex(of: seek) ?? 1
