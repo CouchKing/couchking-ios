@@ -1,16 +1,13 @@
-name: qa-apple
+name: qa-iphone
 on:
-  push: { branches: [qa-apple], paths: ['qa/RUN'] }
+  push: { branches: [qa-apple], paths: ['qa/RUN-iphone'] }
 permissions: { contents: read }
 jobs:
   walk:
-    strategy:
-      fail-fast: false
-      matrix: { dev: [iphone, ipad, tv, mac] }
-    name: qa-${{ matrix.dev }}
+    name: qa-iphone
     runs-on: macos-15
     timeout-minutes: 150
-    env: { DEV: "${{ matrix.dev }}", RUNNER_TRACKING_ID: "" }
+    env: { DEV: "iphone", RUNNER_TRACKING_ID: "" }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -19,228 +16,228 @@ jobs:
         run: bash qa/build.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-build", path: build.log, if-no-files-found: ignore }
+        with: { name: "iphone-build", path: build.log, if-no-files-found: ignore }
       - name: Round 0
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 0
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r00", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r00", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 1
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r01", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r01", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 2
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 2
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r02", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r02", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 3
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 3
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r03", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r03", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 4
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 4
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r04", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r04", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 5
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 5
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r05", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r05", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 6
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 6
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r06", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r06", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 7
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 7
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r07", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r07", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 8
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 8
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r08", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r08", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 9
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 9
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r09", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r09", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 10
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 10
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r10", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r10", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 11
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 11
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r11", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r11", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 12
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 12
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r12", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r12", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 13
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 13
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r13", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r13", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 14
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 14
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r14", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r14", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 15
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 15
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r15", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r15", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 16
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 16
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r16", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r16", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 17
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 17
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r17", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r17", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 18
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 18
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r18", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r18", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 19
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 19
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r19", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r19", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 20
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 20
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r20", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r20", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 21
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 21
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r21", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r21", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 22
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 22
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r22", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r22", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 23
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 23
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r23", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r23", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 24
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 24
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r24", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r24", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 25
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 25
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r25", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r25", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 26
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 26
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r26", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r26", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 27
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 27
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r27", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r27", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 28
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 28
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r28", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r28", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 29
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 29
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r29", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r29", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 30
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 30
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r30", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r30", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
       - name: Round 31
         timeout-minutes: 20
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash qa/round.sh 31
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.dev }}-r31", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "iphone-r31", path: /tmp/ckqa/up, if-no-files-found: ignore, retention-days: 7 }
