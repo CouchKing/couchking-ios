@@ -285,6 +285,7 @@ final class Session: ObservableObject {
         setAccessStatus(expires: "", daysLeft: -1, allowed: false)
         profilePicked = false; pulledOk = false
         setOnboarded(false)   // the login screen is the front door again
+        applyAccentFromPrefs(force: false)   // …and it is purple, not the color the last person picked
     }
 
     /// Wipe everything an ACCOUNT owns from memory + device: library, profiles, addons,
