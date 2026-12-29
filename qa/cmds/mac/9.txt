@@ -1,0 +1,15 @@
+tap "~The Dark Knight" 0
+wait 6
+shot movie
+tree
+swipe up
+wait 1.5
+shot movie2
+swipe up
+wait 1.5
+shot movie3
+tree
+tap "~⚙"
+wait 2
+shot settings
+tree

@@ -1,0 +1,27 @@
+launch
+waitfor "Profiles" 20
+wait 1
+tap "~syncer"
+wait 4
+tap "~🧭"
+wait 4
+shot discover
+tap "~📚"
+wait 3
+shot library
+tree
+tap "~🔍"
+wait 1.5
+hoverxy 0.7 0.6
+wait 1
+shot search
+tap "~Search movies"
+wait .5
+type "breking bad"
+wait 4
+shot s-miss
+type ""
+type "the dark knight"
+wait 4
+shot s-dk
+tree
