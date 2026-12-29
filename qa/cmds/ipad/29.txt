@@ -1,0 +1,21 @@
+tap "Live TV"
+wait 1.5
+holdxy 0.7 0.455
+wait 1.5
+shot unfav
+tap "On Now"
+wait 1.5
+hold "~Oklahoma St"
+wait 1.5
+shot reminder-menu
+tree
+xy 0.5 0.97
+wait 1
+tap "Search"
+wait 1.5
+tap "~Search" 1
+wait .5
+type "the office"
+wait 3
+shot search
+tree
