@@ -244,6 +244,8 @@ import ObjectiveC
         Self.noIdleWait()
         #if os(macOS)
         app = XCUIApplication()
+        app.launchEnvironment["MVK_CONFIG_USE_MTLHEAP"] = "0"   // the runner's virtual graphics card
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         // the test runner may only write in its own container
         if !FileManager.default.isWritableFile(atPath: out) { out = NSTemporaryDirectory() + "ckqa-out" }
         #else
