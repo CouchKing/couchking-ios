@@ -4,8 +4,8 @@ wait 1
 tap "Email"
 type "ck-rig@couchking.app"
 tap "Password"
-type "rig-test-2026
-"
+type "rig-test-2026"
+tap "return"
 wait 2
 shot kb
 tap "~I agree to the Terms"
