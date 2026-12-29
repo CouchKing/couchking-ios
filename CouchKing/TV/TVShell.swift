@@ -4,7 +4,7 @@ import SwiftUI
 // Firestick shell (showMain ~1059, railView ~1396): a left icon RAIL floating over the board.
 // Collapsed: 64dp, transparent, entries vertically centered, selected tab = white icon, others
 // #A9A5C0, no labels. Any rail entry focused → snaps (no animation) to 190dp on #EE0D0B18 with
-// labels (15.5sp), the wordmark, and a #332D55 pill behind the selected tab.
+// labels (15.5sp), the wordmark, and a #332D55 pill behind the selected tab. Tab pages only.
 // Order: Search · Home · Discover · Library · [Live TV] · Settings (last tab saved, else Home).
 // Menu/BACK: pops the page → non-Home tab goes Home (Live TV returns to where you came from) →
 // Home focuses the rail → from the rail, the system exits the app.
@@ -29,6 +29,8 @@ struct TVShell: View {
     @State private var cameFrom: Tab = .home
     @State private var paths: [Tab: NavigationPath] = [:]
     @FocusState private var railFocus: String?      // "profile" or a Tab rawValue
+    @Namespace private var pageNS
+    @Environment(\.resetFocus) private var resetFocus
     @State private var picker = false               // rail profile → "Who's watching?"
     @ObservedObject private var focusLock = TVFocusLock.shared   // the Live guide holds the remote
 
@@ -49,8 +51,12 @@ struct TVShell: View {
     var body: some View {
         ZStack(alignment: .leading) {
             TV.bg.ignoresSafeArea()
-            page
-            if tab != .settings { rail }   // Settings is a full-screen page with no rail
+            // one focus area as tall as the screen, so → from ANY rail entry finds the page; without it
+            // Search and Profile had nothing beside them and → did nothing
+            if tab == .live { page } else { page.focusSection() }
+            // only at the top of a tab: a title or episode page starts at the left edge, right under
+            // the icons. Settings is a full-screen page with no rail at all.
+            if tab != .settings && atRoot { rail }
         }
         .onExitCommand(perform: interceptExit ? handleExit : nil)
         .onAppear { if !landed { landed = true; if let t = landingTab() { tab = t } } }
@@ -78,6 +84,7 @@ struct TVShell: View {
             .navigationDestination(for: TMDB.Person.self) { TVPerson(person: $0) }
         }
         .id(tab)
+        .focusScope(pageNS)
     }
 
     // MARK: rail
@@ -99,7 +106,18 @@ struct TVShell: View {
         .background(expanded ? TV.railOpen : .clear)
         .disabled(focusLock.rail && tab == .live)   // inside the drawn guide ← walks programmes, not here
         .focusSection()
+        .onMoveCommand { if $0 == .right { leaveRail() } }
         .ignoresSafeArea()
+    }
+
+    /// → on the rail. Normally the remote has already moved into the page by itself; when nothing
+    /// sits beside this entry the page's own first item takes it, so → always closes the rail.
+    private func leaveRail() {
+        guard let at = railFocus else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if railFocus == at { resetFocus(in: pageNS) }
+        }
     }
 
     private var profileEntry: some View {
