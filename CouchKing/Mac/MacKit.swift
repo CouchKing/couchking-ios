@@ -50,6 +50,7 @@ struct DeskButton: ButtonStyle {
             configuration.label
                 .font(.system(size: small ? 13.6 : 15.2, weight: .bold))
                 .foregroundStyle(.white)
+                .lineLimit(1)
                 .padding(.horizontal, small ? 14.4 : 22.4).padding(.vertical, small ? 7.2 : 12.8)
                 .background(bg(hover), in: RoundedRectangle(cornerRadius: 10))
                 .opacity(configuration.isPressed ? 0.85 : 1)
@@ -85,7 +86,7 @@ struct DeskRowLabel: View {
 struct DeskStrip<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
+        ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Desk.stripGap) { content() }
                 .padding(.top, 11.2).padding(.horizontal, 9.6).padding(.bottom, 16)
         }

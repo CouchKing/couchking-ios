@@ -114,7 +114,7 @@ struct DeskPersonCard: View {
         VStack(spacing: 5.6) {
             AsyncImage(url: URL(string: person.profile ?? "")) { img in
                 img.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: { Desk.card.overlay(Text("👤").font(.system(size: 32))) }
+            } placeholder: { Desk.card.overlay(Image(systemName: "person.fill").font(.system(size: 32)).foregroundStyle(Desk.muted)) }
             .frame(width: 96, height: 96).clipShape(Circle())
             .overlay(Circle().stroke(Desk.accent, lineWidth: hover ? 2 : 0))
             Text(person.name).font(.system(size: 12.8, weight: .semibold)).foregroundStyle(Desk.text2)
@@ -258,8 +258,23 @@ struct MacLibrary: View {
                         DeskChip(text: "↕ " + sorts[sort], white: true) { sort = (sort + 1) % sorts.count }
                     }
                     .padding(.top, 11.2).padding(.bottom, 3.2)
-                    if filter != "series" { DeskChunkedRows(label: "Movies", metas: visible("movie"), newEps: newEps) }
-                    if filter != "movie" { DeskChunkedRows(label: "Shows", metas: visible("series"), newEps: newEps) }
+                    // a label only over a row that has something in it
+                    let movies = filter == "series" ? [] : visible("movie")
+                    let shows = filter == "movie" ? [] : visible("series")
+                    if !movies.isEmpty { DeskChunkedRows(label: "Movies", metas: movies, newEps: newEps) }
+                    if !shows.isEmpty { DeskChunkedRows(label: "Shows", metas: shows, newEps: newEps) }
+                    if movies.isEmpty && shows.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "books.vertical").font(.system(size: 40)).foregroundStyle(Desk.muted)
+                                .padding(.bottom, 6)
+                            Text(watchlist.isEmpty ? "Your library is empty" : "Nothing here")
+                                .font(.system(size: 17.6, weight: .heavy)).foregroundStyle(Desk.fg)
+                            Text(watchlist.isEmpty ? "Open a movie or show and click “My List” to keep it here."
+                                                   : "No title in your library fits this search or filter.")
+                                .font(.system(size: 14.4)).foregroundStyle(Desk.muted)
+                        }
+                        .frame(maxWidth: .infinity).padding(.top, 110)
+                    }
                 }
             }
             .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)

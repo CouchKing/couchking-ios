@@ -70,15 +70,18 @@ extension LiveTVView {
                     .buttonStyle(.plain)
                 }
                 Spacer()
-                TextField("🔎 Channels & shows", text: $q)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14)).foregroundStyle(.white)
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Desk.muted)
+                    TextField("Channels & shows", text: $q)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14)).foregroundStyle(.white)
+                        .focused($deskSearchFocus)
+                        .onSubmit { searchTask?.cancel(); Task { await runSearch() } }
+                }
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .frame(width: 240)
                     .background(Desk.hex(0x1C1C22), in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(deskSearchFocus ? Desk.accent : Desk.hex(0x3A3A44), lineWidth: 1))
-                    .focused($deskSearchFocus)
-                    .onSubmit { searchTask?.cancel(); Task { await runSearch() } }
                 Menu {
                     ForEach(regionOptions) { r in
                         Button(r.code == region ? "✓ " + r.chip : r.chip) { setRegion(r.code) }
@@ -101,7 +104,7 @@ extension LiveTVView {
 
     private func deskLocked(height: CGFloat) -> some View {
         VStack(spacing: 14) {
-            Text("🔒").font(.system(size: 56))
+            Image(systemName: "lock.fill").font(.system(size: 48)).foregroundStyle(Desk.muted)
             Text("CouchKing Live TV — Locked").font(.system(size: 26, weight: .heavy)).foregroundStyle(Desk.fg)
             Text("Live TV isn't part of your plan. Contact support to unlock it.")
                 .font(.system(size: 15)).foregroundStyle(Desk.hex(0x9A9AA4))

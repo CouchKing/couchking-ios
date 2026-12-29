@@ -12,13 +12,13 @@ struct MacShell: View {
         case live = "Live TV", downloads = "Downloads", settings = "Settings"
         var icon: String {
             switch self {
-            case .search: return "🔍"
-            case .home: return "🏠"
-            case .discover: return "🧭"
-            case .library: return "📚"
-            case .live: return "📺"
-            case .downloads: return "⬇️"
-            case .settings: return "⚙️"
+            case .search: return "magnifyingglass"
+            case .home: return "house.fill"
+            case .discover: return "safari.fill"
+            case .library: return "books.vertical.fill"
+            case .live: return "tv"
+            case .downloads: return "arrow.down.circle.fill"
+            case .settings: return "gearshape.fill"
             }
         }
     }
@@ -55,6 +55,7 @@ struct MacShell: View {
             }
         }
         .background(Desk.bg)
+        .scrollIndicators(.never)      // no scroll bars anywhere: with a mouse plugged in macOS drew them all the time
         .overlay { DeskToastView() }
         .toolbar(.hidden, for: .windowToolbar)
         .onAppear {
@@ -75,7 +76,7 @@ struct MacShell: View {
             // `.rail-brand`
             HStack(spacing: 9.6) {
                 Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30)
-                DeskWordmark().opacity(open ? 1 : 0).offset(x: open ? 0 : -6)
+                DeskWordmark().lineLimit(1).fixedSize().opacity(open ? 1 : 0).offset(x: open ? 0 : -6)
             }
             .padding(.horizontal, 8).padding(.top, 6.4).padding(.bottom, 16)
             // profile item: avatar circle in the profile colour (opens the "Who's watching?" gate)
@@ -89,16 +90,20 @@ struct MacShell: View {
                 else { nav = .settings }
             }
             ForEach(items, id: \.self) { n in
-                railItem(icon: AnyView(Text(n.icon).font(.system(size: 18.4)).saturation(0.7)),
+                railItem(icon: AnyView(Image(systemName: n.icon).font(.system(size: 16))),
                          label: n.rawValue, selected: nav == n) { nav = n }
             }
             Spacer()
         }
         .padding(.vertical, 16).padding(.horizontal, 8.8)
+        // always laid out at the open width; only the window onto it slides. Squeezed into 64px the
+        // wordmark wrapped onto several lines and pushed every icon down, so they jumped up on opening
+        .frame(width: Desk.railOpen, alignment: .leading)
         .frame(width: open ? Desk.railOpen : Desk.rail, alignment: .leading)
         .frame(maxHeight: .infinity)
         .background(open ? Desk.railBg : Color.clear)
         .clipped()
+        .contentShape(Rectangle())     // the hidden part takes no clicks and no hover
         .animation(.easeInOut(duration: 0.18), value: open)
         .onHover { open = $0 }
         .zIndex(20)
@@ -113,7 +118,7 @@ struct MacShell: View {
         if let p = session.profiles.first(where: { $0.id == session.currentProfile }) {
             FaceCircle(profile: p, size: 24)   // the profile picture, else its letter
         } else {
-            Text("👤").font(.system(size: 18.4))
+            Image(systemName: "person.crop.circle.fill").font(.system(size: 18.4))
         }
     }
 
