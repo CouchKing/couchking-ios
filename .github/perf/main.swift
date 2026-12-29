@@ -20,3 +20,4 @@ let days = (0..<3000).map { i -> String in let f = ISO8601DateFormatter(); f.for
 var out: [Int] = []
 let d = ms { out = days.map { Session.airMs($0) } }
 print("DATES hash \(stable(out)) ms \(d) odd \(out.suffix(7))")
+func showAVUnion(_ a: [String: Any]?, _ b: [String: Any]?) -> [String: Any]? { b ?? a }
