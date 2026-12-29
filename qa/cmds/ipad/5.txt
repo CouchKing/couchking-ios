@@ -1,0 +1,46 @@
+relaunch
+waitfor "Who's watching?" 20
+wait 1
+shot relaunch-picker
+tap "syncer"
+waitfor "Continue Watching" 20
+shot home-1
+wait 4
+shot home-2
+tree
+swipe up
+wait 2
+shot home-3
+swipe up
+swipe up
+wait 0.4
+shot home-fast
+wait 3
+shot home-4
+swipe left 0.5
+wait 1
+shot home-row
+swipe up
+swipe up
+swipe up
+wait 3
+shot home-5
+swipe up
+swipe up
+swipe up
+swipe up
+wait 3
+shot home-6
+treeall
+tap "Discover"
+wait 5
+shot discover
+tree
+tap "Library"
+wait 3
+shot library
+tree
+tap "Settings"
+wait 2
+shot settings
+tree
