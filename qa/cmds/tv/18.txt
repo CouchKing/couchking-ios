@@ -1,0 +1,22 @@
+press right 1
+wait 1
+shot r1
+press right 1
+wait 1
+shot r2
+press down 2
+wait 1
+shot d2
+press right 2
+wait 1
+shot r3
+press left 2
+press select
+wait 10
+shot sel
+press select
+wait 3
+shot sel2
+tree
+wait 6
+shot sel3
