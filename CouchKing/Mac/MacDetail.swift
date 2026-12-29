@@ -16,6 +16,8 @@ struct MacDetail: View {
     @State private var person: TMDB.Person?
     @State private var showPerson = false
     @State private var season = 1
+    @State private var moreLike: [Meta] = []
+    @State private var showReport = false
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
     @State private var episodes: [Episode] = []     // parsed once in load(), not per row per repaint
@@ -32,6 +34,10 @@ struct MacDetail: View {
                         StreamList(meta: meta, autoplay: autoplay)
                     }
                     if meta.type == "series" { episodeList }
+                    if !moreLike.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles
+                        DeskRowLabel(text: "More Like This")
+                        DeskStrip { ForEach(moreLike) { m in NavigationLink(value: m) { DeskPoster(meta: m) }.buttonStyle(.plain) } }
+                    }
                 }
                 .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
             }
@@ -42,6 +48,12 @@ struct MacDetail: View {
         .sheet(item: $trailer) { t in TrailerView(ytId: t.id).frame(minWidth: 900, minHeight: 540) }
         .navigationDestination(isPresented: $showPerson) {
             if let p = person { MacPerson(person: p) }
+        }
+        .overlay {
+            if showReport {
+                ReportProblemCard(ctx: "Detail — \(meta.name)", dismiss: { showReport = false })
+                    .environmentObject(session)
+            }
         }
     }
 
@@ -54,6 +66,8 @@ struct MacDetail: View {
             .frame(width: 210, height: 315)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .shadow(color: .black.opacity(0.67), radius: 15, y: 8)
+            .overlay(alignment: .topLeading) { if session.isWatched(meta.id) { CKWatchedEye(size: 30).padding(9) } }
+            .overlay(alignment: .topTrailing) { if session.inLibrary(meta.id) { DeskListCheck().padding(9) } }
             VStack(alignment: .leading, spacing: 0) {
                 Text(meta.name).font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.53), radius: 5, y: 2)
@@ -62,6 +76,7 @@ struct MacDetail: View {
                     .padding(.bottom, 11.2)
                 Text(rich.description ?? "").font(.system(size: 16)).foregroundStyle(Desk.text2)
                     .lineSpacing(8.8).frame(maxWidth: 660, alignment: .leading)
+                genreChips
                 buttons.padding(.top, 16)
                 castRow.padding(.vertical, 8)
                 if !session.canStream { whereToWatch }
@@ -74,7 +89,6 @@ struct MacDetail: View {
         if let y = rich.releaseInfo { parts.append(y) }
         if let r = rich.runtime, !r.isEmpty { parts.append(r) }
         parts.append("⭐ " + (rich.imdbRating ?? "—"))
-        if !rich.genres.isEmpty { parts.append(rich.genres.prefix(3).joined(separator: ", ")) }
         return parts.joined(separator: " · ")
     }
 
@@ -89,8 +103,31 @@ struct MacDetail: View {
             if meta.type == "movie" && session.canStream { DownloadButton(meta: meta) }
             Button(session.rating(meta.id) == 1 ? "👍 Liked" : "👍") { session.setRating(meta.id, 1) }
             Button(session.rating(meta.id) == -1 ? "👎 Not for me" : "👎") { session.setRating(meta.id, -1) }
+            Button("Report") { showReport = true }
         }
         .buttonStyle(DeskButton(kind: .ghost))
+    }
+
+    /// Genres open Discover on that genre (iPhone, Android).
+    @ViewBuilder private var genreChips: some View {
+        let genres = Array(rich.genres.prefix(4))
+        if !genres.isEmpty {
+            FlowRow(spacing: 7.2) {
+                ForEach(genres, id: \.self) { g in
+                    let chip = Text(g).font(.system(size: 12.5, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 9.6).padding(.vertical, 3)
+                        .background(Desk.accent.opacity(0.25), in: Capsule())
+                        .overlay(Capsule().stroke(Desk.accent.opacity(0.6), lineWidth: 1))
+                    if session.kidMode { chip } else {
+                        NavigationLink {
+                            MacDiscover(type: meta.type == "series" ? "series" : "movie", genre: g)
+                        } label: { chip }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.top, 12)
+        }
     }
 
     /// `#d-cast` — up to 10 name chips (#2a2545, hover #3a3560) → person page.
@@ -166,6 +203,7 @@ struct MacDetail: View {
     }
 
     private func load() async {
+        async let ml = MoreLike.items(session: session, titleId: meta.id)
         full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
         episodes = (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
         if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
@@ -174,10 +212,15 @@ struct MacDetail: View {
             if let last = (session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String,
                let s = Int(last.split(separator: ":").dropLast().last ?? "") { season = s }
             else if let f = episodes.map(\.season).filter({ $0 > 0 }).min() { season = f }
+            // opening the show clears its "+N" on every device (iPhone parity)
+            let key = episodes.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
+                .map { $0.season * 10000 + $0.episode }.max() ?? 0
+            session.dismissNewEpsBadge(meta.id, latestKey: key)
         }
         if !session.canStream {
             providers = await TMDB.providers(imdb: meta.id, kind: meta.type == "series" ? "tv" : "movie")
         }
+        moreLike = await ml
     }
 }
 

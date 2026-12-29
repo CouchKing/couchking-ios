@@ -14,6 +14,9 @@ struct MacHome: View {
     @State private var loadGen = 0
     @State private var resume: CWItem?
     @State private var resuming = false
+    @State private var creator: CreatorLive?
+    // same as iPhone: the live banner comes and goes while Home is open
+    private let creatorTick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     struct HeroItem { let meta: Meta; let background: String; let sub: String; let cw: CWItem? }
 
@@ -21,6 +24,7 @@ struct MacHome: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let hero { heroView(hero).padding(.bottom, 9.6) }
+                if let c = creator { CreatorBanner(info: c).frame(maxWidth: 720, alignment: .leading) }   // only while AJ is live
                 if session.canStream && !cw.isEmpty {
                     DeskRowLabel(text: "Continue Watching")
                     DeskStrip {
@@ -59,7 +63,8 @@ struct MacHome: View {
             .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
         }
         .background(Desk.bg)
-        .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")") { await load() }
+        .task(id: "\(session.currentProfile)|\(session.homeStale)|\(session.addons.first?.url ?? "")|\(session.shelfLabels().joined(separator: ","))") { await load() }
+        .onReceive(creatorTick) { _ in Task { creator = await session.creatorLive() } }
         // quiet 60s sync: repaint only the hero + Continue row + badges
         .onReceive(session.settled) { _ in
             Task { await refreshCW(); await paintHero() }
@@ -146,6 +151,8 @@ struct MacHome: View {
         // synchronously; the async pass only adds badges and repaints on a REAL change.
         cw = session.canStream ? session.continueWatchingSeeded() : []
         Task { await refreshCW(); await paintHero() }
+        Task { creator = await session.creatorLive() }
+        async let becauseT = MoreLike.homeStrips(session: session)
         await paintHero()
         // Top 10 Today: TMDB trending movie + tv of the DAY, interleaved, never shuffled
         async let tm = TMDB.trendingDay(kind: "movie")
@@ -163,11 +170,19 @@ struct MacHome: View {
         guard gen == loadGen else { return }
         if !fyM.isEmpty { fresh.append(("For You — Movies", fyM)); rows = fresh }
         if !fyS.isEmpty { fresh.append(("For You — Series", fyS)); rows = fresh }
-        for cat in session.enabledShelves() {
+        // "Because you watched …" like the other apps: the first one above the shelves, the rest after every third
+        let shelves = session.enabledShelves()
+        let strips = Array((await becauseT).prefix(max(1, min(5, 1 + shelves.count / 3))))
+        guard gen == loadGen else { return }
+        if let s = strips.first { fresh.append(s); rows = fresh }
+        var si = 1, shown = 0
+        for cat in shelves {
             let metas = await Catalog.shelf(session: session, cat)
             guard gen == loadGen else { return }
             if metas.isEmpty { continue }
             fresh.append((cat.name, Array(metas.prefix(60))))
+            shown += 1
+            if shown % 3 == 0 && si < strips.count { fresh.append(strips[si]); si += 1 }
             rows = fresh
         }
     }

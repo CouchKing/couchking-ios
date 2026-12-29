@@ -94,6 +94,45 @@ enum StateMerge {
         return out
     }
 
+    /// True when the server already holds everything in `mine`, so there is nothing to send back. Only the
+    /// active profile's content counts (the server keeps its own copy of the others); list order doesn't,
+    /// and a missing list is the same as an empty one. Without this every pull was answered with a full
+    /// upload, and one device could keep itself downloading and uploading for hours (Dec 28).
+    static func serverHasAll(_ mine: [String: Any], server: [String: Any], profile: String) -> Bool {
+        guard !profile.isEmpty, let ms = mine["states"] as? [String: Any],
+              let ss = server["states"] as? [String: Any],
+              let a = ms[profile] as? [String: Any], let b = ss[profile] as? [String: Any] else { return false }
+        func byId(_ v: Any?) -> NSDictionary {
+            NSDictionary(dictionary: Dictionary((v as? [[String: Any]] ?? []).compactMap { e in
+                (e["id"] as? String).map { ($0, e) } }, uniquingKeysWith: { x, _ in x }))
+        }
+        guard byId(mine["profiles"]).isEqual(to: byId(server["profiles"]) as? [AnyHashable: Any] ?? [:]) else { return false }
+        for k in ["profilesRemoved", "addons"] where !same(mine[k], server[k]) { return false }
+        for k in Set(a.keys).union(b.keys) {
+            switch k {
+            case "watchlist", "watchedTitles", "continue":
+                func ids(_ v: Any?) -> Set<String> { Set((v as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }) }
+                if ids(a[k]) != ids(b[k]) { return false }
+            case "watchedIds":
+                if Set(a[k] as? [String] ?? []) != Set(b[k] as? [String] ?? []) { return false }
+            default:
+                if !same(a[k], b[k]) { return false }
+            }
+        }
+        return true
+    }
+    private static func same(_ x: Any?, _ y: Any?) -> Bool {
+        func empty(_ v: Any?) -> Bool {
+            guard let v else { return true }
+            if let d = v as? [String: Any] { return d.isEmpty }
+            if let l = v as? [Any] { return l.isEmpty }
+            return v is NSNull
+        }
+        if empty(x) && empty(y) { return true }
+        guard let x = x as? NSObject, let y = y as? NSObject else { return false }
+        return x.isEqual(y)
+    }
+
     /// Pure union of two profile content blobs (device A's + device B's; b = remote).
     static func blobUnion(_ a: [String: Any], _ b: [String: Any]) -> [String: Any] {
         var out: [String: Any] = [:]

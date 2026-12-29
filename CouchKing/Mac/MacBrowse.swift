@@ -131,9 +131,14 @@ struct DeskPersonCard: View {
 // results in rows of 15, first label "Catalog · Genre · Year", up to 400 items.
 struct MacDiscover: View {
     @EnvironmentObject var session: Session
-    @State private var type = "movie"
+    @State private var type: String
     @State private var catalog = ""
-    @State private var genre = ""
+    @State private var genre: String
+    private let pushed: Bool      // opened from a genre on a title page: it needs its own Back
+    init(type: String? = nil, genre: String = "") {
+        _type = State(initialValue: type ?? "movie"); _genre = State(initialValue: genre)
+        pushed = type != nil
+    }
     @State private var year = 0
     @State private var metas: [Meta] = []
     @State private var loading = false
@@ -152,6 +157,7 @@ struct MacDiscover: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if pushed { DeskBack().padding(.bottom, 8) }
                 HStack(spacing: 11.2) {
                     picker("Type", selection: $type, options: [("movie", "Movies"), ("series", "TV Series")])
                     picker("Catalog", selection: $catalog, options: catalogs.map { ($0.cid, $0.name) })
@@ -168,6 +174,7 @@ struct MacDiscover: View {
             .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
         }
         .background(Desk.bg)
+        .navigationBarBackButtonHidden(pushed)
         .task(id: "\(type)|\(catalog)|\(genre)|\(year)|\(session.catalogs.count)") { await load() }
         .onChange(of: type) { _ in catalog = catalogs.first?.cid ?? ""; genre = "" }
     }

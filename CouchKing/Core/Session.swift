@@ -379,7 +379,9 @@ final class Session: ObservableObject {
         guard r.1 == 200 else { return false }
         apply(r.0)
         if !pulledOk { pulledOk = true }
-        push(save: false)   // push the union straight back (Android Sync.pullMerge: merge, then push)
+        // send the union back only when this device has something the server doesn't: an upload counts as a
+        // change there, so answering every pull with one kept the two going around in circles
+        if !StateMerge.serverHasAll(state, server: r.0, profile: currentProfile) { push(save: false) }
         return true
     }
 

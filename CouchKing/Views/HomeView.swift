@@ -513,8 +513,7 @@ struct TitleContextMenu: ViewModifier {
         meta.type == "movie" && session.canStream && Downloads.ENABLED && Downloads.shared.allowed
     }
     func body(content: Content) -> some View {
-        content.contextMenu {
-            NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
+        content.contextMenu {   // no "Details": a plain click opens the page
             Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
                 session.toggleLibrary(meta)

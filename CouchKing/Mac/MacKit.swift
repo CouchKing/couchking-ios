@@ -163,6 +163,7 @@ struct DeskPoster: View {
         .animation(.easeOut(duration: 0.16), value: hover)
         .zIndex(hover ? 2 : 0)
         .onHover { hover = $0 }
+        .titleMenu(meta)      // right-click: library, watched, download, clear progress
     }
 
     @ViewBuilder private var badges: some View {
@@ -210,32 +211,30 @@ struct DeskPoster: View {
                     .padding(.leading, 6.4).padding(.bottom, episodeChip == nil ? 14.4 : 40)
                 }
             }
-            if continueTile {
-                // `.cw-x`: hover-only remove, top-right 26px
-                if hover, let onRemove {
-                    VStack { HStack { Spacer()
-                        RemoveX(action: onRemove)
-                    }; Spacer() }.padding(6.4)
-                }
-            } else {
-                VStack {
-                    HStack {
-                        if done { CKWatchedEye() }   // `.badge-done` top-left
-                        Spacer()
-                        if inList { circleBadge(fill: Desk.accent, check: .white) } // `.badge-list` top-right
-                    }
+            // the eye and the library check sit on EVERY poster of a title, Continue Watching too; there
+            // the ✕ takes the check's corner only while the pointer is on the poster
+            VStack {
+                HStack {
+                    if done { CKWatchedEye() }   // `.badge-done` top-left
                     Spacer()
+                    if continueTile, hover, let onRemove { RemoveX(action: onRemove) }
+                    else if inList { DeskListCheck() }   // `.badge-list` top-right
                 }
-                .padding(6.4)
+                Spacer()
             }
+            .padding(6.4)
         }
         .frame(width: Desk.posterW, height: Desk.posterH)
     }
+}
 
-    private func circleBadge(fill: Color, check: Color) -> some View {
-        Text("✓").font(.system(size: 12, weight: .black)).foregroundStyle(check)
-            .frame(width: 24, height: 24).background(fill, in: Circle())
+/// Purple ✓ = in your library.
+struct DeskListCheck: View {
+    var body: some View {
+        Text("✓").font(.system(size: 12, weight: .black)).foregroundStyle(.white)
+            .frame(width: 24, height: 24).background(Desk.accent, in: Circle())
             .shadow(color: .black.opacity(0.53), radius: 3, y: 1)
+            .accessibilityLabel("In your library")
     }
 }
 
