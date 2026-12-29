@@ -1,0 +1,13 @@
+press right 2
+wait .5
+shot right2
+press down 1
+wait .3
+press right 1
+wait 1
+shot down-right
+tree
+press select
+wait 1.5
+shot kb
+tree
