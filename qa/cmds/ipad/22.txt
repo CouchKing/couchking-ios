@@ -1,0 +1,5 @@
+gone "xmark" 10
+dxy 0.183 0.95
+wait 1
+shot dt-guide
+tree
