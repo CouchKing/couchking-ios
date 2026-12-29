@@ -1,0 +1,19 @@
+tap "Add to Library"
+wait 2
+holdxy 0.15 0.75
+wait 1.5
+tap "Clear progress"
+wait 3
+shot cleared
+tap "Library"
+wait 3
+shot lib
+launch
+waitfor "Who's watching?" 20
+wait 1
+tap "~syncer"
+wait 6
+shot home
+tap "Library"
+wait 2
+shot lib2
