@@ -1,0 +1,21 @@
+xy 0.77 0.72
+wait .5
+swipe down
+swipe down
+wait 1
+shot setx
+tap "Home"
+wait 2
+holdxy 0.2 0.52
+wait 1.5
+shot cw-menu
+tap "Clear progress"
+wait 4
+shot cleared
+launch
+waitfor "Who's watching?" 20
+wait 1
+tap "~syncer"
+wait 6
+shot after-restart
+tree
