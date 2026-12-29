@@ -171,6 +171,7 @@ struct HomeView: View {
         let fresh = await session.continueWatchingOrdered()
         let sig = { (l: [CWItem]) in l.map { "\($0.id)|\($0.newEps)|\($0.progress)|\($0.resumeKey)" } }
         if sig(fresh) != sig(cw) { cw = fresh }
+        Task { try? await Task.sleep(for: .seconds(6)); await session.refreshEyes() }
     }
 }
 
@@ -438,7 +439,7 @@ struct PosterCard: View {
     }
     @ViewBuilder private var card: some View {
         let inLib = session.inLibrary(meta.id)
-        let done = session.isWatched(meta.id)
+        let done = session.eyeOn(meta.id)
         let pct = Int((progress * 100).rounded())
         VStack(spacing: 2) {
             ZStack(alignment: .bottomLeading) {
@@ -515,8 +516,8 @@ struct TitleContextMenu: ViewModifier {
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
                 session.toggleLibrary(meta)
             }
-            Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched",
-                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "eye") {
+            Button(session.eyeOn(meta.id) ? "Mark unwatched" : "Mark watched",
+                   systemImage: session.eyeOn(meta.id) ? "eye.slash" : "eye") {
                 session.toggleWatched(meta)
             }
             if canDownload {
@@ -538,8 +539,8 @@ struct TitleContextMenu: ViewModifier {
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
                 session.toggleLibrary(meta)
             }
-            Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched",
-                   systemImage: session.isWatched(meta.id) ? "eye.slash" : "eye") {
+            Button(session.eyeOn(meta.id) ? "Mark unwatched" : "Mark watched",
+                   systemImage: session.eyeOn(meta.id) ? "eye.slash" : "eye") {
                 session.toggleWatched(meta)
             }
             Button("Clear progress", systemImage: "arrow.counterclockwise", role: .destructive) {
@@ -571,7 +572,7 @@ private struct TitleMenuHost: View {
                 Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library") {
                     session.toggleLibrary(meta)
                 }
-                Button(session.isWatched(meta.id) ? "Mark unwatched" : "Mark watched") {
+                Button(session.eyeOn(meta.id) ? "Mark unwatched" : "Mark watched") {
                     session.toggleWatched(meta)
                 }
                 if canDownload {

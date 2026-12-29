@@ -550,7 +550,7 @@ struct Catalog {
     /// list goes through — so picker dates, unaired flags and +N badges read the real drop.
     @MainActor private static var airOffCache: [String: Double] = [:]
     @MainActor
-    private static func airShift(_ m: [String: Any], type: String, id: String) async -> [String: Any] {
+    static func airShift(_ m: [String: Any], type: String, id: String) async -> [String: Any] {
         guard type == "series", id.hasPrefix("tt"),
               var vids = m["videos"] as? [[String: Any]], !vids.isEmpty else { return m }
         var h = airOffCache[id]

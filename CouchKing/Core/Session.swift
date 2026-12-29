@@ -1080,6 +1080,16 @@ extension Session {
         var removed = ps["removedTs"] as? [String: Any] ?? [:]
         let now = nowMs()
         let show = meta.type == "series"
+        // its eye was off for a new episode: this press marks it watched AGAIN, it doesn't take the mark away
+        if show, ids.contains(meta.id), !eyeOn(meta.id) {
+            let old = StateMerge.stamp(added["wt:" + meta.id])
+            for id in ids where id.hasPrefix(meta.id + ":") && StateMerge.stamp(added["wt:" + id]) == old { added["wt:" + id] = now }
+            added["wt:" + meta.id] = now
+            ps["addedTs"] = added
+            setPstate(ps); setEpBoost(meta.id, 0)
+            Task { await markShowEpisodes(meta.id, at: now) }
+            return
+        }
         let wasOn = ids.contains(meta.id)
         if wasOn {
             // the episodes that came along with the show's mark carry its exact stamp; ones really

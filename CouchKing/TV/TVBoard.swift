@@ -227,7 +227,7 @@ struct TVPoster: View {
 
     @ViewBuilder private var badges: some View {
         let inLib = session.inLibrary(meta.id)
-        let done = session.isWatched(meta.id)
+        let done = session.eyeOn(meta.id)
         ZStack {
             VStack(alignment: .leading, spacing: TV.dp(4)) {
                 HStack(alignment: .top) {
@@ -311,8 +311,8 @@ struct TVTitleMenu: View {
         NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
         Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") { session.toggleLibrary(meta) }
-        Button(session.isWatched(meta.id) ? "Mark as Unwatched" : "Mark as Watched",
-               systemImage: session.isWatched(meta.id) ? "eye.slash" : "eye") { session.toggleWatched(meta) }
+        Button(session.eyeOn(meta.id) ? "Mark as Unwatched" : "Mark as Watched",
+               systemImage: session.eyeOn(meta.id) ? "eye.slash" : "eye") { session.toggleWatched(meta) }
         if inContinue {
             Button("Clear Progress", systemImage: "arrow.uturn.backward") { session.clearProgress(meta) }
         }

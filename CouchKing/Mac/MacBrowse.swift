@@ -283,7 +283,7 @@ struct MacLibrary: View {
         case 2: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         case 3: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedDescending }
         case 4: list = list.filter { session.isWatched($0.id) }
-        case 5: list = list.filter { !session.isWatched($0.id) }
+        case 5: list = list.filter { !session.eyeOn($0.id) }
         default: list.sort { StateMerge.stamp(added["wl:" + $0.id]) > StateMerge.stamp(added["wl:" + $1.id]) }
         }
         return list

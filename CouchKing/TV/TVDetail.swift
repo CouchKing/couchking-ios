@@ -121,8 +121,8 @@ struct TVDetail: View {
                            label: session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                            current: $actionLabel) { session.toggleLibrary(meta) }
             if meta.type == "movie" {
-                TVActionButton(icon: session.isWatched(meta.id) ? "eye.slash" : "eye",
-                               label: session.isWatched(meta.id) ? "Mark as Unwatched" : "Mark as Watched",
+                TVActionButton(icon: session.eyeOn(meta.id) ? "eye.slash" : "eye",
+                               label: session.eyeOn(meta.id) ? "Mark as Unwatched" : "Mark as Watched",
                                current: $actionLabel) { session.toggleWatched(meta) }
             }
             TVActionButton(icon: session.rating(meta.id) == 1 ? "hand.thumbsup.fill" : "hand.thumbsup",

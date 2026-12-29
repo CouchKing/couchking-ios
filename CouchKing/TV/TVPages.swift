@@ -129,6 +129,7 @@ struct TVHome: View {
         let fresh = await session.continueWatchingOrdered()
         let sig = { (l: [CWItem]) in l.map { "\($0.id)|\($0.newEps)|\($0.progress)|\($0.resumeKey)" } }
         if sig(fresh) != sig(cw) { cw = fresh }
+        Task { try? await Task.sleep(for: .seconds(6)); await session.refreshEyes() }
     }
 }
 
@@ -405,7 +406,7 @@ struct TVLibrary: View {
         case 2: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         case 3: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedDescending }
         case 4: list = list.filter { session.isWatched($0.id) }
-        case 5: list = list.filter { !session.isWatched($0.id) }
+        case 5: list = list.filter { !session.eyeOn($0.id) }
         default: list.sort { StateMerge.stamp(added["wl:" + $0.id]) > StateMerge.stamp(added["wl:" + $1.id]) }
         }
         return list

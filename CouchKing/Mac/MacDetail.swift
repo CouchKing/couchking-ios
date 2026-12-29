@@ -66,7 +66,7 @@ struct MacDetail: View {
             .frame(width: 210, height: 315)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .shadow(color: .black.opacity(0.67), radius: 15, y: 8)
-            .overlay(alignment: .topLeading) { if session.isWatched(meta.id) { CKWatchedEye(size: 30).padding(9) } }
+            .overlay(alignment: .topLeading) { if session.eyeOn(meta.id) { CKWatchedEye(size: 30).padding(9) } }
             .overlay(alignment: .topTrailing) { if session.inLibrary(meta.id) { DeskListCheck().padding(9) } }
             VStack(alignment: .leading, spacing: 0) {
                 Text(meta.name).font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
@@ -97,7 +97,7 @@ struct MacDetail: View {
         HStack(spacing: 9.6) {
             if let yt = ytId, !session.kidMode { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
             Button(session.inLibrary(meta.id) ? "✓ In My List" : "+ My List") { session.toggleLibrary(meta) }
-            Button(session.isWatched(meta.id) ? "Watched" : "Mark watched") { session.toggleWatched(meta) }
+            Button(session.eyeOn(meta.id) ? "Watched" : "Mark watched") { session.toggleWatched(meta) }
             // ⬇ Download (Dec 8, AJ "can we do mac too"): movies only — the same resolved stream the
             // play path would use, saved onto the Mac for offline play. Series download per episode.
             if meta.type == "movie" && session.canStream { DownloadButton(meta: meta) }

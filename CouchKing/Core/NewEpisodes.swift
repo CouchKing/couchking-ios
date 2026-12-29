@@ -18,6 +18,12 @@ struct NewEpsInfo {
 }
 
 @MainActor
+private enum BoostCache {
+    static var now: (key: String, map: [String: Int])?
+    static var eyesFor = "", eyesAt = Date.distantPast
+}
+
+@MainActor
 final class MetaCache {
     static let shared = MetaCache()
     private var videos: [String: [[String: Any]]] = [:]
@@ -126,6 +132,7 @@ extension Session {
             let stamps = pstate()["addedTs"] as? [String: Any]
             var addedAt = StateMerge.stamp(stamps?["wl:" + meta.id])
             if addedAt == 0 { addedAt = StateMerge.stamp(stamps?[meta.id]) }
+            addedAt = max(addedAt, StateMerge.stamp(stamps?["wt:" + meta.id]))   // or since the show was marked watched
             // saved before dates were kept: what aired in the last two weeks is what's new
             if addedAt == 0 { addedAt = now - 14 * 86_400_000 }
             let fresh = aired.filter { $0.airMs > addedAt && !watched.contains($0.id) }
@@ -180,7 +187,7 @@ extension Session {
     }
     /// "Hide watched titles": a watched show with a new episode out isn't finished.
     func hiddenAsWatched(_ m: Meta) -> Bool {
-        isWatched(m.id) && !(m.type == "series" && (epBoosts()[m.id] ?? 0) > 0)
+        eyeOn(m.id)
     }
 
     /// They went back to something already marked watched (mark = the mark's id: the episode, or its show): the
@@ -232,13 +239,54 @@ extension Session {
     // recompute (the row must never visibly re-sort after first paint).
     private var epBoostKey: String { "epboost." + currentProfile }
     func epBoosts() -> [String: Int] {
-        (UserDefaults.standard.dictionary(forKey: epBoostKey) as? [String: Int]) ?? [:]
+        if let c = BoostCache.now, c.key == epBoostKey { return c.map }   // every poster asks
+        let m = (UserDefaults.standard.dictionary(forKey: epBoostKey) as? [String: Int]) ?? [:]
+        BoostCache.now = (epBoostKey, m)
+        return m
+    }
+
+    /// Does this title WEAR the eye? A watched show with an episode that came out after it was marked takes it off
+    /// until they're caught up again (AJ Dec 29). Only the picture changes: the mark itself is kept. Same rule on
+    /// Android and web.
+    func eyeOn(_ id: String) -> Bool {
+        guard isWatched(id) else { return false }
+        guard let air = epBoosts()[id], air > 0 else { return true }
+        let at = StateMerge.stamp((pstate()["addedTs"] as? [String: Any])?["wt:" + id])
+        return at == 0 || air <= at
+    }
+
+    /// Watched shows outside Continue Watching: did anything come out since? Their eye follows. One request for all.
+    func refreshEyes() async {
+        let who = currentProfile
+        if BoostCache.eyesFor == who, Date().timeIntervalSince(BoostCache.eyesAt) < 1800 { return }
+        BoostCache.eyesFor = who; BoostCache.eyesAt = Date()
+        let skip = Set((pstate()["continue"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+        var shows: [Meta] = []
+        for m in (pstate()["watchedTitles"] as? [[String: Any]] ?? []).compactMap({ Meta($0, type: "movie") })
+            where m.type == "series" && m.id.hasPrefix("tt") && !skip.contains(m.id) && shows.count < 80 { shows.append(m) }
+        guard !shows.isEmpty,
+              let r = try? await API.json("/ckmeta/batch?ids=" + shows.map(\.id).joined(separator: ","), base: "https://couchking.app"),
+              let eps = r["eps"] as? [String: Any] else { return }
+        for m in shows {
+            guard who == currentProfile else { return }
+            guard var vids = eps[m.id] as? [[String: Any]], !vids.isEmpty else { continue }
+            // the streaming-day shift only matters around an air date
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            if vids.contains(where: { abs(Session.airMs($0["released"] as? String) - now) < 10 * 86_400_000 }) {
+                vids = await Catalog.airShift(["videos": vids], type: "series", id: m.id)["videos"] as? [[String: Any]] ?? vids
+            }
+            setEpBoost(m.id, newEpisodes(for: m, videos: vids).latestAir)
+            await Task.yield()
+        }
     }
     func setEpBoost(_ id: String, _ v: Int) {
         var m = epBoosts()
         if (v > 0 ? m[id] == v : m[id] == nil) { return }   // no-op writes skipped
+        let was = eyeOn(id)
         if v > 0 { m[id] = v } else { m.removeValue(forKey: id) }
         UserDefaults.standard.set(m, forKey: epBoostKey)
+        BoostCache.now = (epBoostKey, m)
+        if eyeOn(id) != was { objectWillChange.send() }   // its posters follow
     }
 
     /// The CW row in its FINAL order, synchronously (Android 2.0.256 first-paint fix): the

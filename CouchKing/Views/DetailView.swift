@@ -193,7 +193,7 @@ struct DetailView: View {
                 ActionCircle(icon: "plus.circle", active: session.inLibrary(meta.id),
                              label: session.inLibrary(meta.id) ? "In Library" : "Library") { session.toggleLibrary(meta) }
                 if meta.type == "movie" {
-                    ActionCircle(icon: "eye", active: session.isWatched(meta.id), label: "Watched") { session.toggleWatched(meta) }
+                    ActionCircle(icon: "eye", active: session.eyeOn(meta.id), label: "Watched") { session.toggleWatched(meta) }
                     // ⬇ on the movie page (Android movie-page ⬇, iPhone only): same resolved
                     // stream the play path would use, saved onto the phone for offline play
                     #if os(iOS)

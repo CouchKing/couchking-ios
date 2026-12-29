@@ -194,6 +194,7 @@ struct MacHome: View {
         let fresh = await session.continueWatchingOrdered()
         let sig = { (l: [CWItem]) in l.map { "\($0.id)|\($0.newEps)|\($0.progress)|\($0.resumeKey)" } }
         if sig(fresh) != sig(cw) { cw = fresh }
+        Task { try? await Task.sleep(for: .seconds(6)); await session.refreshEyes() }
     }
 }
 /// app.js resumeTitle(): resolves the resume pointer, then lands on the episode page (series)

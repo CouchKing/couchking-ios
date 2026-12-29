@@ -168,7 +168,7 @@ struct DeskPoster: View {
 
     @ViewBuilder private var badges: some View {
         let inList = session.inLibrary(meta.id)
-        let done = session.isWatched(meta.id)
+        let done = session.eyeOn(meta.id)
         ZStack {
             // `.bar`: shown only between 2% and 97%
             if progress > 0.02 && progress < 0.97 {
