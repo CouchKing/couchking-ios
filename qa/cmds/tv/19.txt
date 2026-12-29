@@ -1,0 +1,25 @@
+press select
+wait 6
+focus "Guide"
+press select
+wait 3
+shot mini
+tree
+press down 3
+wait 1
+shot mini-d3
+press select
+wait 8
+shot switched
+press menu
+wait 2
+shot out1
+press menu
+wait 2
+shot out2
+tap "On Now"
+wait 5
+shot onnow
+press down 2
+wait 1
+shot onnow-d2
