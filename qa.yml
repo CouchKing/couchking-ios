@@ -1,0 +1,30 @@
+include: [project.yml]
+targets:
+  CKQA-iOS:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [qa/Walk.swift]
+    dependencies: [{target: CouchKing}]
+    settings: {base: {PRODUCT_NAME: CKQA, PRODUCT_BUNDLE_IDENTIFIER: app.couchking.qa, GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2", TEST_TARGET_NAME: CouchKing}}
+  CKQA-tvOS:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [qa/Walk.swift]
+    dependencies: [{target: CouchKing-tvOS}]
+    settings: {base: {PRODUCT_NAME: CKQA, PRODUCT_BUNDLE_IDENTIFIER: app.couchking.qa, GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "3", TEST_TARGET_NAME: CouchKing-tvOS}}
+  CKQA-macOS:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [qa/Walk.swift]
+    dependencies: [{target: CouchKing-macOS}]
+    settings: {base: {PRODUCT_NAME: CKQA, PRODUCT_BUNDLE_IDENTIFIER: app.couchking.qa, GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: CouchKing-macOS}}
+schemes:
+  QA-iOS:
+    build: {targets: {CouchKing: all, CKQA-iOS: [test]}}
+    test: {config: Release, targets: [CKQA-iOS]}
+  QA-tvOS:
+    build: {targets: {CouchKing-tvOS: all, CKQA-tvOS: [test]}}
+    test: {config: Release, targets: [CKQA-tvOS]}
+  QA-macOS:
+    build: {targets: {CouchKing-macOS: all, CKQA-macOS: [test]}}
+    test: {config: Release, targets: [CKQA-macOS]}
