@@ -1,0 +1,22 @@
+xy 0.5 0.3
+wait .5
+tap "~Next episode"
+wait 14
+shot next
+xy 0.5 0.3
+wait .5
+shot ctl
+tap "Close"
+wait 3
+shot closed
+launch
+waitfor "Who's watching?" 20
+wait 1
+tap "~syncer"
+wait 6
+shot home
+holdxy 0.15 0.75
+wait 1.5
+tap "Clear progress"
+wait 3
+shot cleared
