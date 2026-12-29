@@ -1,0 +1,15 @@
+rotate portrait
+wait 1
+xy 0.407 0.585
+wait 2
+shot a
+sys "Not Now" 3
+launch
+wait 5
+shot b
+tree
+tap "~Not now"
+wait 1
+tap "~syncer"
+wait 6
+shot home

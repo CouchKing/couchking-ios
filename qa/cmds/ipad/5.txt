@@ -1,0 +1,17 @@
+rotate left
+wait 2
+wait 6
+shot home-l
+tap "Live TV"
+wait 8
+shot live-l
+tap "Settings"
+wait 3
+shot settings-l
+tap "Discover"
+wait 4
+shot discover-l
+tap "Search"
+wait 3
+shot search-l
+tree
