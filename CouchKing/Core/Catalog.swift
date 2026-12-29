@@ -581,4 +581,11 @@ enum SmallArt {
         let tt = String(u[r].dropFirst().dropLast(4))
         return "https://stream.couchking.app/tb/art/bg/\(tt).webp"
     }
+    /// The wide picture of a title: its own, else the one kept under its id (Continue Watching only
+    /// remembers the poster). nil = there is none to ask for.
+    static func wide(_ m: Meta) -> String? {
+        if let b = m.background, !b.isEmpty { return bg(b) }
+        guard m.id.hasPrefix("tt") else { return nil }
+        return "https://stream.couchking.app/tb/art/bg/\(m.id.prefix(while: { $0 != ":" })).webp"
+    }
 }
