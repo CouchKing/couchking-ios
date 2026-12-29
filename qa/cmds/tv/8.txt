@@ -1,3 +1,0 @@
-wait 1
-shot now
-tree

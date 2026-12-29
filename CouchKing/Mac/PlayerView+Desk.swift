@@ -23,9 +23,12 @@ extension PlayerView {
             .animation(.easeInOut(duration: 0.25), value: controlsVisible)
 
             if !currentCue.isEmpty {
-                VStack { Spacer()
-                    SubtitleText(text: currentCue).frame(maxWidth: 900)
-                        .padding(.bottom, deskCueBottom)
+                GeometryReader { geo in
+                    VStack { Spacer()
+                        SubtitleText(text: currentCue, base: SubtitleText.base(geo.size)).frame(maxWidth: geo.size.width * (skipKey.isEmpty ? 0.8 : 0.5))   // clear of the Skip pill
+                            .padding(.bottom, deskCueBottom)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .allowsHitTesting(false)
             }
@@ -60,15 +63,17 @@ extension PlayerView {
                 .allowsHitTesting(false)
             }
         }
+        .ckHeight { stageH = $0 }
     }
 
     /// Where Skip and Up Next sit: just above the icons, or near the edge when those are hidden.
     private var deskCorner: CGFloat { controlsVisible ? 150 : 28 }
 
     private var deskCueBottom: CGFloat {
-        let up: CGFloat = controlsVisible ? 150 : 0   // captions sit above the icons
+        // captions sit above the icons and the time line (the bar's own top 40 is only shade)
+        let up: CGFloat = controlsVisible ? max(150, barH - 28) : 0
         switch session.pref("subPos", 0) {
-        case 2: return 1080 * 0.24
+        case 2: return max(up, 1080 * 0.24)
         case 1: return max(up, 1080 * 0.16)
         default: return max(up, 1080 * 0.09)
         }
@@ -119,27 +124,45 @@ extension PlayerView {
                 .font(.system(size: 13.6, weight: .bold)).foregroundStyle(Desk.text2)
                 .padding(.bottom, 8)
             }
-            HStack(alignment: .bottom, spacing: 25.6) {
+            // closer together in a small window, so no button is squeezed or cut off
+            ViewThatFits(in: .horizontal) {
+                deskButtons(spacing: 25.6)
+                deskButtons(spacing: 12)
+                deskButtons(spacing: 2)
+            }
+            .buttonStyle(DeskPlayerButton())
+        }
+        .padding(.horizontal, 22.4).padding(.bottom, 16).padding(.top, 40)
+        .background(LinearGradient(colors: [.black.opacity(0.87), .clear], startPoint: .bottom, endPoint: .top))
+        .ckHeight { barH = $0 }
+    }
+
+    private func deskIcon(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: name).font(.system(size: 21)).frame(height: 28) }
+    }
+
+    private func deskButtons(spacing: CGFloat) -> some View {
+            HStack(alignment: .bottom, spacing: spacing) {
                 if !isLive && !placeholder && !notice {
                     let step = session.pref("seekStep", 10)
-                    deskCell("Back \(step)s") { Button("⏪") { epTouched = true; remoteSeek(-1) } }
+                    deskCell("Back \(step)s") { deskIcon("backward.fill") { epTouched = true; remoteSeek(-1) } }
                 }
-                deskCell("Play / Pause") { Button(playing ? "⏸" : "▶") { togglePlay() } }
+                deskCell(playing ? "Pause" : "Play") { deskIcon(playing ? "pause.fill" : "play.fill") { togglePlay() } }
                 if !isLive && !placeholder && !notice {
                     let step = session.pref("seekStep", 10)
-                    deskCell("Forward \(step)s") { Button("⏩") { epTouched = true; remoteSeek(1) } }
+                    deskCell("Forward \(step)s") { deskIcon("forward.fill") { epTouched = true; remoteSeek(1) } }
                 }
                 if request.season != nil, let ep = nextEp {
-                    deskCell("Next") { Button("⏭") { playNextByHand(ep) } }
+                    deskCell("Next") { deskIcon("forward.end.fill") { playNextByHand(ep) } }
                 }
                 // in-player episode list (iPhone panel parity: ✓, progress, Playing badge, blur)
                 if !isLive, request.season != nil, !allEpisodes.isEmpty {
-                    deskCell("Episodes") { Button("☰") { showEpisodes = true; showSubPanel = false; speedMenu = false } }
+                    deskCell("Episodes") { deskIcon("list.bullet") { showEpisodes = true; showSubPanel = false; speedMenu = false } }
                 }
                 // ⊞ Multiview lives in the live player (owner rule; iPhone parity)
                 if isLive, session.canStream, !placeholder, !notice {
                     deskCell("Multiview") {
-                        Button("⊞") {
+                        deskIcon("square.grid.2x2") {
                             hideTask?.cancel()
                             player.pause(); playing = false
                             showMultiviewFromPlayer = true
@@ -148,36 +171,33 @@ extension PlayerView {
                 }
                 if !isLive {
                     deskCell("Subtitles") {
-                        Button("💬") { showSubPanel.toggle(); speedMenu = false }
+                        deskIcon("captions.bubble") { showSubPanel.toggle(); speedMenu = false }
                             .buttonStyle(DeskPlayerButton(on: subIndex >= 0))
                     }
                     deskCell("Sub Size") { Button("Aa") { cycleSubSize() } }
-                    deskCell("Size") { Button("⤢") { cycleDeskSize() } }
+                    deskCell("Size") { deskIcon("aspectratio") { cycleDeskSize() } }
                     deskCell("Speed") {
                         Button(rate == 1 ? "1×" : String(format: "%g×", rate)) { speedMenu.toggle(); showSubPanel = false }
                     }
                     if nativeOn && nativeAudio.count > 1 {
-                        deskCell("Audio") { Button("♫") { audioMenu.toggle(); speedMenu = false; showSubPanel = false } }
+                        deskCell("Audio") { deskIcon("waveform") { audioMenu.toggle(); speedMenu = false; showSubPanel = false } }
                     }
-                    deskCell("Info") { Button("ⓘ") { showStats.toggle() }.buttonStyle(DeskPlayerButton(on: showStats)) }
+                    deskCell("Info") { deskIcon("info.circle") { showStats.toggle() }.buttonStyle(DeskPlayerButton(on: showStats)) }
                 }
                 deskCell("Volume") {
                     Slider(value: Binding(get: { volume }, set: { volume = $0; player.volume = Float($0); nativeEngine?.setVolume($0) }),
                            in: 0...1, step: 0.05)
                         .frame(width: 110).tint(Desk.accent)
                 }
-                deskCell("Fullscreen") { Button("⛶") { NSApp.keyWindow?.toggleFullScreen(nil) } }
+                deskCell("Fullscreen") { deskIcon("arrow.up.left.and.arrow.down.right") { NSApp.keyWindow?.toggleFullScreen(nil) } }
             }
-            .buttonStyle(DeskPlayerButton())
-        }
-        .padding(.horizontal, 22.4).padding(.bottom, 16).padding(.top, 40)
-        .background(LinearGradient(colors: [.black.opacity(0.87), .clear], startPoint: .bottom, endPoint: .top))
     }
 
     /// `.wp-cell`: muted .72rem/700 label ABOVE the control.
     private func deskCell<C: View>(_ label: String, @ViewBuilder _ control: () -> C) -> some View {
         VStack(spacing: 4.8) {
             Text(label).font(.system(size: 11.5, weight: .bold)).foregroundStyle(Desk.muted)
+                .lineLimit(1).fixedSize()
             control()
         }
     }
@@ -250,8 +270,8 @@ extension PlayerView {
     private var deskAudioMenu: some View {
         VStack { Spacer()
             DeskMenuCard(title: "Audio", width: 320) {
-                ForEach(nativeAudio) { t in
-                    DeskMenuItem(text: t.audioLabel, on: t.id == nativeAudioSelected) { pickNativeAudio(t); audioMenu = false; scheduleHide() }
+                ForEach(Array(zip(nativeAudio, nativeAudioNames)), id: \.0.id) { t, label in
+                    DeskMenuItem(text: label, on: t.id == nativeAudioSelected) { pickNativeAudio(t); audioMenu = false; scheduleHide() }
                 }
             }
             .padding(.bottom, 150)
@@ -264,9 +284,9 @@ extension PlayerView {
             DeskMenuCard(title: "Subtitles", width: 280, rightEdge: true) {
                 DeskMenuItem(text: "✕  Close", on: false) { showSubPanel = false; scheduleHide() }
                 DeskMenuItem(text: "Subtitles off", on: subIndex < 0) { userPickSub(-1, global: false) }
+                let names = TrackNames.subs(subTracks)
                 ForEach(subTracks.indices, id: \.self) { i in
-                    let t = subTracks[i]
-                    DeskMenuItem(text: t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
+                    DeskMenuItem(text: names[i], on: subIndex == i) { userPickSub(i, global: false) }
                 }
                 Text("LOOK").font(.system(size: 11.5, weight: .heavy)).tracking(0.9).foregroundStyle(Desk.muted)
                     .padding(.horizontal, 14.4).padding(.top, 10)
@@ -351,15 +371,16 @@ extension PlayerView {
     }
 }
 
-/// `.wp-btn`: #241F3DCC, white 1.25rem, padding .55rem 1rem, r12; hover / `.on` = accent.
+/// `.wp-btn`: just the icon, nothing behind it (AJ Dec 28); hover / `.on` = accent.
 struct DeskPlayerButton: ButtonStyle {
     var on = false
     func makeBody(configuration: Configuration) -> some View {
         Hovering { hover in
             configuration.label
-                .font(.system(size: 20)).foregroundStyle(.white)
-                .padding(.horizontal, 16).padding(.vertical, 8.8)
-                .background(hover || on ? Desk.accent : Desk.card2.opacity(0xCC / 255.0), in: RoundedRectangle(cornerRadius: 12))
+                .font(.system(size: 24)).foregroundStyle(hover || on ? Desk.accent : .white)
+                .padding(.horizontal, 12).padding(.vertical, 8.8)
+                .contentShape(Rectangle())
+                .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
         }
     }
 }

@@ -171,7 +171,12 @@ enum TMDB {
         await discover(kind: kind, "with_genres=16&with_origin_country=JP&sort_by=popularity.desc", page: page)
     }
     static func search(kind: String, _ q: String) async -> [Meta] {
-        await metas(results(await get("/search/\(kind)", "query=\(enc(q))&include_adult=false")), kind: kind, limit: 20)
+        let found = await metas(results(await get("/search/\(kind)", "query=\(enc(q))&include_adult=false")), kind: kind, limit: 20)
+        guard found.isEmpty, q.count >= 4 else { return found }
+        // a misspelled name finds nothing here; Cinemeta forgives it ("breking bad"), as on Android and web
+        let type = kind == "tv" ? "series" : "movie"
+        guard let r = try? await API.json("/catalog/\(type)/top/search=\(enc(q)).json", base: Catalog.cinemeta) else { return [] }
+        return Array(Catalog.metas(r, type: type).prefix(12))
     }
 
     // ---- genres (TMDB ids; Cinemeta names layer onto discover via with_genres) ----

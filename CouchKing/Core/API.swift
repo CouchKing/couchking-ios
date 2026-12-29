@@ -47,7 +47,11 @@ struct API {
               var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = c.percentEncodedQuery ?? ""
         guard !q.split(separator: "&").contains(where: { $0.hasPrefix("d=") }) else { return url }
-        c.percentEncodedQuery = q.isEmpty ? "d=\(deviceId)" : q + "&d=\(deviceId)"
+        var add = "d=\(deviceId)"
+        // live channels also say who is watching: "Recently watched" is per profile
+        if p.contains("/live/"), let who = UserDefaults.standard.string(forKey: "curProfile"),
+           !who.isEmpty, who.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) { add += "&p=\(who)" }
+        c.percentEncodedQuery = q.isEmpty ? add : q + "&" + add
         return c.url ?? url
     }
 

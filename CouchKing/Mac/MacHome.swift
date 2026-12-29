@@ -131,9 +131,13 @@ struct MacHome: View {
     /// trending TV this week #1. No rotation.
     private func paintHero() async {
         if let first = cw.first {
-            if hero?.meta.id == first.meta.id { return }
+            if hero?.meta.id == first.meta.id, hero?.cw?.resumeKey == first.resumeKey { return }
             let full = await Catalog.fullMeta(session: session, type: first.meta.type, id: first.meta.id)
-            guard let bg = full["background"] as? String, !bg.isEmpty else { return }
+            guard cw.first?.id == first.id else { return }    // the row moved on while this was loading
+            // no picture of its own: the one kept under its id. It used to give up here and leave the old
+            // title in the banner after Clear Progress
+            let own = full["background"] as? String ?? ""
+            let bg = own.isEmpty ? (SmallArt.wide(first.meta) ?? "") : own
             var sub = "Continue watching"
             if let c = chip(first.resumeKey) { sub += " · " + c }
             hero = HeroItem(meta: first.meta, background: bg, sub: sub, cw: first)

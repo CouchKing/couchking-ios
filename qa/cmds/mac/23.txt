@@ -1,8 +1,0 @@
-xy 618 430
-wait 1.5
-shot titles-on
-swipe down
-swipe down
-wait 1
-shot top
-wait 5

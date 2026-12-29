@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var err = ""
     @State private var showLogin = false
     @State private var confirmDelete = false
+    @State private var confirmOut = false
     @State private var syncMsg = ""
     @State private var showReport = false
 
@@ -64,7 +65,7 @@ struct SettingsView: View {
                             syncMsg = ""
                         }
                     }
-                    SettingRow(label: "Sign out") { session.signOut() }
+                    SettingRow(label: "Sign out") { confirmOut = true }
                     SettingRow(label: "Delete account") { confirmDelete = true }
                     if !err.isEmpty { Text(err).font(.caption).foregroundStyle(.red) }
                 }
@@ -183,6 +184,7 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         // silent service-assignment refresh on open (Android showSettings)
         .task { await session.checkAccess() }
+        .confirmSignOut($confirmOut) { session.signOut() }
         .fullScreenCover(isPresented: $showLogin) {
             LoginView { showLogin = false }.environmentObject(session)
         }
@@ -411,7 +413,7 @@ struct AccentPickerView: View {
                     Button {
                         session.setPref("accentColor", choice.hex)
                         session.setPref("accentName", choice.name)
-                        session.applyAccentFromPrefs()
+                        session.applyAccentFromPrefs(force: false)
                     } label: {
                         HStack(spacing: 14) {
                             Circle().fill(Color(hex: choice.hex)).frame(width: 26, height: 26)
@@ -612,6 +614,7 @@ struct ProfileEditView: View {
     @State private var pin = ""
     @State private var pinError = ""
     @State private var loaded = false
+    @State private var toDelete: Profile?
 
     var body: some View {
         Form {
@@ -666,12 +669,11 @@ struct ProfileEditView: View {
                 Button(first ? "Start watching" : (profile == nil ? "Create" : "Save")) { save() }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let p = profile, session.profiles.count > 1 {
-                    Button("Delete profile", role: .destructive) {
-                        session.deleteProfile(p.id); dismiss()
-                    }
+                    Button("Delete profile", role: .destructive) { toDelete = p }
                 }
             }
         }
+        .confirmDeleteProfile($toDelete) { session.deleteProfile($0.id); dismiss() }
         .navigationTitle(first ? "Create your profile" : (profile == nil ? "Add a profile" : "Edit profile"))
         .onAppear {
             guard !loaded else { return }   // coming back from the picture chooser must not reset the form
@@ -722,10 +724,17 @@ struct SubtitlePreview: View {
 struct SubtitleText: View {
     @EnvironmentObject var session: Session
     let text: String
+    var base: CGFloat = 17   // "Normal"
+    /// "Normal" grows with the picture. It was 17 points on every screen, so a full-screen Mac or an
+    /// Apple TV got phone-sized words and Huge looked like Normal (AJ Dec 29).
+    static func base(_ screen: CGSize) -> CGFloat {
+        let h = min(screen.height, screen.width * 9 / 16)
+        return max(17, h * (Platform.isTV ? 0.045 : 0.04))
+    }
     var body: some View {
         let outline = session.pref("subOutline", true)
         Text(text)
-            .font(.system(size: 17 * session.pref("subScale", 1.0), weight: .medium))
+            .font(.system(size: base * session.pref("subScale", 1.0), weight: .medium))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .shadow(color: .black.opacity(outline ? 1 : 0), radius: 1, x: 1, y: 1)

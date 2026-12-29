@@ -64,6 +64,7 @@ struct PlayerView: View {
     @State var rate: Float = 1.0      // playback speed (Android speed picker)
     @State var audioGroup: AVMediaSelectionGroup?
     @State var audioOpts: [AVMediaSelectionOption] = []   // multi-audio picker
+    @State var audioNames: [String] = []                  // what the menu calls them (TrackNames)
     // ---- skip latches (Android *Handled): never re-show after skipping / crossing ----
     @State var introHandled = false
     @State var recapHandled = false
@@ -159,6 +160,10 @@ struct PlayerView: View {
     @StateObject var pip = PiPModel()
     @State var playing = false
     @State var controlsVisible = true
+    // measured on screen, so captions clear the controls whatever their size (Dec 29)
+    @State var barH: CGFloat = 0            // the bottom controls
+    @State var titleH: CGFloat = 0          // the title lines on top of them (iPhone / iPad)
+    @State var stageH: CGFloat = 0          // the whole overlay
     @State var hideTask: Task<Void, Never>?
     @State var scrubbing = false
     @State var scrubMs: Double = 0
@@ -191,6 +196,9 @@ struct PlayerView: View {
         if let u = swapped?["url"] as? String, let url = URL(string: u) { return API.withDevice(url) }
         return API.withDevice(request.url)
     }
+
+    /// The episode the player last opened: the page behind it lands there after Next.
+    static var lastEpisode: (show: String, season: Int, episode: Int)?
 
     init(request: PlayRequest) { self.initialRequest = request }
     // legacy call sites (movie stream list) still hand us a bare url
@@ -268,6 +276,9 @@ struct PlayerView: View {
             }
             #if os(iOS)
             if showSubPanel { subSidePanel.transition(.move(edge: .trailing)) }
+            // drawn inside the player: a sheet covers the whole screen sideways, iOS then told the player it was
+            // gone, and it stopped, reloaded and started a paused video (test crew, Dec 29)
+            if showEpisodes, !allEpisodes.isEmpty { phoneEpisodes.transition(.move(edge: .bottom)) }
             if showGuideOverlay { phoneGuide.transition(.opacity) }
             #endif
         }
@@ -353,19 +364,6 @@ struct PlayerView: View {
             afterMultiview()
         }) {
             MultiviewView(seed: request.meta, onFull: { mvFull = $0 })
-        }
-        .sheet(isPresented: $showEpisodes) {
-            // NO detents: a medium sheet is illegal in landscape (compact height) and iOS
-            // dismisses it the moment it appears — the "episode list opens then closes
-            // instantly" bug. Full sheet works in both orientations.
-            EpisodePanel(meta: request.meta, episodes: allEpisodes,
-                         currentId: posKey()) { ep in
-                showEpisodes = false
-                epTouched = true
-                Task { await playEpisode(ep, idle: 0) }
-            }
-            .id(posKey())   // play-next swaps the episode in place — rebuild so the purple
-                            // current-episode highlight and auto-scroll follow (AJ)
         }
         #endif
     }
@@ -471,9 +469,10 @@ struct PlayerView: View {
             }
             Button { togglePlay(); scheduleHide() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 42, weight: .bold))   // just the icon, no circle (AJ Dec 28)
                     .frame(width: 68, height: 68)
-                    .background(.black.opacity(0.55), in: Circle())
+                    .contentShape(Rectangle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
                     .foregroundStyle(.white)
             }
             .accessibilityLabel(playing ? "Pause" : "Play")
@@ -523,9 +522,16 @@ struct PlayerView: View {
                         .background(.white.opacity(0.92), in: Capsule()).foregroundStyle(.black)
                 }
             }
-            if !currentCue.isEmpty {
+            if !currentCue.isEmpty && !cueBeside {
+                #if os(iOS)
+                SubtitleText(text: currentCue, base: SubtitleText.base(UIScreen.main.bounds.size))
+                    .minimumScaleFactor(0.4)     // only ever used while the controls are up
+                    .frame(maxHeight: controlsVisible ? cueRoomAbove : nil, alignment: .bottom)
+                    .padding(.bottom, controlsVisible ? 8 : subBottomPad)
+                #else
                 SubtitleText(text: currentCue)
                     .padding(.bottom, subBottomPad)
+                #endif
             }
             // the skip pill never hides with the controls (seek steps live in the center now)
             HStack(spacing: 10) {
@@ -536,9 +542,24 @@ struct PlayerView: View {
             .animation(.easeOut(duration: 0.25), value: skipKey)
             .padding(.horizontal, 20)
             .padding(.bottom, (controlsVisible ? 8 : 24) + (showNextUp ? 104 : 0))   // above the Up Next card
-            if controlsVisible { transportBar.transition(.opacity) }
+            if controlsVisible { transportBar.ckHeight { barH = $0 }.transition(.opacity) }
         }
+        #if os(iOS)
+        // iPhone: there is no room between the middle buttons and the title for a line of text (it was
+        // drawn across Play), so the caption goes beside the title, right above the time line
+        if !currentCue.isEmpty && cueBeside {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                SubtitleText(text: currentCue, base: SubtitleText.base(UIScreen.main.bounds.size))
+                    .minimumScaleFactor(0.4)
+                    .frame(maxWidth: stageW * 0.36, maxHeight: cueRoomBeside, alignment: .bottom)
+                    .padding(.bottom, barH - titleH)
+            }
+            .allowsHitTesting(false)
         }
+        #endif
+        }
+        .ckHeight { stageH = $0 }
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
     }
 
@@ -667,6 +688,26 @@ struct PlayerView: View {
     /// watch while picking a track. Full style options behind the ⚙︎.
     #if os(iOS)
     @State private var subLook = false
+    #if os(iOS)
+    /// The episode list along the bottom of the picture. A tap on the picture closes it.
+    var phoneEpisodes: some View {
+        VStack(spacing: 0) {
+            Color.black.opacity(0.35).contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showEpisodes = false }; scheduleHide() }
+            EpisodePanel(meta: request.meta, episodes: allEpisodes, currentId: posKey(), inPlayer: true,
+                         onClose: { withAnimation(.easeOut(duration: 0.2)) { showEpisodes = false }; scheduleHide() }) { ep in
+                showEpisodes = false
+                epTouched = true
+                Task { await playEpisode(ep, idle: 0) }
+            }
+            .id(posKey())   // the next episode swaps in place: the highlight and the scroll follow
+            .frame(height: 236)
+            .background(Theme.bg.opacity(0.96).ignoresSafeArea())
+        }
+        .environment(\.colorScheme, .dark)
+    }
+    #endif
+
     var subSidePanel: some View {
         HStack(spacing: 0) {
             Spacer()
@@ -692,8 +733,9 @@ struct PlayerView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         subRow("Off", on: subIndex < 0) { userPickSub(-1) }
+                        let names = TrackNames.subs(subTracks)
                         ForEach(subTracks.indices, id: \.self) { i in
-                            subRow(subLabel(i), on: subIndex == i) { userPickSub(i) }
+                            subRow(names[i], on: subIndex == i) { userPickSub(i) }
                         }
                     }
                 }
@@ -704,27 +746,11 @@ struct PlayerView: View {
         }
         .sheet(isPresented: $subLook) { SubtitleLookSheet() }   // no detents — landscape dismisses medium sheets
     }
-    /// Readable track names (Android 2.0.13): bare "eng" codes become "English N"; real
-    /// names (Embedded · …, English (OpenSubtitles N)) pass through.
-    func subLabel(_ i: Int) -> String {
-        let t = subTracks[i]
-        let name = t["name"] as? String ?? ""
-        if !name.isEmpty { return name }
-        let lang = (t["lang"] as? String ?? "").lowercased()
-        if lang == "eng" || lang == "en" || lang == "english" {
-            let nth = subTracks.prefix(i).filter {
-                let l = ($0["lang"] as? String ?? "").lowercased()
-                return ($0["name"] as? String ?? "").isEmpty && (l == "eng" || l == "en" || l == "english")
-            }.count
-            return "English \(nth + 1)"
-        }
-        return t["lang"] as? String ?? "Track \(i + 1)"
-    }
 
     func subRow(_ label: String, on: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             HStack {
-                Text(label).font(.callout).lineLimit(1)
+                Text(label).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
                 if on { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
             }
@@ -740,8 +766,9 @@ struct PlayerView: View {
     var topBar: some View {
         HStack(spacing: 8) {
             Button { close() } label: {
-                Image(systemName: "xmark").padding(10)
-                    .background(.black.opacity(0.5), in: Circle())
+                Image(systemName: "xmark").font(.title3.bold()).padding(10)
+                    .contentShape(Rectangle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             }
             Spacer()
             // "Ends 9:47 PM" — hidden in live mode (rolling HLS duration lies) and while a
@@ -755,8 +782,9 @@ struct PlayerView: View {
             // Picture-in-Picture pop-out (top corner, next to AirPlay)
             if PiPModel.supported && !nativeOn {
                 Button { epTouched = true; pip.toggle(); scheduleHide() } label: {
-                    Image(systemName: pip.active ? "pip.exit" : "pip.enter").padding(10)
-                        .background(.black.opacity(0.5), in: Circle())
+                    Image(systemName: pip.active ? "pip.exit" : "pip.enter").font(.title3).padding(10)
+                        .contentShape(Rectangle())
+                        .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
                 }
                 .disabled(!pip.possible && !pip.active)
                 .opacity(pip.possible || pip.active ? 1 : 0.4)
@@ -765,7 +793,7 @@ struct PlayerView: View {
             if !Platform.isTV && !nativeOn {
                 AirPlayButton()
                     .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.5), in: Circle())
+                    .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             }
         }
         .padding()
@@ -783,7 +811,9 @@ struct PlayerView: View {
                 }
             }
             .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 4)
+            .frame(maxWidth: subIndex >= 0 && cueBeside ? stageW * 0.22 : .infinity, alignment: .leading)   // the caption sits beside it
             .frame(maxWidth: .infinity, alignment: .leading)
+            .ckHeight { titleH = $0 }
             .padding(.horizontal, 20).allowsHitTesting(false)
         }
         HStack(spacing: 10) {
@@ -841,15 +871,15 @@ struct PlayerView: View {
                 if nativeOn {
                     if nativeAudio.count > 1 {
                         Menu {
-                            ForEach(nativeAudio) { t in
-                                Button((t.id == nativeAudioSelected ? "✓ " : "") + t.audioLabel) { pickNativeAudio(t) }
+                            ForEach(Array(zip(nativeAudio, nativeAudioNames)), id: \.0.id) { t, label in
+                                Button((t.id == nativeAudioSelected ? "✓ " : "") + label) { pickNativeAudio(t) }
                             }
                         } label: { barLabel("Audio", "waveform") }
                     }
                 } else if audioOpts.count > 1 {
                     Menu {
                         ForEach(audioOpts.indices, id: \.self) { i in
-                            Button(audioOpts[i].displayName) {
+                            Button(audioName(i)) {
                                 userPickAudio(i)
                             }
                         }
@@ -1054,6 +1084,42 @@ struct PlayerView: View {
     }
 
     /// Subtitle position pref: normal / raised / high (Android applySubtitle position).
+    /// Free height between the middle buttons and the bottom controls, less Skip and Up Next.
+    var cueRoomAbove: CGFloat {
+        max(44, stageH / 2 - 38 - barH - 24 - (skipKey.isEmpty ? 0 : 50) - (showNextUp ? 104 : 0))
+    }
+    /// A screen too low for a caption above the title (an iPhone on its side): it goes beside the title.
+    var cueBeside: Bool {
+        guard Platform.isPhone, controlsVisible, barH > 0, stageH > 0 else { return false }
+        return stageH / 2 - 38 - barH < 110
+    }
+    var cueRoomBeside: CGFloat { max(36, stageH / 2 - 26 - (barH - titleH)) }
+    private var stageW: CGFloat {
+        #if os(iOS)
+        return UIScreen.main.bounds.width
+        #else
+        return 1920
+        #endif
+    }
+    /// The same for subtitles the native engine draws itself: how far up they must sit while the controls
+    /// show (share of the screen's height), and the largest size that still fits under the middle buttons.
+    var nativeCueLift: (raise: Double, maxScale: Double) {
+        guard controlsVisible, barH > 0, stageH > 0 else { return (0, 9) }
+        #if os(tvOS)
+        let edge = max(0, (1080 - stageH) / 2)
+        let up = barH - TV.dp(32) + edge
+        return (Double(up / 1080), Double((540 - TV.dp(30) - up) / 1080) / (32.0 / 720 * 1.25 * 3))
+        #elseif os(macOS)
+        return (Double(max(150, barH - 28) / stageH), 9)
+        #else
+        let full = UIScreen.main.bounds.height
+        let edge = max(0, full - stageH) + 4        // the strip under the buttons (home bar)
+        let up = (cueBeside ? barH - titleH : barH + 12) + edge
+        let room = cueBeside ? cueRoomBeside : cueRoomAbove
+        return (Double(up / full), Double(room / full) / (38.0 / 720 * 1.25 * (cueBeside ? 2 : 3)))
+        #endif
+    }
+
     var subBottomPad: CGFloat {
         switch session.pref("subPos", 0) {
         case 2: return 90
@@ -1069,7 +1135,7 @@ struct PlayerView: View {
         if audioOpts.count > 1 {
             Menu {
                 ForEach(audioOpts.indices, id: \.self) { i in
-                    Button(audioOpts[i].displayName) {
+                    Button(audioName(i)) {
                         userPickAudio(i)
                     }
                 }
@@ -1300,6 +1366,9 @@ struct PlayerView: View {
     // MARK: lifecycle
 
     func start() async {
+        if !isLive, let s = request.season, let e = request.episode {
+            Self.lastEpisode = (show: request.meta.id, season: s, episode: e)
+        } else { Self.lastEpisode = nil }
         // keep-screen-on while playing (Android FLAG_KEEP_SCREEN_ON fix, Sep 18)
         Platform.keepAwake(true)
         #if os(iOS)
@@ -1378,7 +1447,10 @@ struct PlayerView: View {
                     ?? opts.first { $0.displayName.lowercased().contains("english") }
             }
             if let pick { item.select(pick, in: group) }
-            await MainActor.run { audioGroup = group; audioOpts = opts }
+            await MainActor.run { audioGroup = group; audioNames = []; audioOpts = opts }
+            guard opts.count > 1 else { return }
+            let names = await TrackNames.audio(opts, asset: item.asset)
+            await MainActor.run { if audioOpts == opts { audioNames = names } }
         }
         // DON'T seek a not-ready item (the resume/fast-forward "stuck & crash" bug — seeking an
         // AVPlayerItem whose status is still .unknown, esp. an MKV AVPlayer can't even open,
@@ -1903,7 +1975,9 @@ struct PlayerView: View {
             if list.isEmpty { list = (MetaCache.shared.cached(request.meta.id) ?? []).compactMap(Episode.init) }
             if !list.isEmpty {
                 // more of this season still to come = not finished: no eye, stays in Continue Watching (AJ Dec 29)
-                let eps = list.filter { $0.season > 0 && (!$0.unaired || $0.season == request.season) }.map { ($0.season, $0.episode) }
+                // no date = not out, so it never counts as aired (a list without any dates is taken as it is)
+                let dated = list.contains { $0.airMs > 0 }
+                let eps = list.filter { $0.season > 0 && ((!$0.unaired && ($0.airMs > 0 || !dated)) || $0.season == request.season) }.map { ($0.season, $0.episode) }
                     .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
                 let cs = request.season ?? 0, ce = request.episode ?? 0
                 if eps.last.map({ $0.0 == cs && $0.1 == ce }) == true {
@@ -2038,6 +2112,7 @@ struct PlayerView: View {
             // track ranks TOP (embedded SDH > embedded plain > external plain > external SDH)
             if name.contains("sdh") || name.contains("hearing") { sc += (s["embedded"] != nil || s["nsid"] != nil) ? 5 : -5 }
             if name.contains("forced") { sc -= 20 }
+            if TrackNames.isCommentary(s) { sc -= 30 }   // never the one that comes on by itself
             return sc
         }
         // Android 2.0.13 filtering: ENGLISH only, forced hidden — every language shown only
@@ -2054,6 +2129,7 @@ struct PlayerView: View {
         // list too (and on top), so the memory has something to pick on every episode
         let want = Lang.canon(subLangWanted)
         let mine: (([String: Any]) -> Bool) = { want != "off" && want != "en" && !want.isEmpty && Self.subTrackLang($0) == want }
+        let subs = TrackNames.unique(subs)
         let english = subs.filter { (isEnglish($0) || mine($0)) && !isForced($0) }
         let pool = english.isEmpty ? subs.filter { !isForced($0) } : english
         return Array(pool.sorted { score($0) + (mine($0) ? 200 : 0) > score($1) + (mine($1) ? 200 : 0) }.prefix(12))
@@ -2074,6 +2150,7 @@ struct PlayerView: View {
         // arrived ("where's open subtitles… subtitles always off"). This runs after first
         // frame; it delays nothing.
         var extra: [[String: Any]] = []
+        var about: [String: [String: Any]] = [:]   // url → the file's own name / release, for the menu
         if let u = URL(string: "https://opensubtitles-v3.strem.io/subtitles/\(kind)/\(id).json") {
             var rq = URLRequest(url: u); rq.timeoutInterval = 6
             if let (d, _) = try? await URLSession.shared.data(for: rq),
@@ -2081,14 +2158,23 @@ struct PlayerView: View {
                let subs = j["subtitles"] as? [[String: Any]] {
                 for o in subs where (o["lang"] as? String) == "eng" {
                     guard let su = o["url"] as? String, !su.isEmpty else { continue }
-                    extra.append(["url": su, "lang": "English (OpenSubtitles \(extra.count + 1))"])
-                    if extra.count >= 12 { break }
+                    var info: [String: Any] = [:]
+                    for (key, from) in [("file", "subtitleFileName"), ("rel", "movieReleaseName"),
+                                        ("fmt", "releaseFormat"), ("grp", "releaseGroup")] {
+                        if let v = o[from] as? String, !v.isEmpty { info[key] = v }
+                    }
+                    about[su] = info
+                    if extra.count < 12 { extra.append(["url": su, "lang": "eng"].merging(info) { a, _ in a }) }
                 }
             }
         }
         guard !extra.isEmpty else { return }
+        // the addon's own list is cut from this same feed: its "English 2 … 11" get their real names
+        for i in subTracks.indices {
+            if let u = subTracks[i]["url"] as? String, let info = about[u] { subTracks[i].merge(info) { a, _ in a } }
+        }
         let have = Set(subTracks.compactMap { $0["url"] as? String })
-        let fresh = extra.filter { !have.contains($0["url"] as? String ?? "") }
+        let fresh = TrackNames.unique(extra).filter { !have.contains($0["url"] as? String ?? "") }
         if !fresh.isEmpty {
             subTracks = Array((subTracks + fresh).prefix(24))
             if subIndex < 0, subsWanted, subTracks.count == fresh.count { pickSub(defaultSubIndex()) }
@@ -2121,7 +2207,7 @@ struct PlayerView: View {
             subCues = []; subsDone = false; currentCue = ""; flashLabel("Subtitles off"); return
         }
         let t = subTracks[i]
-        flashLabel("Subtitles: \(t["lang"] as? String ?? t["name"] as? String ?? "on")")
+        flashLabel("Subtitles: \(TrackNames.subs(subTracks)[i])")
         subxTask?.cancel(); subxTask = nil; subsDone = false
         // a track inside the file, drawn by the native engine itself (text or picture subs)
         if let sid = t["nsid"] as? Int {
@@ -2208,8 +2294,8 @@ struct PlayerView: View {
             let untagged = (rawLang.isEmpty || rawLang == "und") && rawTitle.isEmpty
             let lang = untagged ? "eng" : (rawLang.isEmpty ? "und" : rawLang)
             var name = "Embedded · " + (untagged ? "English (in-video)" : (rawTitle.isEmpty ? lang : rawTitle))
-            if s["forced"] as? Bool == true { name += " (forced)" }
-            if s["hi"] as? Bool == true { name += " (SDH)" }
+            if s["forced"] as? Bool == true || s["forced"] as? Int == 1, !name.lowercased().contains("forced") { name += " (forced)" }
+            if s["hi"] as? Bool == true || s["hi"] as? Int == 1, !name.lowercased().contains("sdh") { name += " (SDH)" }
             added.append(["lang": lang, "name": name, "embedded": i])
         }
         guard !added.isEmpty else { return }
@@ -2481,7 +2567,7 @@ struct PlayerView: View {
         if let t = timeObserver { player.removeTimeObserver(t); timeObserver = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
         nativeStandDown(); nativeFailed = false   // the engine stays warm for the next episode
-        audioGroup = nil; audioOpts = []
+        audioGroup = nil; audioOpts = []; audioNames = []
         // reset per-episode state
         reqOverride = r
         firstFrame = false; failed = false; remuxed = false; remuxBaseMs = 0; pendingSeeks = 0
@@ -2660,11 +2746,12 @@ struct SeekButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Image(systemName: icon).font(.title2)
-                Text(label).font(.system(size: 9, weight: .bold)).offset(y: 1)
+                Image(systemName: icon).font(.system(size: 32, weight: .medium))
+                Text(label).font(.system(size: 10, weight: .bold)).offset(y: 1)
             }
-            .frame(width: 44, height: 44)
-            .background(.black.opacity(0.5), in: Circle())
+            .frame(width: 52, height: 52)
+            .contentShape(Rectangle())
+            .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
             .foregroundStyle(.white)
         }
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in onHold?() })
@@ -2743,6 +2830,8 @@ struct EpisodePanel: View {
     let meta: Meta
     let episodes: [Episode]
     let currentId: String
+    var inPlayer = false
+    var onClose: () -> Void = {}
     let onPick: (Episode) -> Void
     @State private var season = 0
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).filter { $0 > 0 }.sorted() }
@@ -2754,7 +2843,39 @@ struct EpisodePanel: View {
         return min(1, pos / dur)
     }
     var body: some View {
+        if inPlayer {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(meta.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                    Spacer()
+                    Button(action: onClose) { Image(systemName: "xmark").foregroundStyle(.white).frame(width: 44, height: 32) }
+                }
+                .padding(.leading, Platform.gutter).padding(.trailing, 8)
+                rows
+            }
+            .padding(.top, 8)
+            .onAppear { season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0 }
+        } else { sheet }
+    }
+    private var sheet: some View {
         NavigationStack {
+            rows
+            .padding(.top, 10)
+            .background(Theme.bg)
+            .navigationTitle(meta.name)
+            .ckInlineTitle()
+            #if os(macOS)
+            // a Mac sheet has no swipe-down: Close (and Esc) dismisses it
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { panelDismiss() } }
+            }
+            #endif
+            .onAppear {
+                season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0
+            }
+        }
+    }
+    @ViewBuilder private var rows: some View {
             VStack(alignment: .leading, spacing: 10) {
                 ScrollViewReader { row in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -2819,23 +2940,11 @@ struct EpisodePanel: View {
                         }.padding(.horizontal, Platform.gutter)
                     }
                     .onAppear { proxy.scrollTo(currentId, anchor: .center) }
+                    // the season is known a moment after the row is drawn
+                    .onChange(of: season) { _ in DispatchQueue.main.async { proxy.scrollTo(currentId, anchor: .center) } }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(.top, 10)
-            .background(Theme.bg)
-            .navigationTitle(meta.name)
-            .ckInlineTitle()
-            #if os(macOS)
-            // a Mac sheet has no swipe-down: Close (and Esc) dismisses it
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { panelDismiss() } }
-            }
-            #endif
-            .onAppear {
-                season = episodes.first { $0.id == currentId }?.season ?? seasons.first ?? 0
-            }
-        }
     }
 }
 

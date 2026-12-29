@@ -367,7 +367,7 @@ private struct TileView: View {
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 6) {
                 if showBadge {
-                    Text(hasAudio ? "🔊" : "🔇").font(.system(size: 13))
+                    Image(systemName: hasAudio ? "speaker.wave.2.fill" : "speaker.slash.fill").font(.system(size: 12)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
                 }

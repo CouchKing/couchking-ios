@@ -25,7 +25,8 @@ final class Session: ObservableObject {
     @Published var homeStale = 0
     /// Bumped whenever the active accent changes (per-profile load / switch / pick). RootView
     /// keys its body on this so the whole tree repaints onto the new hue (Android recreate()).
-    @Published var themeTick = 0
+    @Published var themeTick = 0   // the colour changed: open pages repaint where they are
+    @Published var treeTick = 0    // someone else is watching: the whole app starts over
     /// The last accent hex pushed to Theme — lets the 60s pull skip a tree rebuild when the
     /// synced accent is unchanged (only load / switch / pick / a real cross-device change repaint).
     private var lastAccentHex = ""
@@ -859,7 +860,7 @@ extension Session {
     func applyAccentFromPrefs(force: Bool = true) {
         let hex = pref("accentColor", "")
         Theme.applyAccent(hex)
-        if force || hex != lastAccentHex { themeTick += 1 }
+        if force { treeTick += 1 } else if hex != lastAccentHex { themeTick += 1 }
         lastAccentHex = hex
     }
 
@@ -1136,6 +1137,30 @@ extension Session {
         for e in fresh { ids.append(e); added["wt:" + e] = at; removed["wt:" + e] = nil }
         ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+    }
+
+    /// Every episode out is marked and none of the last season is still to come: the show itself is
+    /// watched too (same as Android and web, Dec 29).
+    func finishedByMarks(_ epId: String) async {
+        guard epId.hasPrefix("tt"), let id = epId.split(separator: ":").first.map(String.init), id != epId,
+              !(pstate()["watchedIds"] as? [String] ?? []).contains(id) else { return }
+        let m = await Catalog.fullMeta(session: self, type: "series", id: id)
+        let vids = (m["videos"] as? [[String: Any]] ?? []).compactMap { Episode($0) }.filter { $0.season > 0 }
+        let out = vids.filter { $0.airMs > 0 && !$0.unaired }
+        var ps = pstate()
+        var ids = ps["watchedIds"] as? [String] ?? []
+        let have = Set(ids)
+        guard let last = out.map(\.season).max(), !have.contains(id), out.allSatisfy({ have.contains($0.id) }),
+              !vids.contains(where: { $0.season == last && ($0.airMs <= 0 || $0.unaired) }),
+              let show = Meta(m, type: "series") else { return }
+        var wt = ps["watchedTitles"] as? [[String: Any]] ?? []
+        var added = ps["addedTs"] as? [String: Any] ?? [:]
+        var removed = ps["removedTs"] as? [String: Any] ?? [:]
+        ids.append(id)
+        wt.removeAll { $0["id"] as? String == id }; wt.insert(show.dict, at: 0)
+        added["wt:" + id] = nowMs(); removed["wt:" + id] = nil
+        ps["watchedIds"] = ids; ps["watchedTitles"] = wt; ps["addedTs"] = added; ps["removedTs"] = removed
+        setPstate(ps); setEpBoost(id, 0)
     }
 
     /// Clear progress = drop from Continue Watching + wipe resume positions (Android "Clear

@@ -21,13 +21,15 @@ struct LoginView: View {
     @State private var err = ""
     @State private var msg = ""
     @State private var legal: LegalDoc?
+    @State private var typing = false   // keyboard up: the logo steps aside so the button stays in sight
 
     struct LegalDoc: Identifiable { let id: String; let title: String; let text: String }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                BrandLockup(size: 96).padding(.top, 48).padding(.bottom, 4)
+                if typing { Color.clear.frame(height: 1) }
+                else { BrandLockup(size: 96).padding(.top, 48).padding(.bottom, 4) }
                 switch mode {
                 case .signIn: signInForm
                 case .signUp: signUpForm
@@ -40,6 +42,19 @@ struct LoginView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg.ignoresSafeArea())
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            if !Platform.isPad { withAnimation(.easeOut(duration: 0.2)) { typing = true } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { typing = false }
+        }
+        #endif
+        #if os(tvOS)
+        // Menu steps back to the sign-in page first instead of leaving the app
+        .onExitCommand(perform: mode == .signIn ? nil : { err = ""; msg = ""; mode = .signIn })
+        #endif
         .sheet(item: $legal) { d in
             NavigationStack { LegalTextView(title: d.title, text: d.text) }
         }
@@ -54,7 +69,7 @@ struct LoginView: View {
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             LoginField("Email", text: $email, kind: .email)
             LoginField("Password", text: $password, kind: .password)
-            if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+            if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.bottom, Platform.isTV ? 22 : 0) }
             LoginPill(busy ? "Signing in…" : "Sign in", disabled: busy) { gate { await signIn() } }
             LoginGhost("Forgot password?") { err = ""; mode = .forgot }
             LoginGhost("New here? Create account") { err = ""; mode = .signUp }
@@ -76,7 +91,7 @@ struct LoginView: View {
             LoginField("Email", text: $email, kind: .email)
             LoginField("Password (4+ characters)", text: $password, kind: .password)
             LoginField("Confirm password", text: $password2, kind: .password)
-            if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+            if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.bottom, Platform.isTV ? 22 : 0) }
             LoginPill(busy ? "Creating account…" : "Create account", disabled: busy) { gate { await signUp() } }
             LoginGhost("Already have an account? Sign in") { err = ""; mode = .signIn }
             terms
@@ -105,7 +120,7 @@ struct LoginView: View {
                 LoginField("6-digit code", text: $code, kind: .code)
                 LoginField("New password (4+ characters)", text: $password, kind: .password)
                 LoginField("Confirm new password", text: $password2, kind: .password)
-                if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+                if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.bottom, Platform.isTV ? 22 : 0) }
                 LoginPill(busy ? "Updating…" : "Set new password", disabled: busy) {
                     let c = code.trimmingCharacters(in: .whitespaces)
                     if c.count != 6 { err = "Enter the 6-digit code from the email"; return }

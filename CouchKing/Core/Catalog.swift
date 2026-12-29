@@ -190,6 +190,8 @@ enum ShelfCatalog {
         tm("Apple TV+", "series", prov("tv", "350")),
         tm("Paramount+", "series", prov("tv", "2303|2616|531")),
         tm("Peacock", "series", prov("tv", "386")),
+        tm("Acorn TV", "series", prov("tv", "87")),
+        tm("BritBox", "series", prov("tv", "151")),
         cine("Action", "movie", "top", "Action"),
         cine("Comedy", "movie", "top", "Comedy"),
         cine("Horror", "movie", "top", "Horror"),
@@ -211,7 +213,7 @@ enum ShelfCatalog {
                            "Top Rated Movies", "Top Rated Series", "True Crime"]
 
     /// Shelf-picker groups (Android showShelfPicker sections).
-    static let providers = ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock"]
+    static let providers = ["Netflix", "Hulu", "Disney+", "Max", "Prime Video", "Apple TV+", "Paramount+", "Peacock", "Acorn TV", "BritBox"]
     static let channels = ["Hallmark", "Hallmark New", "Hallmark Series", "Hallmark Christmas Movies",
                            "Anime", "Anime Movies",
                            "Marvel: Release Order", "Marvel: Chronological", "Marvel Movies", "Marvel Series", "X-Men Movies"]
@@ -580,5 +582,12 @@ enum SmallArt {
               let r = u.range(of: "/tt[0-9]+/img", options: .regularExpression) else { return u }
         let tt = String(u[r].dropFirst().dropLast(4))
         return "https://stream.couchking.app/tb/art/bg/\(tt).webp"
+    }
+    /// The wide picture of a title: its own, else the one kept under its id (Continue Watching only
+    /// remembers the poster). nil = there is none to ask for.
+    static func wide(_ m: Meta) -> String? {
+        if let b = m.background, !b.isEmpty { return bg(b) }
+        guard m.id.hasPrefix("tt") else { return nil }
+        return "https://stream.couchking.app/tb/art/bg/\(m.id.prefix(while: { $0 != ":" })).webp"
     }
 }

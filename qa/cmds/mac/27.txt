@@ -1,6 +1,0 @@
-wait 5
-shot mv1
-tap "~Add channel"
-wait 3
-shot picker
-tree

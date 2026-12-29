@@ -1,4 +1,0 @@
-wait 20
-shot set-now
-wait 25
-shot set-later

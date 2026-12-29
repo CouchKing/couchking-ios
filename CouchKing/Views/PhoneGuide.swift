@@ -76,6 +76,7 @@ struct PhoneGuide: View {
         .onChange(of: guide.at) { _ in rebuild() }
         .onChange(of: guide.channels.count) { _ in rebuild() }
         .onChange(of: guide.favs) { _ in rebuild() }
+        .onChange(of: playing) { _ in rebuild() }
         .task { await gamesLoop() }
     }
 
@@ -137,7 +138,7 @@ struct PhoneGuide: View {
         .padding(.leading, 16).padding(.trailing, 12).padding(.top, 12).padding(.bottom, 10)
     }
 
-    /// Favorites, games on now, recently watched, then every section in guide order.
+    /// What you're watching (always first), favorites, games on now, recently watched, then every section in guide order.
     private func rebuild() {
         var byId: [String: LiveChannel] = [:]
         for c in guide.channels + guide.favChannels where byId[c.id] == nil { byId[c.id] = c }
@@ -146,6 +147,10 @@ struct PhoneGuide: View {
         func section(_ name: String, _ list: [PhoneGuideRow]) {
             guard !list.isEmpty else { return }
             out.append(PhoneGuideRow(id: "h|" + name, header: name)); out += list
+        }
+        if !guide.channels.isEmpty {
+            let c = byId[playing] ?? LiveChannel(id: playing, name: playingName, logo: "", section: "", progs: [])
+            section("Watching now", [PhoneGuideRow(id: "w|" + playing, ch: c)])
         }
         var used = Set<String>()
         section("Favorites", guide.favs.compactMap { id -> PhoneGuideRow? in
@@ -206,7 +211,6 @@ private struct PhoneGuideList: View, Equatable {
     let favs: Set<String>
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel) -> Void
-    @State private var touched = false
 
     static func == (a: PhoneGuideList, b: PhoneGuideList) -> Bool {
         a.playing == b.playing && a.now == b.now && a.favs == b.favs && a.built == b.built
@@ -218,7 +222,7 @@ private struct PhoneGuideList: View, Equatable {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(rows.filter { !$0.header.isEmpty }) { r in
-                            Button { touched = true; proxy.scrollTo(r.id, anchor: .top) } label: {
+                            Button { proxy.scrollTo(r.id, anchor: .top) } label: {
                                 Text(r.header).font(.system(size: 14)).foregroundStyle(.white)
                                     .padding(.horizontal, 15).frame(height: 38)
                                     .background(Theme.card2, in: Capsule())
@@ -239,15 +243,6 @@ private struct PhoneGuideList: View, Equatable {
                         }
                     }
                     .padding(.horizontal, 8).padding(.bottom, 40)
-                }
-                .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in if !touched { touched = true } })
-            }
-            .task {
-                // open on the channel that's playing; again once the phone has finished turning
-                for wait in [50, 700] {
-                    try? await Task.sleep(for: .milliseconds(wait))
-                    guard !touched, let r = rows.first(where: { $0.ch?.id == playing }) else { continue }
-                    proxy.scrollTo(r.id, anchor: .center)
                 }
             }
         }

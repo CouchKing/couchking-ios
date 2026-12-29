@@ -20,9 +20,13 @@ struct Episode: Identifiable, Hashable {
         overview = o["overview"] as? String ?? o["description"] as? String
         airMs = Session.airMs(o["released"] as? String)
     }
-    var unaired: Bool { airMs > Int(Date().timeIntervalSince1970 * 1000) }
+    /// A 2099 release date is the lists' stand-in for "no date yet": not aired, never shown.
+    var noDate: Bool { released?.hasPrefix("2099") ?? false }
+    /// "2024-05-01", "No date yet", or nil when the list has no date at all.
+    var dayText: String? { noDate ? "No date yet" : released.map { String($0.prefix(10)) } }
+    var unaired: Bool { noDate || airMs > Int(Date().timeIntervalSince1970 * 1000) }
     var airDate: String {
-        guard airMs > 0 else { return released.map { String($0.prefix(10)) } ?? "" }
+        guard airMs > 0 else { return dayText ?? "" }
         return Self.dayF.string(from: Date(timeIntervalSince1970: Double(airMs) / 1000))
     }
     private static let dayF: DateFormatter = { let f = DateFormatter(); f.dateStyle = .medium; return f }()
@@ -194,7 +198,7 @@ struct EpisodeRow: View {
                         Text(o).font(.caption).foregroundStyle(Theme.dim).lineLimit(2)
                     }
                     if !ep.airDate.isEmpty {
-                        Text(ep.unaired ? "Airs \(ep.airDate)" : ep.airDate)
+                        Text(ep.unaired && !ep.noDate ? "Airs \(ep.airDate)" : ep.airDate)
                             .font(.caption2).foregroundStyle(ep.unaired ? Theme.gold : .secondary)
                     }
                 }
@@ -251,21 +255,40 @@ extension Session {
         } else {
             ids.removeAll { these.contains($0) }
             for id in list where have.contains(id) { removed["wt:" + id] = now }
+            Self.showNotFinished(list[0], &ps, &ids, &added, &removed, now)
         }
         ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+        if on { Task { await finishedByMarks(list[0]) } }
     }
 
     func toggleEpisodeWatched(_ epId: String) {
         var ps = pstate()
         var ids = ps["watchedIds"] as? [String] ?? []
         let watched = ids.contains(epId)
-        var stamps = ps[watched ? "removedTs" : "addedTs"] as? [String: Any] ?? [:]
-        if watched { ids.removeAll { $0 == epId } } else { ids.append(epId) }
-        stamps["wt:" + epId] = Int(Date().timeIntervalSince1970 * 1000)
-        ps["watchedIds"] = ids
-        ps[watched ? "removedTs" : "addedTs"] = stamps
+        var added = ps["addedTs"] as? [String: Any] ?? [:]
+        var removed = ps["removedTs"] as? [String: Any] ?? [:]
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        if watched {
+            ids.removeAll { $0 == epId }; removed["wt:" + epId] = now
+            Self.showNotFinished(epId, &ps, &ids, &added, &removed, now)
+        } else { ids.append(epId); added["wt:" + epId] = now }
+        ps["watchedIds"] = ids; ps["addedTs"] = added; ps["removedTs"] = removed
         setPstate(ps)
+        if !watched { Task { await finishedByMarks(epId) } }
+    }
+
+    /// An episode or a season was un-marked: the show isn't all watched any more, so its own mark
+    /// comes off too (same as Android and web, Dec 29). Every other episode keeps its mark.
+    private static func showNotFinished(_ epId: String, _ ps: inout [String: Any], _ ids: inout [String],
+                                        _ added: inout [String: Any], _ removed: inout [String: Any], _ now: Int) {
+        guard epId.hasPrefix("tt"), let show = epId.split(separator: ":").first.map(String.init),
+              show != epId, ids.contains(show) else { return }
+        ids.removeAll { $0 == show }
+        var wt = ps["watchedTitles"] as? [[String: Any]] ?? []
+        wt.removeAll { $0["id"] as? String == show }
+        ps["watchedTitles"] = wt
+        removed["wt:" + show] = now; added["wt:" + show] = nil
     }
 }
 
@@ -273,9 +296,20 @@ extension Session {
 struct EpisodeDetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
-    let ep: Episode
-    var episodes: [Episode] = []
+    let episodes: [Episode]
+    @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
+    @State private var playTap = 0
+    init(meta: Meta, ep: Episode, episodes: [Episode] = []) {
+        self.meta = meta; self.episodes = episodes
+        _ep = State(initialValue: ep)
+    }
     private var watched: Bool { session.isWatched(ep.id) }
+    /// Left part-way through (same 92% "finished" rule as the player's resume).
+    private var started: Bool {
+        let p = ((session.pstate()["positions"] as? [String: Any])?[ep.id] as? String ?? "").split(separator: "|")
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
+        return pos / dur > 0.01 && pos / dur < 0.92
+    }
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
@@ -284,16 +318,25 @@ struct EpisodeDetailView: View {
                     AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
                         img.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: { Theme.card }
-                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 330 : 190)).frame(maxWidth: .infinity).clipped()
+                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
                     .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(ep.name).font(.title3.bold())
-                    Text("\(meta.name) · S\(ep.season) E\(ep.episode)" + (ep.airDate.isEmpty ? "" : " · \(ep.unaired ? "Airs" : "Aired") \(ep.airDate)"))
+                    Text("\(meta.name) · S\(ep.season) E\(ep.episode)" + (ep.airDate.isEmpty ? "" : " · " + (ep.noDate ? "" : ep.unaired ? "Airs " : "Aired ") + ep.airDate))
                         .font(.caption).foregroundStyle(.secondary)
                     if let o = ep.overview, !o.isEmpty {
                         Text(o).font(.callout).foregroundStyle(.secondary)
+                            .lineLimit(Platform.isPad ? 3 : nil)   // the streams have to be in sight on an iPad's pop-up
                     }
                     HStack(spacing: 14) {
+                        if session.canStream && !session.isExpired && !ep.unaired {
+                            Button { playTap += 1 } label: {
+                                Label(started ? "Resume" : "Play", systemImage: "play.fill")
+                                    .padding(.horizontal, 14).padding(.vertical, 10)
+                                    .background(Theme.accent, in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                        }
                         Button { session.toggleEpisodeWatched(ep.id) } label: {
                             Label(watched ? "Watched" : "Mark watched", systemImage: watched ? "eye.fill" : "eye")
                                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -313,11 +356,15 @@ struct EpisodeDetailView: View {
                     // as soon as the page opens, Stremio-style.
                     if session.canStream && !ep.unaired {
                         Text("Streams").font(.headline).padding(.top, 4)
-                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes)
+                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, playTap: playTap,
+                                   onLeft: { s, e in
+                                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { playTap = 0; ep = now }
+                                   })
+                            .id(ep.id)
                     } else if ep.unaired {   // a real card, not just the small date line
                         VStack(alignment: .leading, spacing: 4) {
                             Text("This episode hasn't aired yet").font(.headline)
-                            if !ep.airDate.isEmpty { Text("It airs \(ep.airDate).").font(.subheadline).foregroundStyle(Theme.gold) }
+                            if !ep.airDate.isEmpty { Text(ep.noDate ? "There is no date yet." : "It airs \(ep.airDate).").font(.subheadline).foregroundStyle(Theme.gold) }
                         }
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
@@ -365,6 +412,8 @@ struct StreamList: View {
     var episode: Int? = nil
     var episodes: [Episode] = []     // the real episode list (season-crossing next-up)
     var autoplay = false             // Continue Watching resume: play the first stream on arrival
+    var playTap = 0                  // counts taps on the page's Play button: plays the first stream
+    var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
     @State private var warming = false
@@ -373,6 +422,7 @@ struct StreamList: View {
     @State private var gate = ""
     @State private var gateTitle = "CouchKing"
     @State private var play: PlayRequest?
+    @State private var wantPlay = false       // Play tapped before the streams arrived
     #if os(tvOS)
     @Namespace private var streamNS
     #endif
@@ -420,9 +470,33 @@ struct StreamList: View {
         } message: { Text(gate) }
         .task { await load() }
         .ckFullScreenCover(item: $play) { req in PlayerView(request: req) }
+        .onChange(of: playTap) { n in
+            guard n > 0 else { return }
+            if let first = streams.first { start(first); return }
+            wantPlay = true
+            if !loading && !warming { Task { await load() } }
+        }
+        .onChange(of: play?.id) { open in
+            guard open == nil, let onLeft, let last = PlayerView.lastEpisode, last.show == meta.id,
+                  last.season != season || last.episode != episode else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))   // let the player finish closing first
+                if play == nil { onLeft(last.season, last.episode) }
+            }
+        }
     }
 
-    private var shown: [[String: Any]] { Array(streams.prefix(10)) }
+    /// The first ten. The same copy sent twice (same file, same text) shows once; copies that
+    /// only read alike are different files, so they all stay.
+    private var shown: [[String: Any]] {
+        var seen = Set<String>()
+        return Array(streams.filter { s in
+            let h = streamHash(s), file = h.isEmpty ? (s["url"] as? String ?? "") : h
+            guard !file.isEmpty else { return true }
+            let text = ["name", "title", "description"].map { s[$0] as? String ?? "" }
+            return seen.insert(([file] + text).joined(separator: "\n")).inserted
+        }.prefix(10))
+    }
 
     /// Stream rows per platform: iPhone cards · Apple TV horizontal card strip (Firestick
     /// buildTvStreamStrip: 320dp cards, first focused) · Mac desktop `.stream` rows.
@@ -574,14 +648,14 @@ struct StreamList: View {
                 if let s = body["streams"] as? [[String: Any]], !s.isEmpty {
                     streams = type == "tv" ? pickLive(s) : s
                     loading = false; warming = false
-                    if autoplay, let first = streams.first { start(first) }
+                    if autoplay || wantPlay, let first = streams.first { wantPlay = false; start(first) }
                     return
                 }
             }
             loading = false
             if attempt < tries - 1 { warming = true; try? await Task.sleep(for: .seconds(12)) }
         }
-        warming = false
+        warming = false; wantPlay = false
     }
 }
 
@@ -592,14 +666,19 @@ struct StreamSheet: View {
     var episode: Int? = nil
     var episodes: [Episode] = []
     var autoplay = false
+    @State private var moved: [Int]? = nil      // [season, episode] the player was left on after Next
+    private var nowSeason: Int? { moved?[0] ?? season }
+    private var nowEpisode: Int? { moved?[1] ?? episode }
     var body: some View {
         NavigationStack {
             ScrollView {
-                StreamList(meta: meta, season: season, episode: episode, episodes: episodes, autoplay: autoplay)
+                StreamList(meta: meta, season: nowSeason, episode: nowEpisode, episodes: episodes,
+                           autoplay: autoplay && moved == nil, onLeft: { s, e in moved = [s, e] })
+                    .id(moved)
                     .padding(14)
             }
             .background(Theme.bg)
-            .navigationTitle({ if let s = season, let e = episode { return "S\(s) E\(e)" } else { return meta.name } }())
+            .navigationTitle({ if let s = nowSeason, let e = nowEpisode { return "S\(s) E\(e)" } else { return meta.name } }())
             .ckInlineTitle()
         }
     }

@@ -4,7 +4,7 @@ N=$1; [ -f /tmp/ckqa/cmd/end ] && exit 0
 mkdir -p /tmp/ckqa/cmd /tmp/ckqa/out /tmp/ckqa/up; rm -rf /tmp/ckqa/up/*
 get() { curl -sf -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/qa/cmds/$DEV/$1?ref=qa-apple&x=$RANDOM" -o "$2"; }
 ok=no
-for i in $(seq 1 ${WAITS:-60}); do get "$N.txt" /tmp/ckqa/cmd/next && { ok=yes; break; }; sleep 7; done
+for i in $(seq 1 ${WAITS:-100}); do get "$N.txt" /tmp/ckqa/cmd/next && { ok=yes; break; }; sleep 7; done
 if [ $ok = no ] || grep -q '^end' /tmp/ckqa/cmd/next; then echo "no more commands"; touch /tmp/ckqa/cmd/end; exit 0; fi
 if ! pgrep -f 'xcodebuild.*test-without-building' > /dev/null; then
   echo "starting the test runner"

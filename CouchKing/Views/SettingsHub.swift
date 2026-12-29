@@ -17,6 +17,7 @@ struct SettingsHub: View {
     @State private var syncMsg = ""
     @State private var err = ""
     @State private var confirmDelete = false
+    @State private var confirmOut = false
 
     @State private var showReport = false
 
@@ -48,6 +49,7 @@ struct SettingsHub: View {
         }
         // silent service-assignment refresh on open (showSettings)
         .task { await session.checkAccess() }
+        .confirmSignOut($confirmOut) { session.signOut() }
         .overlay {
             if confirmDelete {
                 ConfirmCard(title: "Delete account?",
@@ -79,7 +81,7 @@ struct SettingsHub: View {
                     syncMsg = ""
                 }
             }
-            HubRow(label: "Sign out") { session.signOut() }
+            HubRow(label: "Sign out") { confirmOut = true }
             HubRow(label: "Delete account") { confirmDelete = true }
             if !err.isEmpty { HubDim(text: err) }
         }
@@ -130,7 +132,7 @@ struct SettingsHub: View {
     @ViewBuilder private var helpRows: some View {
         HubSection(text: "HELP & ABOUT")
         #if os(macOS)
-        HubRow(label: "🛟 Report a problem", value: "Type what's wrong") { showReport = true }
+        HubRow(label: "Report a problem", value: "Type what's wrong") { showReport = true }
         #endif
         HubLink(label: "Legal & About", route: .about)
     }
@@ -145,7 +147,7 @@ struct SettingsHub: View {
 
     private var accessLine: String {
         if !session.signedIn { return "Tap to sign in" }
-        let dev = session.accessDevices > 0 ? " · 🖥️ \(session.accessDevices) device\(session.accessDevices == 1 ? "" : "s")" : ""
+        let dev = session.accessDevices > 0 ? " · \(session.accessDevices) device\(session.accessDevices == 1 ? "" : "s")" : ""
         if session.accessDaysLeft > 3650 { return "Lifetime access" + dev }
         if !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0 { return "⛔ Subscription expired — renew to keep watching" }
         if !session.accessExpiry.isEmpty { return "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left" + dev }
@@ -680,7 +682,7 @@ struct HubAccent: View {
                 Button {
                     session.setPref("accentColor", choice.hex)
                     session.setPref("accentName", choice.name)
-                    session.applyAccentFromPrefs()
+                    session.applyAccentFromPrefs(force: false)
                 } label: {
                     #if os(tvOS)
                     HStack(spacing: TV.dp(14)) {

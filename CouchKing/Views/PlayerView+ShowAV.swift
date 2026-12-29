@@ -68,13 +68,18 @@ extension PlayerView {
         }
     }
 
+    /// The audio menu's name for an option.
+    func audioName(_ i: Int) -> String {
+        i < audioNames.count ? audioNames[i] : (i < audioOpts.count ? audioOpts[i].displayName : "")
+    }
+
     /// The viewer chose an audio track on the AVPlayer path. In a series the language is
     /// remembered for that show.
     func userPickAudio(_ i: Int, flash: Bool = true) {
         guard i >= 0, i < audioOpts.count else { return }
         let o = audioOpts[i]
         if let g = audioGroup { player.currentItem?.select(o, in: g) }
-        if flash { flashLabel("Audio: \(o.displayName)") }
+        if flash { flashLabel("Audio: \(audioName(i))") }
         if let k = showKey, !o.ckLang.isEmpty { session.setShowAV(k, audio: o.ckLang) }
     }
 }

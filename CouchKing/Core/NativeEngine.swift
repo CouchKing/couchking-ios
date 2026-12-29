@@ -32,30 +32,20 @@ struct NativeTrack: Identifiable, Equatable {
     let codec: String
     let selected: Bool
     let forced: Bool
+    let hearing: Bool      // for the deaf and hard of hearing (SDH)
+    let described: Bool    // audio description
     let channels: Int
 
     /// "English · 5.1 · EAC3" style label for the audio menu.
     var audioLabel: String {
         var parts: [String] = []
-        let l = NativeTrack.langName(lang)
+        let l = TrackNames.language(lang)
         if !title.isEmpty { parts.append(title) } else if !l.isEmpty { parts.append(l) } else { parts.append("Track \(id)") }
-        if !title.isEmpty, !l.isEmpty, !title.lowercased().contains(l.lowercased()) { parts.insert(l, at: 0) }
-        if channels >= 8 { parts.append("7.1") } else if channels >= 6 { parts.append("5.1") }
-        else if channels == 2 { parts.append("Stereo") }
+        if !title.isEmpty, !l.isEmpty, !title.lowercased().contains(TrackNames.plain(l).lowercased()) { parts.insert(l, at: 0) }
+        if described, !title.lowercased().contains("descri") { parts.append("Audio description") }
+        if let c = TrackNames.channelText(channels), !title.contains(c) { parts.append(c) }
         if !codec.isEmpty { parts.append(codec.uppercased()) }
         return parts.joined(separator: " · ")
-    }
-
-    static func langName(_ code: String) -> String {
-        let c = code.lowercased()
-        if c.isEmpty || c == "und" { return "" }
-        let known = ["en": "English", "eng": "English", "es": "Spanish", "spa": "Spanish",
-                     "fr": "French", "fre": "French", "fra": "French", "de": "German",
-                     "ger": "German", "deu": "German", "it": "Italian", "ita": "Italian",
-                     "pt": "Portuguese", "por": "Portuguese", "ja": "Japanese", "jpn": "Japanese",
-                     "ko": "Korean", "kor": "Korean", "zh": "Chinese", "chi": "Chinese",
-                     "zho": "Chinese", "ru": "Russian", "rus": "Russian"]
-        return known[c] ?? code
     }
 }
 
@@ -96,6 +86,8 @@ final class CKMetalLayer: CAMetalLayer {
 /// The picture: a plain view whose Metal layer the engine draws into.
 final class NativeVideoView: NSView {
     let metalLayer = CKMetalLayer()
+    /// The picture area changed size (iPad turned, Mac window resized).
+    var resized: (() -> Void)?
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -122,14 +114,18 @@ final class NativeVideoView: NSView {
         CATransaction.setDisableActions(true)
         metalLayer.contentsScale = sc
         metalLayer.frame = bounds
+        let was = metalLayer.drawableSize
         metalLayer.drawableSize = CGSize(width: bounds.width * sc, height: bounds.height * sc)
         CATransaction.commit()
+        if was != metalLayer.drawableSize { resized?() }
     }
 }
 #else
 /// The picture: a plain view whose Metal layer the engine draws into.
 final class NativeVideoView: UIView {
     let metalLayer = CKMetalLayer()
+    /// The picture area changed size (iPad turned, Mac window resized).
+    var resized: (() -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -150,8 +146,10 @@ final class NativeVideoView: UIView {
         metalLayer.frame = bounds
         let sc = metalLayer.contentsScale
         // the engine sizes its picture from drawableSize — keep it in step with rotation
+        let was = metalLayer.drawableSize
         metalLayer.drawableSize = CGSize(width: bounds.width * sc, height: bounds.height * sc)
         CATransaction.commit()
+        if was != metalLayer.drawableSize { resized?() }
     }
 }
 #endif
@@ -281,11 +279,15 @@ final class NativeEngine {
             ("input-media-keys", "no"),           // the player answers those itself
         ]
         for (k, v) in opts { mpv_set_option_string(h, k, v) }
+        // subtitles inside the file: the same "Normal" as the player's own (of 720 lines)
+        if Platform.isTV { mpv_set_option_string(h, "sub-font-size", "32") }
+        else if !Platform.isPhone { mpv_set_option_string(h, "sub-font-size", "29") }
         mpv_request_log_messages(h, "no")
         guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return }
         mpv = h
         box.h = h
         ready = true
+        view.resized = { [weak self] in self?.pictureResized() }
         mpv_observe_property(h, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(h, 0, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(h, 0, "pause", MPV_FORMAT_FLAG)
@@ -448,8 +450,13 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-delay", String(format: "%.3f", Double(ms) / 1000))
     }
     /// The profile's subtitle look applied to in-file text tracks.
-    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {
-        let sig = "\(scale)|\(background)|\(outline)|\(position)"
+    /// `raise` = how much of the screen's height the controls cover right now: the text sits above them.
+    func applySubStyle(scale wanted: Double, background: Bool, outline: Bool, position: Int,
+                       raise: Double = 0, maxScale: Double = 9) {
+        let scale = min(wanted, max(0.4, maxScale))
+        let rest: Double = position >= 2 ? 82 : (position == 1 ? 91 : 100)
+        let pos = Int(max(30, min(rest, 100 - raise * 100)))
+        let sig = "\(scale)|\(background)|\(outline)|\(pos)"
         guard sig != lastStyle, let h = mpv else { return }
         lastStyle = sig
         mpv_set_property_string(h, "sub-scale", String(format: "%.2f", scale))
@@ -458,9 +465,27 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-outline-size", outline ? "3" : "0")
         mpv_set_property_string(h, "sub-border-size", outline ? "3" : "0")   // the same setting's older name
         mpv_set_property_string(h, "sub-shadow-offset", outline ? "1" : "0")
-        mpv_set_property_string(h, "sub-pos", position >= 2 ? "82" : (position == 1 ? "91" : "100"))
+        mpv_set_property_string(h, "sub-pos", String(pos))
     }
     /// fit / fill (stretch) / zoom (crop) — the player's Screen button.
+    /// The engine only re-measures the screen when the video's own shape changes, so turning an iPad
+    /// left a portrait-sized picture in a corner (Dec 29). A change of shape far too small to see
+    /// makes it look again; the next turn puts the real one back.
+    private var nudged = false
+    private var nudgeWork: DispatchWorkItem?
+    private func pictureResized() {
+        nudgeWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, let h = self.mpv, !self.inBackground else { return }
+            if self.nudged { mpv_set_property_string(h, "video-aspect-override", "-1"); self.nudged = false; return }
+            var a = 0.0
+            guard mpv_get_property(h, "video-params/aspect", MPV_FORMAT_DOUBLE, &a) >= 0, a > 0.1 else { return }
+            mpv_set_property_string(h, "video-aspect-override", String(format: "%.6f", a * 1.0004)); self.nudged = true
+        }
+        nudgeWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w)
+    }
+
     func setScale(_ mode: String) {
         guard mode != lastScale, let h = mpv else { return }
         lastScale = mode
@@ -616,6 +641,8 @@ final class NativeEngine {
                 out.append(NativeTrack(id: id, kind: type, lang: s(base + "lang"), title: s(base + "title"),
                                        codec: s(base + "codec"), selected: s(base + "selected") == "yes",
                                        forced: s(base + "forced") == "yes",
+                                       hearing: s(base + "hearing-impaired") == "yes",
+                                       described: s(base + "visual-impaired") == "yes",
                                        channels: Int(s(base + "demux-channel-count")) ?? 0))
             }
         }
@@ -708,7 +735,8 @@ final class NativeEngine {
     func selectAudio(_ id: Int) {}
     func selectSub(_ id: Int?) {}
     func setSubDelay(ms: Int) {}
-    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int) {}
+    func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int,
+                       raise: Double = 0, maxScale: Double = 9) {}
     func setScale(_ mode: String) {}
     func statsLine() -> String { "" }
     func shutdown() {}

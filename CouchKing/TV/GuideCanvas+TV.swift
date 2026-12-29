@@ -89,10 +89,18 @@ struct CKGuideModel {
                           "Entertainment", "Movies", "Kids", "Documentary", "Lifestyle", "Music", "Faith",
                           "Weather", "Shopping"]
     static let secLast = ["General", "More Channels", "Local", "24/7"]
+    static let watchingNow = "Watching now"
     static func build(guide: LiveGuide, top: [CKGuideRow], dayStart: Int, winEnd: Int,
-                      grouped: Bool = false, upcoming: [LiveChannel] = [], extras: [LiveChannel] = []) -> CKGuideModel {
+                      grouped: Bool = false, upcoming: [LiveChannel] = [], extras: [LiveChannel] = [],
+                      playing: LiveChannel? = nil) -> CKGuideModel {
         let favs = Set(guide.favs)
         var rows: [CKGuideRow] = []
+        // the guide inside the player: what you are watching is always the first line (Dec 29). It also
+        // keeps its usual place further down.
+        if let playing {
+            rows.append(CKGuideRow(header: watchingNow))
+            rows.append(CKGuideRow(channel: (guide.channels + guide.favChannels).first { $0.id == playing.id } ?? playing))
+        }
         // favorited channels OUTSIDE the lineup (starred locals): the server ships them WHOLE
         // in favChannels exactly for this — merge before splitting fav/rest, or a starred
         // local saved fine but never showed in ★ Favorites (GuideGrid / Android Nov 14 merge)
@@ -310,8 +318,12 @@ final class GuideCanvasUIView: UIView {
         }
         contentH = rowY[rowY.count - 1]
         // cursor follows the channel by id across resubmits (fav re-sort, 🔴 section swap)
-        if !keepIdx, let keep = cursorChannel, let idx = rows.firstIndex(where: { $0.channel?.id == keep }) {
-            curRow = idx
+        // (still on the same line = stay: a channel can be on more than one, "Watching now" on top)
+        if !keepIdx, let keep = cursorChannel,
+           !(rows.indices.contains(curRow) && rows[curRow].channel?.id == keep) {
+            let from = rows.first?.header == CKGuideModel.watchingNow ? 2 : 0
+            if let idx = rows.indices.first(where: { $0 >= from && rows[$0].channel?.id == keep })
+                ?? rows.firstIndex(where: { $0.channel?.id == keep }) { curRow = idx }
         }
         if !rows.indices.contains(curRow) || rows[curRow].channel == nil {
             curRow = rows.firstIndex(where: { $0.channel != nil }) ?? 0
@@ -965,6 +977,7 @@ struct GuideCanvasView: View {
     var full = false
     var extras: [LiveChannel] = []
     var onHeaders: (([String]) -> Void)? = nil
+    var playing: LiveChannel? = nil       // the guide inside the player: "Watching now" on top
 
     @State private var upRows: [LiveChannel] = []
     @State private var upSig = ""
@@ -972,7 +985,7 @@ struct GuideCanvasView: View {
     /// rows, far too much to rebuild on every cursor move (each one re-evaluates this body).
     @State private var built = CKGuideModel()
     private var buildKey: String {
-        "\(guide.at)|\(guide.channels.count)|\(guide.channels.first?.id ?? "")|\(guide.favs.joined(separator: ","))|\(guide.favChannels.count)|\(dayStart)|\(winEnd)|\(topSig)|\(upSig)|\(extras.count)|\(full)"
+        "\(guide.at)|\(guide.channels.count)|\(guide.channels.first?.id ?? "")|\(guide.favs.joined(separator: ","))|\(guide.favChannels.count)|\(dayStart)|\(winEnd)|\(topSig)|\(upSig)|\(extras.count)|\(full)|\(playing?.id ?? "")"
     }
 
     // 🔴 per-sport LIVE sections (games.json, 60s refresh, sig-gated — finished games fall off)
@@ -999,9 +1012,9 @@ struct GuideCanvasView: View {
         #endif
     }
     private func rebuild() async {
-        let g = guide, top = topRows, ds = dayStart, we = winEnd, f = full, up = upRows, ex = extras
+        let g = guide, top = topRows, ds = dayStart, we = winEnd, f = full, up = upRows, ex = extras, pl = playing
         let m = await Task.detached(priority: .userInitiated) {
-            CKGuideModel.build(guide: g, top: top, dayStart: ds, winEnd: we, grouped: f, upcoming: up, extras: ex)
+            CKGuideModel.build(guide: g, top: top, dayStart: ds, winEnd: we, grouped: f, upcoming: up, extras: ex, playing: pl)
         }.value
         guard !Task.isCancelled else { return }
         built = m
