@@ -20,6 +20,7 @@ jobs:
             -derivedDataPath dd-mac CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-macos.log | tail -5 || { grep -E "error:" build-macos.log | sort -u | head -60; exit 1; }
       - name: Try the player in several setups
         run: |
+          set +e
           APP=$(find dd-mac/Build/Products -name "CouchKing.app" -type d | head -1)
           mkdir -p out
           HDR="https://github.com/mpvkit/video-test/raw/master/resources/hdr.mkv"
@@ -41,8 +42,14 @@ jobs:
           one hdr-nohint "$HDR" "target-colorspace-hint=no"
           one hdr-noedr "$HDR" "target-colorspace-hint=no;hwdec=no;target-trc=srgb;target-prim=bt.709"
           one sdr "$SDR" ""
+          # the crash itself, with every thread's stack
+          mkdir -p /tmp/ck-lldb; export CK_NATIVE_SELFTEST="$HDR" CK_NATIVE_REPORT=/tmp/ck-lldb
+          lldb -b -o run -k 'bt all' -k 'register read' -k 'image list -b' -k quit "$APP/Contents/MacOS/CouchKing" > out/lldb.txt 2>&1 &
+          L=$!; for s in $(seq 1 60); do sleep 1; kill -0 $L 2>/dev/null || break; done; pkill -x CouchKing; kill $L 2>/dev/null
+          grep -A40 "stop reason" out/lldb.txt | cut -c1-220 | head -60
           sysctl -n machdep.cpu.brand_string; sw_vers; system_profiler SPDisplaysDataType | head -20
           sleep 5; ls -t ~/Library/Logs/DiagnosticReports | head; cp ~/Library/Logs/DiagnosticReports/*ouch* out/ 2>/dev/null || true
+          true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: mac-check, path: out, if-no-files-found: warn }
