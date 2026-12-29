@@ -228,7 +228,8 @@ extension Session {
         setPstate(ps)
         clearServerResume(id: title)
         // that was the last of it: the show leaves Continue Watching too (Android 2.0.414)
-        if !positions.keys.contains(where: { $0.hasPrefix(title + ":") }) { clearProgress(id: title) }
+        if !positions.keys.contains(where: { $0.hasPrefix(title + ":") }),
+           !watchedSet().contains(where: { $0.hasPrefix(title + ":") }) { clearProgress(id: title) }
     }
 
     /// The episodes of a season that are out (only those can be marked).

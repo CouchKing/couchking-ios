@@ -1135,14 +1135,18 @@ extension Session {
         cw.removeAll { $0["id"] as? String == id }
         ps["continue"] = cw
         var positions = ps["positions"] as? [String: Any] ?? [:]
-        positions = positions.filter { !($0.key == id || $0.key.hasPrefix(id + ":")) }
+        let cleared = positions.keys.filter { $0 == id || $0.hasPrefix(id + ":") }
+        cleared.forEach { positions[$0] = nil }
         ps["positions"] = positions
         var cwlast = ps["cwlast"] as? [String: Any] ?? [:]
         cwlast[id] = nil; ps["cwlast"] = cwlast
         var cwts = ps["cwlastts"] as? [String: Any] ?? [:]
         cwts[id] = nil; ps["cwlastts"] = cwts   // stamp follows the pointer (Nov 3)
         var removed = ps["removedTs"] as? [String: Any] ?? [:]
-        removed["cw:" + id] = nowMs(); ps["removedTs"] = removed
+        let now = nowMs()
+        removed["cw:" + id] = now
+        cleared.forEach { removed["pos:" + $0] = now }   // or the next sync brings every spot back (Dec 29)
+        ps["removedTs"] = removed
         setPstate(ps)
         clearServerResume(id: id)
     }
