@@ -145,6 +145,7 @@ jobs:
           xcodebuild -project CouchKing.xcodeproj -scheme CouchKing -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | tail -5 || { grep -E "error:" build.log | sort -u | head -40; exit 1; }
           APP=$(find dd -name "CouchKing.app" -path "*iphonesimulator*" -type d | head -1)
+          bash .github/strip-static-frameworks.sh "$APP"
           DT=$(xcrun simctl list devicetypes | grep -oE 'com.apple.CoreSimulator.SimDeviceType.iPhone-[0-9]+' | sort -t- -k2 -n | tail -1)
           UDID=$(xcrun simctl create ck-check "$DT"); xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
@@ -203,6 +204,7 @@ jobs:
             CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
             OTHER_CODE_SIGN_FLAGS="--keychain $SIGN_KEYCHAIN" \
             archive 2>&1 | tee archive.log | tail -30
+          bash .github/strip-static-frameworks.sh build/CouchKing.xcarchive/Products/Applications/CouchKing.app "$SIGN_IDENTITY" "$SIGN_KEYCHAIN"
           # (each target's provisioning profile is in the project itself — apply-signing.py —
           # because the app and its lock-screen extension are signed with different ones)
       - name: Export IPA
@@ -339,6 +341,7 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             archive 2>&1 | tee archive-tvos.log | tail -30
+          bash .github/strip-static-frameworks.sh build/CouchKing-tvOS.xcarchive/Products/Applications/CouchKing.app
       - name: Export IPA
         if: steps.gate.outputs.go == 'yes'
         run: |
@@ -418,6 +421,7 @@ jobs:
           xcodebuild -project CouchKing.xcodeproj -scheme CouchKing-macOS -destination 'generic/platform=macOS' \
             -derivedDataPath dd-mac CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-macos.log | tail -5 || { grep -E "error:" build-macos.log | sort -u | head -60; exit 1; }
           APP=$(find dd-mac/Build/Products -name "CouchKing.app" -type d | head -1)
+          bash .github/strip-static-frameworks.sh "$APP"
           codesign --force --deep --sign - "$APP" || true
           ok=no
           for t in 1 2 3; do
@@ -451,6 +455,7 @@ jobs:
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGN_IDENTITY="-" AD_HOC_CODE_SIGNING_ALLOWED=YES \
             archive 2>&1 | tee archive-macos.log | tail -30
+          bash .github/strip-static-frameworks.sh build/CouchKing-macOS.xcarchive/Products/Applications/CouchKing.app -
       - name: Export pkg
         if: steps.gate.outputs.go == 'yes'
         run: |
