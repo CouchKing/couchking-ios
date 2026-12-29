@@ -1,0 +1,8 @@
+tap "~I agree to the Terms"
+tap "Sign in"
+wait 3
+shot after
+sys "Don’t Allow" 5
+wait 1
+shot after2
+tree
