@@ -445,7 +445,7 @@ struct TVEpisodePage: View {
             VStack(alignment: .leading, spacing: TV.dp(6)) {
                 Text(ep.name).font(.system(size: TV.sp(30), weight: .bold)).foregroundStyle(.white).lineLimit(2)
                 Text([meta.releaseInfo.map { String($0.prefix(4)) }, String(format: "S%02dE%02d", ep.season, ep.episode),
-                      ep.released.map { String($0.prefix(10)) }, ep.name].compactMap { $0 }.joined(separator: "  ·  "))
+                      ep.dayText, ep.name].compactMap { $0 }.joined(separator: "  ·  "))
                     .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
                 if let d = ep.overview, !d.isEmpty {
                     Text(d).font(.system(size: TV.sp(13))).foregroundStyle(TV.detailDesc).lineLimit(8)

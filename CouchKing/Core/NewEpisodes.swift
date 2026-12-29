@@ -87,6 +87,7 @@ extension Session {
     /// Parse "released" ISO stamps the addon/Cinemeta send ("2024-05-01T00:00:00.000Z").
     nonisolated static func airMs(_ s: String?) -> Int {
         guard let s, s.utf8.count >= 10 else { return 0 }
+        if s.hasPrefix("2099") { return 0 }   // the lists' stand-in for "no date yet"
         if let v = quickMs(s) { return v }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

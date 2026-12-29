@@ -16,7 +16,7 @@ extension PlayerView {
                 VStack(spacing: 0) {
                     tvTop
                     Spacer()
-                    tvBottom
+                    tvBottom.ckHeight { barH = $0 }
                 }
                 .transition(.opacity)
                 // CKCenterBtn: play/pause only on TV
@@ -30,8 +30,11 @@ extension PlayerView {
             }
             if !currentCue.isEmpty {
                 VStack { Spacer()
-                    SubtitleText(text: currentCue, base: SubtitleText.base(CGSize(width: 1920, height: 1080))).frame(maxWidth: 1500)
-                        .padding(.bottom, 1080 * tvCueFraction)
+                    SubtitleText(text: currentCue, base: SubtitleText.base(CGSize(width: 1920, height: 1080)))
+                        .minimumScaleFactor(0.4)      // only ever used while the controls are up
+                        .frame(maxWidth: skipKey.isEmpty ? 1500 : 900,       // clear of the Skip pill
+                               maxHeight: controlsVisible ? max(80, stageH / 2 - TV.dp(30) - tvCueBottom) : nil, alignment: .bottom)
+                        .padding(.bottom, tvCueBottom)
                 }
                 .allowsHitTesting(false)
             }
@@ -50,8 +53,14 @@ extension PlayerView {
             if audioMenu { tvAudioSheet }
         }
         .animation(.easeOut(duration: 0.22), value: controlsVisible)
+        .ckHeight { stageH = $0 }
     }
 
+    /// Captions keep their place, but never lower than just above the time line while the controls show
+    /// (the top 40dp of the bottom controls is only shade).
+    private var tvCueBottom: CGFloat {
+        max(1080 * tvCueFraction, controlsVisible ? barH - TV.dp(32) : 0)
+    }
     private var tvCueFraction: CGFloat {
         switch session.pref("subPos", 0) {
         case 2: return 0.26
@@ -119,7 +128,10 @@ extension PlayerView {
                                                 }
                                             }
                                         },
-                                        onFav: { ch in ovToggleFav(ch) })
+                                        onFav: { ch in ovToggleFav(ch) },
+                                        playing: LiveChannel(id: request.meta.id.replacingOccurrences(of: "cklive:", with: ""),
+                                                             name: request.meta.name, logo: request.meta.logo ?? request.meta.poster ?? "",
+                                                             section: "", progs: []))
                     }
                     Text("←→↑↓ move · OK watch · hold OK or ⏯ = ★ favorite · BACK for fullscreen")
                         .font(.system(size: TV.sp(11))).foregroundStyle(TV.dim.opacity(0.8))
@@ -358,9 +370,9 @@ extension PlayerView {
                     VStack(alignment: .leading, spacing: TV.dp(2)) {
                         tvCaptionRow("Off", on: subIndex < 0) { userPickSub(-1, global: false) }
                             .focused($pfocus, equals: .caption(-1))
+                        let names = TrackNames.subs(subTracks)
                         ForEach(subTracks.indices, id: \.self) { i in
-                            let t = subTracks[i]
-                            tvCaptionRow(t["name"] as? String ?? t["lang"] as? String ?? "Track \(i + 1)", on: subIndex == i) { userPickSub(i, global: false) }
+                            tvCaptionRow(names[i], on: subIndex == i) { userPickSub(i, global: false) }
                                 .focused($pfocus, equals: .caption(i))
                         }
                     }
@@ -395,10 +407,10 @@ extension PlayerView {
         })
     }
     private var tvAudioSheet: some View {
-        TVPickSheet(title: "Audio", options: nativeOn ? nativeAudio.map { t in
-            (t.audioLabel, t.id == nativeAudioSelected, { pickNativeAudio(t); audioMenu = false; showControls() })
+        TVPickSheet(title: "Audio", options: nativeOn ? zip(nativeAudio, nativeAudioNames).map { t, label in
+            (label, t.id == nativeAudioSelected, { pickNativeAudio(t); audioMenu = false; showControls() })
         } : audioOpts.indices.map { i in
-            (audioOpts[i].displayName, player.currentItem?.currentMediaSelection.selectedMediaOption(in: audioGroup!) == audioOpts[i], {
+            (audioName(i), player.currentItem?.currentMediaSelection.selectedMediaOption(in: audioGroup!) == audioOpts[i], {
                 userPickAudio(i, flash: false)
                 audioMenu = false; showControls()
             })

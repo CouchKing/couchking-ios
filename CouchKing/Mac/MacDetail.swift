@@ -75,7 +75,8 @@ struct MacDetail: View {
                 Text(metaLine).font(.system(size: 16, weight: .bold)).foregroundStyle(Desk.muted)
                     .padding(.bottom, 11.2)
                 Text(rich.description ?? "").font(.system(size: 16)).foregroundStyle(Desk.text2)
-                    .lineSpacing(8.8).frame(maxWidth: 660, alignment: .leading)
+                    .lineSpacing(8.8).fixedSize(horizontal: false, vertical: true)   // the whole text, not one line and "…"
+                    .frame(maxWidth: 660, alignment: .leading)
                 genreChips
                 buttons.padding(.top, 16)
                 castRow.padding(.vertical, 8)
@@ -88,21 +89,30 @@ struct MacDetail: View {
         var parts: [String] = []
         if let y = rich.releaseInfo { parts.append(y) }
         if let r = rich.runtime, !r.isEmpty { parts.append(r) }
-        parts.append("⭐ " + (rich.imdbRating ?? "—"))
+        parts.append("★ " + (rich.imdbRating ?? "—"))
         return parts.joined(separator: " · ")
     }
 
-    /// `.d-btns` — all ghost: 🎬 Trailer · + My List · Mark watched · ⬇ Download (movies) · 👍 · 👎.
+    /// `.d-btns` — all ghost: Trailer · + My List · Mark watched · Download (movies) · Like · Not for me ·
+    /// Report. They wrap onto a second line in a narrow window instead of being cut off.
     private var buttons: some View {
-        HStack(spacing: 9.6) {
-            if let yt = ytId, !session.kidMode { Button("🎬 Trailer") { trailer = TrailerId(id: yt) } }
+        FlowRow(spacing: 9.6) {
+            if let yt = ytId, !session.kidMode { Button { trailer = TrailerId(id: yt) } label: { Label("Trailer", systemImage: "film") } }
             Button(session.inLibrary(meta.id) ? "✓ In My List" : "+ My List") { session.toggleLibrary(meta) }
             Button(session.eyeOn(meta.id) ? "Watched" : "Mark watched") { session.toggleWatched(meta) }
             // ⬇ Download (Dec 8, AJ "can we do mac too"): movies only — the same resolved stream the
             // play path would use, saved onto the Mac for offline play. Series download per episode.
             if meta.type == "movie" && session.canStream { DownloadButton(meta: meta) }
-            Button(session.rating(meta.id) == 1 ? "👍 Liked" : "👍") { session.setRating(meta.id, 1) }
-            Button(session.rating(meta.id) == -1 ? "👎 Not for me" : "👎") { session.setRating(meta.id, -1) }
+            Button { session.setRating(meta.id, 1) } label: {
+                if session.rating(meta.id) == 1 { Label("Liked", systemImage: "hand.thumbsup.fill") }
+                else { Image(systemName: "hand.thumbsup").accessibilityLabel("Like") }
+            }
+            .help("Like")
+            Button { session.setRating(meta.id, -1) } label: {
+                if session.rating(meta.id) == -1 { Label("Not for me", systemImage: "hand.thumbsdown.fill") }
+                else { Image(systemName: "hand.thumbsdown").accessibilityLabel("Not for me") }
+            }
+            .help("Not for me")
             Button("Report") { showReport = true }
         }
         .buttonStyle(DeskButton(kind: .ghost))
@@ -275,7 +285,7 @@ struct MacEpisodeRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(ep.episode). \(ep.name)").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                         .padding(.bottom, 2.4)
-                    Text(String((ep.released ?? "").prefix(10)) + (ep.unaired ? " · not aired" : ""))
+                    Text((ep.dayText ?? "") + (ep.unaired ? " · not aired" : ""))
                         .font(.system(size: 13.6)).foregroundStyle(Desk.muted)
                     if !blur, let d = ep.overview, !d.isEmpty {
                         Text(d).font(.system(size: 13.3)).foregroundStyle(Desk.epDesc).lineLimit(2).padding(.top, 4)
@@ -367,7 +377,7 @@ struct MacEpisodePage: View {
         var parts: [String] = []
         if let y = meta.releaseInfo { parts.append(String(y.prefix(4))) }
         parts.append(String(format: "S%02dE%02d", ep.season, ep.episode))
-        if let r = ep.released { parts.append(String(r.prefix(10))) }
+        if let d = ep.dayText { parts.append(d) }
         parts.append(ep.name)
         return parts.joined(separator: "  ·  ")
     }
@@ -384,7 +394,7 @@ struct MacPerson: View {
                 HStack(spacing: 17.6) {
                     AsyncImage(url: URL(string: person.profile ?? "")) { img in
                         img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Desk.card.overlay(Text("👤").font(.system(size: 32))) }
+                    } placeholder: { Desk.card.overlay(Image(systemName: "person.fill").font(.system(size: 32)).foregroundStyle(Desk.muted)) }
                     .frame(width: 88, height: 88).clipShape(Circle())
                     VStack(alignment: .leading, spacing: 4) {
                         Text(person.name).font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
