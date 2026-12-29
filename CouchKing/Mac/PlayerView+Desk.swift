@@ -124,7 +124,7 @@ extension PlayerView {
                     deskCell("Forward \(step)s") { Button("⏩") { epTouched = true; remoteSeek(1) } }
                 }
                 if request.season != nil, let ep = nextEp {
-                    deskCell("Next") { Button("⏭") { epTouched = true; showNextUp = false; Task { await playEpisode(ep, idle: 0) } } }
+                    deskCell("Next") { Button("⏭") { playNextByHand(ep) } }
                 }
                 // in-player episode list (iPhone panel parity: ✓, progress, Playing badge, blur)
                 if !isLive, request.season != nil, !allEpisodes.isEmpty {
@@ -241,6 +241,7 @@ extension PlayerView {
     private var deskSubPanel: some View {
         HStack { Spacer()
             DeskMenuCard(title: "Subtitles", width: 280, rightEdge: true) {
+                DeskMenuItem(text: "✕  Close", on: false) { showSubPanel = false; scheduleHide() }
                 DeskMenuItem(text: "Subtitles off", on: subIndex < 0) { userPickSub(-1, global: false) }
                 ForEach(subTracks.indices, id: \.self) { i in
                     let t = subTracks[i]
@@ -280,7 +281,7 @@ extension PlayerView {
                         .font(.system(size: 16, weight: .heavy)).foregroundStyle(.white)
                         .padding(.top, 4.8).padding(.bottom, 11.2)
                     HStack(spacing: 8) {
-                        Button("▶ Play now") { epTouched = true; showNextUp = false; Task { await playEpisode(ep, idle: 0) } }
+                        Button("▶ Play now") { playNextByHand(ep) }
                             .buttonStyle(DeskButton(kind: .primary, small: true))
                         Button("Dismiss") { epTouched = true; showNextUp = false; nextUpDismissed = true }
                             .buttonStyle(DeskButton(kind: .ghost, small: true))
@@ -329,7 +330,9 @@ extension PlayerView {
             Button("") { epTouched = true; remoteSeek(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
             Button("") { epTouched = true; remoteSeek(1) }.keyboardShortcut(.rightArrow, modifiers: [])
             Button("") {
-                if let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+                // Esc peels one layer: an open panel first, then full screen, then the player
+                if showSubPanel || speedMenu || showStats { showSubPanel = false; speedMenu = false; showStats = false; scheduleHide() }
+                else if let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
                 else { close() }
             }
             .keyboardShortcut(.cancelAction)

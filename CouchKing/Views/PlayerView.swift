@@ -82,6 +82,7 @@ struct PlayerView: View {
     @State var showStats = false
     @State var stats = ""
     @State var showEpisodes = false
+    @State var mvFull: Meta?                     // the channel picked full screen in Multiview
     @State var showMultiviewFromPlayer = false   // ⊞ from the live player's control bar (every platform)
     @State var firstFrame = false
     @State var failed = false
@@ -248,7 +249,7 @@ struct PlayerView: View {
                 else if let hf = heldFrame { seekHold(hf) } else { loadingScreen }
             }
             if placeholder { placeholderBanner }
-            overlay
+            if !showGuideOverlay { overlay }
             if showNextUp, let ep = nextEp { nextUpCard(ep) }
             if showStillWatching { stillWatchingCard }
             #endif
@@ -260,8 +261,7 @@ struct PlayerView: View {
             }
             #if os(iOS)
             if showSubPanel { subSidePanel.transition(.move(edge: .trailing)) }
-            if showMiniGuide { miniGuidePanel.transition(.move(edge: .trailing)) }
-            if showGuideOverlay { guideV3Overlay.transition(.opacity) }
+            if showGuideOverlay { phoneGuide.transition(.opacity) }
             #endif
         }
         .background(.black)
@@ -290,6 +290,9 @@ struct PlayerView: View {
         }
         #endif
         .onAppear { PlayerView.openCount += 1; Task { await start() } }
+        #if os(iOS) || os(tvOS)
+        .task(id: request.meta.id) { await loadLiveFav() }
+        #endif
         .task(id: request.meta.id) { await liveNowLoop() }   // what's on this channel, under its name
         .onDisappear { PlayerView.openCount = max(0, PlayerView.openCount - 1); stop() }
         // device limit took the slot mid-play (another device started) — stop and say so,
@@ -304,9 +307,9 @@ struct PlayerView: View {
         // sheet over the paused channel; closing it carries on with what was playing
         .sheet(isPresented: $showMultiviewFromPlayer, onDismiss: {
             Platform.keepAwake(true)
-            player.play(); playing = true; scheduleHide()
+            afterMultiview()
         }) {
-            MultiviewView(seed: request.meta).environmentObject(session)
+            MultiviewView(seed: request.meta, onFull: { mvFull = $0 }).environmentObject(session)
         }
         // in-player episode list (the iPhone panel: ✓, progress bar, Playing badge, blur)
         .sheet(isPresented: $showEpisodes) {
@@ -324,9 +327,9 @@ struct PlayerView: View {
         // ⊞ Multiview from the live player (iPhone parity); MENU in the grid comes back here
         .fullScreenCover(isPresented: $showMultiviewFromPlayer, onDismiss: {
             Platform.keepAwake(true)
-            player.play(); playing = true; showControls()
+            afterMultiview(); showControls()
         }) {
-            MultiviewView(seed: request.meta).environmentObject(session)
+            MultiviewView(seed: request.meta, onFull: { mvFull = $0 }).environmentObject(session)
         }
         #endif
         #if os(iOS)
@@ -334,9 +337,9 @@ struct PlayerView: View {
             // the grid unlocked rotation and the screen-awake hold on its way out — take
             // both back and carry on with the channel that was playing
             Platform.lockLandscape(true); Platform.keepAwake(true)
-            player.play(); playing = true; scheduleHide()
+            afterMultiview()
         }) {
-            MultiviewView(seed: request.meta)
+            MultiviewView(seed: request.meta, onFull: { mvFull = $0 })
         }
         .sheet(isPresented: $showEpisodes) {
             // NO detents: a medium sheet is illegal in landscape (compact height) and iOS
@@ -362,15 +365,20 @@ struct PlayerView: View {
         }
     }
 
-    /// Where the live video sits while the guide v3 overlay is up: top-right, ~38% of the
-    /// screen width (16:9), 24pt in from the edge — nil = fullscreen. Full-screen coordinate
-    /// space (both the surface's GeometryReader and the overlay's ignore the safe area, so
-    /// the punched hole in the scrim lands exactly on the video).
+    /// Multiview closed. Full screen on one of its channels = that channel in THIS player, so leaving goes
+    /// to the guide and never back to the splits (AJ Dec 28); otherwise carry on with what was playing.
+    func afterMultiview() {
+        let m = mvFull; mvFull = nil
+        if let m, m.id != request.meta.id { Task { await switchLive(m) } }
+        else { player.play(); playing = true; scheduleHide() }
+    }
+
+    /// Where the live video sits while the guide is up (nil = full screen): Apple TV top-right, iPhone and
+    /// iPad wherever PhoneGuide puts its picture. Full-screen coordinates, safe area ignored.
     func cornerVideoRect(_ size: CGSize) -> CGRect? {
         #if os(iOS)
         guard showGuideOverlay else { return nil }
-        let w = min(size.width * 0.38, 400)
-        return CGRect(x: size.width - w - 24, y: 16, width: w, height: w * 9 / 16)
+        return PhoneGuide.picture(size)
         #elseif os(tvOS)
         // Android showFullGuide: 400×225dp top-right = 800×450pt at the 1dp = 2pt TV scale
         guard showGuideOverlay else { return nil }
@@ -521,15 +529,6 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
     }
 
-    // ---- in-player MINI GUIDE (Android Sep 26): channel strip while watching live ----
-    #if os(iOS)
-    @State var showMiniGuide = false
-    @State var miniChannels: [LiveChannel] = []
-    @State var miniSections: [(String, [LiveChannel])] = []
-    @State var miniFavs: Set<String> = []
-    @State var curFav = false
-    #endif
-
     // ---- GUIDE V3 corner-player guide (Android PlayerActivity showFullGuide, Nov 7): the
     // full guide as an overlay while the SAME live video keeps playing top-right. Tap the
     // playing channel or the corner video = fullscreen; tap another channel = retune in place
@@ -557,6 +556,8 @@ struct PlayerView: View {
         withAnimation(.easeOut(duration: 0.22)) { showGuideOverlay = true }
         #if os(tvOS)
         pfocus = .guide   // the guide focus surface owns the remote (arrows → canvas cursor)
+        #else
+        Platform.lockPortrait()   // the guide is an upright page: picture on top, channels under it
         #endif
     }
     func closeGuideOverlay() {
@@ -565,9 +566,31 @@ struct PlayerView: View {
         // back to the plain fullscreen picture (Android hideFullGuide: no controller pop)
         hideTask?.cancel(); controlsVisible = false; pfocus = .picture
         #else
+        Platform.lockLandscape(true)
         controlsVisible = true
         scheduleHide()
         #endif
+    }
+    /// Is this channel already a favorite? Asked on every tune: the star used to start empty each time.
+    func loadLiveFav() async {
+        guard isLive else { return }
+        let id = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
+        let region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
+        guard case .ok(let g) = await LiveTV.guide(session, region: region), !Task.isCancelled else { return }
+        ovGuide = g
+        liveFav = g.favs.contains(id)
+    }
+    /// The player's own star button.
+    func toggleLiveFav() {
+        let id = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
+        if let ch = ovGuide.channels.first(where: { $0.id == id }) ?? ovGuide.favChannels.first(where: { $0.id == id }) {
+            ovToggleFav(ch); return
+        }
+        guard LiveTV.favGate(id) else { return }
+        liveFav.toggle()
+        let on = liveFav
+        flashLabel(on ? "★ Added to favorites" : "Removed from favorites")
+        Task { _ = await LiveTV.setFav(session, id: id, on: on) }
     }
     /// ★ from the overlay guide: patch the local + LiveTV caches so the star and the
     /// ★-Favorites re-sort land instantly, then POST the desired state (LiveTVView pattern).
@@ -599,149 +622,30 @@ struct PlayerView: View {
     #endif
 
     #if os(iOS)
-    var guideV3Overlay: some View {
-        GeometryReader { geo in
-            let hole = cornerVideoRect(geo.size)
-                ?? CGRect(x: geo.size.width - 180, y: 16, width: 160, height: 90)
-            ZStack(alignment: .topLeading) {
-                // scrim with the punched hole exactly where the corner video sits
-                PunchedScrim(hole: hole)
-                // tap the corner video = back to fullscreen (Android: OK on the mini player)
-                Color.clear.contentShape(Rectangle())
-                    .frame(width: hole.width, height: hole.height)
-                    .position(x: hole.midX, y: hole.midY)
-                    .onTapGesture { closeGuideOverlay() }
-                VStack(alignment: .leading, spacing: 6) {
-                    if ovGuide.channels.isEmpty {
-                        ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        GuideCanvasView(guide: ovGuide, dayStart: ovDayStart,
-                                        winEnd: ovDayStart + 24 * 3_600_000, now: ovNow,
-                                        cornerReserve: CGSize(width: hole.width + 8, height: hole.height + 10),
-                                        onTune: { ch in
-                                            if "cklive:" + ch.id == request.meta.id || ch.id == request.meta.id {
-                                                closeGuideOverlay()   // tap what's playing = fullscreen
-                                            } else {
-                                                flashLabel("Tuning \(ckCleanChannelName(ch.name))…")
-                                                Task { await switchLive(ch) }   // retune, guide stays up
-                                            }
-                                        },
-                                        onFav: { ch in ovToggleFav(ch) })
-                    }
-                    Text("tap a channel to watch · hold for ★ · tap the mini player for fullscreen · swipe down to close")
-                        .font(.system(size: 10.5)).foregroundStyle(Theme.dim.opacity(0.8))
-                        .padding(.leading, 2)
-                }
-                .padding(.leading, 18).padding(.trailing, 20).padding(.top, 12).padding(.bottom, 10)
-            }
-            // swipe down anywhere OUTSIDE the canvas (which owns its own drags) = fullscreen
-            .gesture(DragGesture(minimumDistance: 40).onEnded { g in
-                if g.translation.height > 60, abs(g.translation.width) < g.translation.height {
-                    closeGuideOverlay()
-                }
-            })
-        }
-        .ignoresSafeArea()
-        .task { await ovGuideLoop() }
-    }
-    var miniGuidePanel: some View {
-        HStack(spacing: 0) {
-            Spacer()
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Guide").font(.subheadline.bold())
-                    Spacer()
-                    Button { withAnimation { showMiniGuide = false } } label: { Image(systemName: "xmark") }
-                }
-                .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
-                Divider().overlay(Theme.card2)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(miniSections, id: \.0) { title, chans in
-                            if !title.isEmpty {
-                                Text(title).font(.caption2.bold()).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
-                            }
-                            ForEach(chans) { ch in
-                            Button {
-                                withAnimation { showMiniGuide = false }
-                                Task { await switchLive(ch) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    AsyncImage(url: URL(string: ch.logo)) { img in
-                                        img.resizable().aspectRatio(contentMode: .fit)
-                                    } placeholder: { Image(systemName: "tv").foregroundStyle(.secondary) }
-                                    .frame(width: 34, height: 22)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(ch.name).font(.caption.bold()).lineLimit(1)
-                                        // Android mini guide: NOW, and what's next with its time
-                                        Text(ch.now(LiveTV.nowMs())?.t ?? "").font(.caption2)
-                                            .foregroundStyle(.secondary).lineLimit(1)
-                                        if let nx = ch.next(LiveTV.nowMs()) {
-                                            Text("Next \(LiveTV.clock(nx.s)) · \(nx.t)").font(.system(size: 9))
-                                                .foregroundStyle(Theme.dim).lineLimit(1)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                    // ★ favorite toggle right on the row (Android mini guide)
-                                    Button {
-                                        guard LiveTV.favGate(ch.id) else { return }   // 1.2s double-fire guard
-                                        let on = !miniFavs.contains(ch.id)
-                                        if on { miniFavs.insert(ch.id) } else { miniFavs.remove(ch.id) }
-                                        Task { _ = await LiveTV.setFav(session, id: ch.id, on: on) }
-                                    } label: {
-                                        Text("★").font(.system(size: 15))
-                                            .foregroundStyle(miniFavs.contains(ch.id) ? Theme.gold : Theme.dim.opacity(0.5))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .foregroundStyle("cklive:" + ch.id == request.meta.id || ch.id == request.meta.id ? Theme.accent : .white)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(width: 280)
-            .frame(maxHeight: .infinity)
-            .background(.black.opacity(0.85))
-        }
-        .task {
-            guard miniChannels.isEmpty else { return }
-            let region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
-            if case .ok(let g) = await LiveTV.guide(session, region: region) {
-                let favs = Set(g.favs)
-                miniFavs = favs
-                curFav = favs.contains(request.meta.id.replacingOccurrences(of: "cklive:", with: ""))
-                miniChannels = g.favChannels + g.channels.filter { !favs.contains($0.id) }
-                // sectioned like the Live TV page: ★ Favorites, then each category
-                var out: [(String, [LiveChannel])] = []
-                if !g.favChannels.isEmpty { out.append(("★ FAVORITES", g.favChannels)) }
-                var bySec: [String: [LiveChannel]] = [:]; var order: [String] = []
-                for c in g.channels where !favs.contains(c.id) {
-                    if bySec[c.section] == nil { order.append(c.section) }
-                    bySec[c.section, default: []].append(c)
-                }
-                for sec in order { out.append((sec.isEmpty ? "CHANNELS" : sec.uppercased(), bySec[sec] ?? [])) }
-                miniSections = out
-            }
-        }
+    var phoneGuide: some View {
+        PhoneGuide(guide: ovGuide, now: ovNow,
+                   playing: request.meta.id.replacingOccurrences(of: "cklive:", with: ""),
+                   playingName: request.meta.name, tuning: !firstFrame, broken: failed, flash: flash,
+                   onTune: { ch in
+                       if ch.meta(ovNow).id == request.meta.id { closeGuideOverlay() }   // what's playing = full screen
+                       else { Task { await switchLive(ch) } }                            // the guide stays up
+                   },
+                   onFav: { ovToggleFav($0) },
+                   onClose: { closeGuideOverlay() })
+            .task { await ovGuideLoop() }
     }
     #endif
 
     /// Channel zap without leaving the player (Android mini-guide tune) — platform-shared
     /// so the v3 guide overlay and any tvOS caller can retune in place.
-    func switchLive(_ ch: LiveChannel) async {
+    func switchLive(_ ch: LiveChannel) async { await switchLive(ch.meta(LiveTV.nowMs())) }
+    func switchLive(_ m: Meta) async {
         guard let base = session.addonBase() else { return }
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let m = ch.meta(LiveTV.nowMs())   // meta.id carries the cklive: prefix the addon expects
         guard let r = try? await API.json("/stream/tv/\(m.id).json?u=\(u)", base: base),
               let st = (r["streams"] as? [[String: Any]])?.first(where: { ($0["url"] as? String)?.isEmpty == false }),
               let us = st["url"] as? String, let url = URL(string: us) else {
-            flashLabel("No feed for \(ch.name)"); return
+            flashLabel("No feed for \(ckCleanChannelName(m.name))"); player.play(); playing = true; return
         }
         await reloadInPlace(PlayRequest(url: url, meta: m, season: nil, episode: nil))
     }
@@ -915,8 +819,7 @@ struct PlayerView: View {
                 // there was no way to skip ahead. Same season-crossing nextEp the card uses.
                 if !isLive, request.season != nil, let nx = nextEp {
                     barButton("Next episode", "forward.end.fill") {
-                        epTouched = true; showNextUp = false
-                        Task { await playEpisode(nx, idle: 0) }
+                        playNextByHand(nx)
                     }
                 }
                 if !isLive && !subTracks.isEmpty {   // live never shows subtitle controls
@@ -955,9 +858,7 @@ struct PlayerView: View {
                 #if os(iOS)
                 if isLive {
                     barButton("Guide", "list.bullet.below.rectangle") {
-                        // GUIDE V3: the full corner-player guide; old side strip behind the flag
-                        if ckUseGuideV3 { openGuideOverlay() } else { showMiniGuide = true }
-                        hideTask?.cancel()
+                        openGuideOverlay()
                     }
                     if session.canStream {
                         // ⊞ MULTIVIEW lives in the player now (AJ: "they can do it from the
@@ -967,15 +868,7 @@ struct PlayerView: View {
                             showMultiviewFromPlayer = true; hideTask?.cancel()
                         }
                     }
-                    barButton(curFav ? "Favorited" : "Favorite", curFav ? "star.fill" : "star") {
-                        let raw = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
-                        guard LiveTV.favGate(raw) else { return }   // 1.2s double-fire guard
-                        curFav.toggle()
-                        if curFav { miniFavs.insert(raw) } else { miniFavs.remove(raw) }
-                        let on = curFav
-                        flashLabel(on ? "Added to Favorites" : "Removed from Favorites")
-                        Task { _ = await LiveTV.setFav(session, id: raw, on: on) }
-                    }
+                    barButton(liveFav ? "Favorited" : "Favorite", liveFav ? "star.fill" : "star") { toggleLiveFav() }
                 }
                 #endif
                 // Restart = play from the very beginning (AJ Oct 11 "everyone wants a restart button")
@@ -1266,8 +1159,7 @@ struct PlayerView: View {
                         Text("S\(ep.season) E\(ep.episode) · \(ep.name)").font(.subheadline.bold()).lineLimit(2)
                         HStack(spacing: 8) {
                             Button {
-                                epTouched = true; showNextUp = false
-                                Task { await playEpisode(ep, idle: 0) }
+                                playNextByHand(ep)
                             } label: {
                                 Text("Play").font(.caption.bold()).padding(.horizontal, 14).padding(.vertical, 6)
                                     .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
@@ -1374,7 +1266,9 @@ struct PlayerView: View {
     func start() async {
         // keep-screen-on while playing (Android FLAG_KEEP_SCREEN_ON fix, Sep 18)
         Platform.keepAwake(true)
-        Platform.lockLandscape(true)
+        #if os(iOS)
+        if !showGuideOverlay { Platform.lockLandscape(true) }   // a channel picked in the upright guide keeps it upright
+        #endif
         PlaybackAudio.activate()   // .playback: sound on silent, in background, in the PiP window
         startLiveScore()           // iPhone, Live TV only: the game on this channel → the Lock Screen
         scaleMode = session.pref("scaleMode", "fit")
@@ -1918,8 +1812,9 @@ struct PlayerView: View {
     /// Mark watched + clear resume (with pos: tombstone so the clear survives the union
     /// merge). Movies also leave Continue Watching — shows stay ("watched E5" still means
     /// "resume the series").
-    func finishEpisode() {
-        guard !finishedHandled, qualifiesWatched else { return }
+    /// byHand = they pressed Next: done with this episode wherever it was (Android rule).
+    func finishEpisode(byHand: Bool = false) {
+        guard !finishedHandled, qualifiesWatched || (byHand && !placeholder && !notice && !isLive) else { return }
         finishedHandled = true
         let now = Int(Date().timeIntervalSince1970 * 1000)
         var ps = session.pstate()
@@ -1940,17 +1835,22 @@ struct PlayerView: View {
                 var cwl = ps["cwlast"] as? [String: Any] ?? [:]
                 cwl[request.meta.id] = "\(request.meta.id):\(nx.season):\(nx.episode)"
                 ps["cwlast"] = cwl
+                var cwt = ps["cwlastts"] as? [String: Any] ?? [:]
+                cwt[request.meta.id] = now; ps["cwlastts"] = cwt   // without it other devices kept the finished episode
             }
             // WATCHED SHELF (parity w/ TV 2.0.126): a show earns Library→Watched only when the
             // episode just finished is the LAST one that exists (nothing after it) — handles
             // 7/8-with-finale-pending and jumping in mid-series. Uses the cached episode list.
-            if let vids = MetaCache.shared.cached(request.meta.id) {
-                let eps = vids.compactMap { v -> (Int, Int)? in
-                    guard let s = v["season"] as? Int, s > 0, let e = v["episode"] as? Int else { return nil }
-                    return (s, e)
-                }.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+            // Shelf AND gold eye on every poster of the show, like Android.
+            var list = allEpisodes
+            if list.isEmpty { list = (MetaCache.shared.cached(request.meta.id) ?? []).compactMap(Episode.init) }
+            if !list.isEmpty {
+                let eps = list.filter { $0.season > 0 && !$0.unaired }.map { ($0.season, $0.episode) }
+                    .sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
                 let cs = request.season ?? 0, ce = request.episode ?? 0
                 if eps.last.map({ $0.0 == cs && $0.1 == ce }) == true {
+                    if !ids.contains(request.meta.id) { ids.append(request.meta.id) }
+                    added["wt:" + request.meta.id] = now + 1   // own stamp: the episode keeps its mark if the show's comes off
                     var wt = ps["watchedTitles"] as? [[String: Any]] ?? []
                     if !wt.contains(where: { $0["id"] as? String == request.meta.id }) {
                         wt.insert(request.meta.dict, at: 0)
@@ -2487,6 +2387,12 @@ struct PlayerView: View {
         nextReq = await resolveStream(ep)
     }
 
+    /// The Next button and the Next-up card.
+    func playNextByHand(_ ep: Episode) {
+        epTouched = true; showNextUp = false
+        finishEpisode(byHand: true)
+        Task { await playEpisode(ep, idle: 0) }
+    }
     func playEpisode(_ ep: Episode, idle: Int) async {
         var req = (nextReq?.episode == ep.episode && nextReq?.season == ep.season) ? nextReq : nil
         if req == nil { req = await resolveStream(ep) }
@@ -2500,7 +2406,7 @@ struct PlayerView: View {
     func reloadInPlace(_ r: PlayRequest) async {
         epOpenedAt = Date(); cutReopens = 0
         // save where we were leaving before we drop the old item — never a message clip's clock
-        if !isLive && !placeholder && !notice && durMs > 0 {
+        if !isLive && !placeholder && !notice && !finishedHandled && durMs > 0 {
             savePos(posMs, durMs, push: true)
         }
         shuttleTimer?.invalidate(); shuttleTimer = nil; shuttleLevel = 0

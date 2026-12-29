@@ -258,7 +258,7 @@ extension PlayerView {
         if request.season != nil {
             if let ep = nextEp {
                 out.append(TVControl(id: "next", caption: "Next", icon: "forward.end.fill") {
-                    epTouched = true; Task { await playEpisode(ep, idle: 0) } })
+                    playNextByHand(ep) })
             }
             if !allEpisodes.isEmpty {
                 out.append(TVControl(id: "eps", caption: "Episodes", icon: "list.bullet.rectangle") {
@@ -276,15 +276,6 @@ extension PlayerView {
         // 🛟 end of the row (AJ Oct 17): report a problem from the TV player too
         out.append(TVControl(id: "report", caption: "Report", icon: "exclamationmark.bubble") { showReport = true; hideTask?.cancel() })
         return out
-    }
-
-    private func toggleLiveFav() {
-        let id = request.meta.id.replacingOccurrences(of: "cklive:", with: "")
-        guard LiveTV.favGate(id) else { return }   // 1.2s per-channel double-fire guard (Nov 14)
-        liveFav.toggle()
-        let on = liveFav
-        Task { _ = await LiveTV.setFav(session, id: id, on: on) }
-        flashLabel(on ? "★ Added to Favorites" : "Removed from Favorites")
     }
 
     /// Sub Size cycles Normal → Large → Huge → Giant → Small → Tiny (flash pill).
@@ -439,7 +430,7 @@ extension PlayerView {
                         Text("S\(ep.season)E\(ep.episode) · \(ep.name)").font(.system(size: TV.sp(14))).foregroundStyle(.white)
                             .lineLimit(2).frame(width: TV.dp(216), alignment: .leading)
                         HStack(spacing: TV.dp(8)) {
-                            Button { epTouched = true; showNextUp = false; Task { await playEpisode(ep, idle: 0) } } label: {
+                            Button { playNextByHand(ep) } label: {
                                 Text("▶ Play now").font(.system(size: TV.sp(13), weight: .bold)).foregroundStyle(TV.rgb(0x0C0C14))
                                     .padding(.horizontal, TV.dp(16)).padding(.vertical, TV.dp(7))
                                     .background(.white, in: Capsule())

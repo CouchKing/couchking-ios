@@ -661,6 +661,7 @@ final class Session: ObservableObject {
         let labels = keys.compactMap { k in all.first { $0.name == k || $0.id == k }?.name }
         var ps = pstate()
         ps["shelves"] = labels
+        ps["shelvesTs"] = Int(Date().timeIntervalSince1970 * 1000)   // newest pick wins on every device
         setPstate(ps, push: false)
         Session.shelfPushTask?.cancel()
         Session.shelfPushTask = Task { [weak self] in
@@ -1049,10 +1050,12 @@ extension Session {
             ids.append(meta.id)
             if !wt.contains(where: { $0["id"] as? String == meta.id }) { wt.insert(meta.dict, at: 0) }
             added["wt:" + meta.id] = now; removed["wt:" + meta.id] = nil
-            // finished → leaves Continue Watching
+            // finished → leaves Continue Watching, with the stamp that keeps the next sync from putting it back
             var cw = ps["continue"] as? [[String: Any]] ?? []
-            cw.removeAll { $0["id"] as? String == meta.id }
-            ps["continue"] = cw
+            if cw.contains(where: { $0["id"] as? String == meta.id }) {
+                cw.removeAll { $0["id"] as? String == meta.id }
+                ps["continue"] = cw; removed["cw:" + meta.id] = now
+            }
         }
         ps["watchedIds"] = ids; ps["watchedTitles"] = wt
         ps["addedTs"] = added; ps["removedTs"] = removed

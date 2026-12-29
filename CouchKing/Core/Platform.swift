@@ -65,6 +65,20 @@ enum Platform {
         #endif
     }
 
+    #if os(iOS)
+    /// iPhone: turn the player upright while its channel guide is open.
+    static func lockPortrait() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene else { return }
+            OrientationGate.mask = .portrait
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
+    }
+    #endif
+
     static func keepAwake(_ on: Bool) {
         #if os(iOS) || os(tvOS)
         UIApplication.shared.isIdleTimerDisabled = on

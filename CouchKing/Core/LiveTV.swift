@@ -571,3 +571,16 @@ final class LiveReminderStore: ObservableObject {
                   : "🔕 Reminder canceled — \(title)"
     }
 }
+
+/// The Multiview screens that were up when one of them went full screen: the player's Multiview button
+/// brings the same ones back (Android `kept`, 3 hours).
+@MainActor
+enum MVKeep {
+    private static var list: [(id: String, name: String, logo: String)] = []
+    private static var at = 0
+    static func save(_ l: [(id: String, name: String, logo: String)]) { list = l; at = LiveTV.nowMs() }
+    static func take(with seed: String) -> [(id: String, name: String, logo: String)] {
+        defer { list = [] }
+        return LiveTV.nowMs() - at < 3 * 3_600_000 && list.contains(where: { $0.id == seed }) ? list : []
+    }
+}

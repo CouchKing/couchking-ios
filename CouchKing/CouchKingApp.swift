@@ -51,6 +51,7 @@ struct CouchKingApp: App {
                 // cached expiry, picks up a just-assigned addon, and re-detects Live TV.
                 .onChange(of: scenePhase) { phase in
                     if phase != .active { session.finishSaving() }
+                    else if session.pulledOk { Task { await session.quickSync() } }   // marks made on another device show as the app opens, not at the next tick
                     #if !os(macOS)
                     // NETFLIX-STYLE SITTINGS (Android 2.0.257): leaving the app (home button,
                     // app switcher, lock) ends the sitting — the next foreground asks "Who's

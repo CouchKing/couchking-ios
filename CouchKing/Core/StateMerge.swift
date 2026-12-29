@@ -230,7 +230,11 @@ enum StateMerge {
             src?.forEach { k, v in let n = stamp(v); if n > neps[k, default: 0] { neps[k] = n } }
         }
         out["newEpsSeen"] = neps
-        if let sh = (b["shelves"] as? [String]) ?? (a["shelves"] as? [String]) { out["shelves"] = sh }
+        // Home rows: the newest pick wins (Android Store shelvesTs); without a stamp the server's copy does
+        let sta = stamp(a["shelvesTs"]), stb = stamp(b["shelvesTs"])
+        let (sw, sl) = stb >= sta ? (b, a) : (a, b)
+        if let sh = (sw["shelves"] as? [String]) ?? (sl["shelves"] as? [String]) { out["shelves"] = sh }
+        if max(sta, stb) > 0 { out["shelvesTs"] = max(sta, stb) }
 
         // thumbs ratings {v,ts}: per-id newest ts wins (remote wins ties — server rule)
         var ratings: [String: Any] = [:]

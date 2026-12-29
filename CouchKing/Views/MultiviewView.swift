@@ -54,6 +54,8 @@ struct MultiviewView: View {
     @Environment(\.dismiss) private var dismiss
     /// Opened from the live player: that channel is already in the first tile.
     var seed: Meta? = nil
+    /// Full screen on a channel: the player underneath takes it over and this grid closes.
+    var onFull: ((Meta) -> Void)? = nil
 
     @State private var tiles: [MVTile] = []
     @State private var audioId: UUID? = nil
@@ -110,8 +112,12 @@ struct MultiviewView: View {
             Task { try? await Task.sleep(for: .seconds(7)); withAnimation { hint = false } }
             if tiles.isEmpty {
                 if let m = seed, m.id.hasPrefix("cklive:") {
-                    let t = MVTile(); tiles.append(t)
-                    tune(t, chId: m.id, name: m.name, logo: m.logo ?? m.poster ?? "")
+                    let was = MVKeep.take(with: m.id)
+                    for k in was.isEmpty ? [(id: m.id, name: m.name, logo: m.logo ?? m.poster ?? "")] : was {
+                        let t = MVTile(); tiles.append(t)
+                        if k.id == m.id { audioId = t.id }
+                        tune(t, chId: k.id, name: k.name, logo: k.logo)
+                    }
                 } else { showPicker = true }
             }
         }
@@ -174,7 +180,11 @@ struct MultiviewView: View {
     private func openFull(_ t: MVTile) {
         guard !t.chId.isEmpty else { return }
         for x in tiles { x.player.pause(); x.player.isMuted = true }   // free the pipes first
-        full = Meta(id: t.chId, type: "tv", name: t.name, poster: t.logo.isEmpty ? nil : t.logo)
+        let m = Meta(id: t.chId, type: "tv", name: t.name, poster: t.logo.isEmpty ? nil : t.logo)
+        if let onFull {
+            MVKeep.save(tiles.filter { !$0.chId.isEmpty }.map { (id: $0.chId, name: $0.name, logo: $0.logo) })
+            onFull(m); dismiss()
+        } else { full = m }
     }
 
     private func applyAudio() {
