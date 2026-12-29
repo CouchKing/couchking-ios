@@ -1,0 +1,44 @@
+tap "xmark" 1
+wait 1
+xy 0.5 0.3
+wait 0.8
+shot subs-closed
+tap "Episodes"
+wait 2
+shot pl-episodes
+tree
+swipe up
+wait 1
+shot pl-episodes2
+tap "Close"
+wait 1
+shot pl-episodes-closed
+xy 0.5 0.4
+wait 0.6
+tree
+tap "15" 1
+wait 2.5
+shot pl-fwd
+xy 0.5 0.4
+wait 0.6
+drag 0.12 0.917 0.6 0.917
+wait 0.5
+shot pl-seek-0
+wait 3
+shot pl-seek-3
+tree
+xy 0.5 0.4
+wait 0.6
+tap "Speed"
+wait 1
+shot pl-speed
+xy 0.5 0.2
+wait 1
+xy 0.5 0.4
+wait 0.5
+tap "Screen"
+wait 1
+shot pl-screen
+tap "Stats"
+wait 1
+shot pl-stats
