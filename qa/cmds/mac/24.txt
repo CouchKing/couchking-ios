@@ -1,0 +1,13 @@
+hoverxy 0.03 0.2
+wait 1.5
+tap "~Live TV"
+wait 1
+hoverxy 0.6 0.5
+wait 7
+xy 336 577
+wait 12
+shot ch
+hoverxy 0.5 0.45
+wait .7
+shot ch-ctl
+tree

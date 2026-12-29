@@ -1,0 +1,26 @@
+tap "Search"
+wait 1
+tap "~Movies, shows, people"
+type "the office"
+wait 3
+xy 0.2 0.36
+wait 5
+hold "~Season 2"
+wait 1.5
+shot season-menu
+tree
+xy 0.5 0.1
+wait 1
+swipe up
+wait 1.5
+hold "~S1 E6 "
+wait 1.5
+tap "Mark as Unwatched"
+wait 2
+shot e6-un
+hold "~S1 E6 "
+wait 1.5
+shot e6-menu
+tap "Mark as Watched"
+wait 2
+shot e6-re
