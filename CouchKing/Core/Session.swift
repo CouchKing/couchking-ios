@@ -1173,8 +1173,12 @@ struct PlayerWindows {
         w.recapTo = r["recapTo"] as? Int ?? 0
         w.credits = r["credits"] as? Int ?? 0
         w.creditsAt = r["creditsAt"] as? Int ?? 0
-        w.afterCredits = r["afterCredits"] as? [[Int]] ?? []
-        w.resumeMs = r["pos"] as? Int ?? 0
+        w.afterCredits = Self.scenes(r["afterCredits"])
+        // the server keeps ONE spot per show: only a spot from THIS episode counts, and not a finished one.
+        // Without this the next episode opened where the last one was left (AJ Dec 29)
+        func same(_ k: String, _ want: Int?) -> Bool { (r[k].flatMap { Int("\($0)") } ?? 0) == (want ?? 0) }
+        let pos = r["pos"] as? Int ?? 0, dur = r["dur"] as? Int ?? 0
+        if same("s", season), same("e", episode), pos > 60_000, dur <= 0 || pos * 100 < dur * 92 { w.resumeMs = pos }
         return w
     }
 
@@ -1190,9 +1194,18 @@ struct PlayerWindows {
         introFrom = i("introFrom"); introTo = i("introTo")
         recapFrom = i("recapFrom"); recapTo = i("recapTo")
         credits = i("credits"); creditsAt = i("creditsAt")
-        afterCredits = w["afterCredits"] as? [[Int]] ?? []
+        afterCredits = Self.scenes(w["afterCredits"])
     }
     init() {}
+
+    /// Scenes after the credits: the server sends [{from, to}], a stream may carry [[from, to]].
+    static func scenes(_ v: Any?) -> [[Int]] {
+        if let l = v as? [[Int]] { return l }
+        return (v as? [[String: Any]] ?? []).compactMap { d in
+            guard let f = d["from"] as? Int else { return nil }
+            return [f, d["to"] as? Int ?? f]
+        }
+    }
 
     var hasWindows: Bool { introTo > 0 || recapTo > 0 || credits > 0 || !afterCredits.isEmpty }
 

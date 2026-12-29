@@ -1336,8 +1336,11 @@ struct PlayerView: View {
         // or on a placeholder clip
         var resume = 0
         if !isLive && !placeholder {
-            let local = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String)?
-                .split(separator: "|").first.flatMap { Int($0) } ?? 0
+            let kept = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String ?? "")
+                .split(separator: "|").map { Int($0) ?? 0 }
+            // left in its last few minutes = finished: it starts over (web and Android rule)
+            let done = kept.count > 1 && kept[1] > 0 && kept[0] * 100 >= kept[1] * 92
+            let local = done ? 0 : kept.first ?? 0
             resume = max(local, windows.resumeMs)
         }
         let r0 = resume
