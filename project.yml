@@ -43,6 +43,7 @@ targets:
       path: CouchKing/Info.plist
       properties:
         CFBundleDisplayName: CouchKing TV
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)   # without this the generated plist says "1" and Apple refuses it
         UILaunchScreen: {}
         # Portrait app; the PLAYER rotates to landscape (Android sensorLandscape parity).
         # All three must be declared or iOS refuses the runtime rotation.

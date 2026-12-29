@@ -226,6 +226,9 @@ jobs:
           rm -rf _ipacheck && mkdir _ipacheck
           unzip -q "$IPA" -d _ipacheck
           APP=$(find _ipacheck/Payload -maxdepth 1 -name '*.app' | head -1)
+          V=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          echo "build number in the app: $V"
+          [ "$V" = "${{ github.run_number }}" ] || { echo "❌ FATAL: wrong build number, Apple would refuse it"; exit 1; }
           ENT=$(codesign -d --entitlements :- "$APP" 2>/dev/null || true)
           echo "$ENT" | grep -A1 'aps-environment' || true
           if echo "$ENT" | grep -q 'aps-environment'; then
@@ -251,6 +254,8 @@ jobs:
           echo "uploading: $IPA"
           xcrun altool --upload-app -f "$IPA" --type ios \
             --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID" --verbose 2>&1 | tee upload.log | tail -40
+          # altool can exit 0 when Apple refuses the build — only the log line is the truth
+          grep -q "UPLOAD SUCCEEDED" upload.log
       # dSYMs make TestFlight crash traces symbolicable (CrashGuard posts raw
       # "CouchKing + offset" frames; with these files they become file:line)
       - name: Keep dSYMs
