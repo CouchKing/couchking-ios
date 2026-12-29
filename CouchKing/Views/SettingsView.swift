@@ -411,7 +411,7 @@ struct AccentPickerView: View {
                     Button {
                         session.setPref("accentColor", choice.hex)
                         session.setPref("accentName", choice.name)
-                        session.applyAccentFromPrefs()
+                        session.applyAccentFromPrefs(force: false)
                     } label: {
                         HStack(spacing: 14) {
                             Circle().fill(Color(hex: choice.hex)).frame(width: 26, height: 26)

@@ -25,7 +25,8 @@ final class Session: ObservableObject {
     @Published var homeStale = 0
     /// Bumped whenever the active accent changes (per-profile load / switch / pick). RootView
     /// keys its body on this so the whole tree repaints onto the new hue (Android recreate()).
-    @Published var themeTick = 0
+    @Published var themeTick = 0   // the colour changed: open pages repaint where they are
+    @Published var treeTick = 0    // someone else is watching: the whole app starts over
     /// The last accent hex pushed to Theme — lets the 60s pull skip a tree rebuild when the
     /// synced accent is unchanged (only load / switch / pick / a real cross-device change repaint).
     private var lastAccentHex = ""
@@ -859,7 +860,7 @@ extension Session {
     func applyAccentFromPrefs(force: Bool = true) {
         let hex = pref("accentColor", "")
         Theme.applyAccent(hex)
-        if force || hex != lastAccentHex { themeTick += 1 }
+        if force { treeTick += 1 } else if hex != lastAccentHex { themeTick += 1 }
         lastAccentHex = hex
     }
 

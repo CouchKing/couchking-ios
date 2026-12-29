@@ -301,7 +301,7 @@ struct EpisodeDetailView: View {
                     AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
                         img.resizable().aspectRatio(contentMode: .fill)
                     } placeholder: { Theme.card }
-                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 330 : 190)).frame(maxWidth: .infinity).clipped()
+                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
                     .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(ep.name).font(.title3.bold())
@@ -309,6 +309,7 @@ struct EpisodeDetailView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     if let o = ep.overview, !o.isEmpty {
                         Text(o).font(.callout).foregroundStyle(.secondary)
+                            .lineLimit(Platform.isPad ? 3 : nil)   // the streams have to be in sight on an iPad's pop-up
                     }
                     HStack(spacing: 14) {
                         Button { session.toggleEpisodeWatched(ep.id) } label: {

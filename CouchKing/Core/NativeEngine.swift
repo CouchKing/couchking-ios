@@ -96,6 +96,8 @@ final class CKMetalLayer: CAMetalLayer {
 /// The picture: a plain view whose Metal layer the engine draws into.
 final class NativeVideoView: NSView {
     let metalLayer = CKMetalLayer()
+    /// The picture area changed size (iPad turned, Mac window resized).
+    var resized: (() -> Void)?
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -122,14 +124,18 @@ final class NativeVideoView: NSView {
         CATransaction.setDisableActions(true)
         metalLayer.contentsScale = sc
         metalLayer.frame = bounds
+        let was = metalLayer.drawableSize
         metalLayer.drawableSize = CGSize(width: bounds.width * sc, height: bounds.height * sc)
         CATransaction.commit()
+        if was != metalLayer.drawableSize { resized?() }
     }
 }
 #else
 /// The picture: a plain view whose Metal layer the engine draws into.
 final class NativeVideoView: UIView {
     let metalLayer = CKMetalLayer()
+    /// The picture area changed size (iPad turned, Mac window resized).
+    var resized: (() -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -150,8 +156,10 @@ final class NativeVideoView: UIView {
         metalLayer.frame = bounds
         let sc = metalLayer.contentsScale
         // the engine sizes its picture from drawableSize — keep it in step with rotation
+        let was = metalLayer.drawableSize
         metalLayer.drawableSize = CGSize(width: bounds.width * sc, height: bounds.height * sc)
         CATransaction.commit()
+        if was != metalLayer.drawableSize { resized?() }
     }
 }
 #endif
@@ -286,6 +294,7 @@ final class NativeEngine {
         mpv = h
         box.h = h
         ready = true
+        view.resized = { [weak self] in self?.pictureResized() }
         mpv_observe_property(h, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(h, 0, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(h, 0, "pause", MPV_FORMAT_FLAG)
@@ -461,6 +470,24 @@ final class NativeEngine {
         mpv_set_property_string(h, "sub-pos", position >= 2 ? "82" : (position == 1 ? "91" : "100"))
     }
     /// fit / fill (stretch) / zoom (crop) — the player's Screen button.
+    /// The engine only re-measures the screen when the video's own shape changes, so turning an iPad
+    /// left a portrait-sized picture in a corner (Dec 29). A change of shape far too small to see
+    /// makes it look again; the next turn puts the real one back.
+    private var nudged = false
+    private var nudgeWork: DispatchWorkItem?
+    private func pictureResized() {
+        nudgeWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, let h = self.mpv, !self.inBackground else { return }
+            if self.nudged { mpv_set_property_string(h, "video-aspect-override", "-1"); self.nudged = false; return }
+            var a = 0.0
+            guard mpv_get_property(h, "video-params/aspect", MPV_FORMAT_DOUBLE, &a) >= 0, a > 0.1 else { return }
+            mpv_set_property_string(h, "video-aspect-override", String(format: "%.6f", a * 1.0004)); self.nudged = true
+        }
+        nudgeWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w)
+    }
+
     func setScale(_ mode: String) {
         guard mode != lastScale, let h = mpv else { return }
         lastScale = mode

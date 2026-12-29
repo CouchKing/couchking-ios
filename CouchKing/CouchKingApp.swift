@@ -127,9 +127,9 @@ struct RootView: View {
                 #endif
             }
         }
-        // repaint the whole tree when the per-profile accent changes (load / switch / pick).
-        // themeTick only moves on those events, so this never churns during normal use.
-        .id(session.themeTick)
+        // the whole tree starts over when another profile takes over. A new accent colour only repaints
+        // (every page watches the session): rebuilding for it closed the open page or player (Dec 29).
+        .id(session.treeTick)
         .onChange(of: session.signedIn) { on in if !on { firstRun = .none } }
         #if os(iOS)
         // NOTIFICATION ASK ON OPEN (AJ Oct 23 "I want the prompt when I open and allow, like

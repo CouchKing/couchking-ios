@@ -680,7 +680,7 @@ struct HubAccent: View {
                 Button {
                     session.setPref("accentColor", choice.hex)
                     session.setPref("accentName", choice.name)
-                    session.applyAccentFromPrefs()
+                    session.applyAccentFromPrefs(force: false)
                 } label: {
                     #if os(tvOS)
                     HStack(spacing: TV.dp(14)) {
