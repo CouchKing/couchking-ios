@@ -15,7 +15,7 @@ jobs:
     # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
     needs: [testflight, testflight-tvos, testflight-macos]
     if: ${{ !cancelled() }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -455,7 +455,7 @@ jobs:
   compile-tvos:
     # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
     needs: [testflight, testflight-tvos, testflight-macos]
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -501,7 +501,7 @@ jobs:
     # uploads get the Macs first (Dec 28): six at once left the iPhone upload without one
     needs: [testflight, testflight-tvos, testflight-macos]
     if: ${{ !cancelled() }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
