@@ -1,0 +1,4 @@
+launch
+wait 4
+shot start
+tree
