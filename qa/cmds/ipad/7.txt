@@ -1,0 +1,9 @@
+wait 15
+xy 0.5 0.4
+wait .7
+shot playing
+tree
+tap "Captions"
+wait 1.5
+shot cc-menu
+tree
