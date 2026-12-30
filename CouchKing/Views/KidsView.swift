@@ -285,6 +285,8 @@ struct KidsSettingsView: View {
                            options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
                 PrefPicker(label: "Continue Watching opens", key: "cwTitlePage", def: false,
                            options: [(false, "Resume"), (true, "Title page")])
+                PrefPicker(label: "Clicking an episode", key: "epPlays", def: false,
+                           options: [(false, "Shows streams"), (true, "Plays it")])
                 SettingRow(label: "Subtitles", value: subLang == "off" ? "Off" : "English") {
                     session.setPref("subLang", subLang == "off" ? "en" : "off")
                 }
