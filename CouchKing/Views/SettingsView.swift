@@ -733,8 +733,9 @@ struct SubtitleText: View {
     }
     var body: some View {
         let outline = session.pref("subOutline", true)
+        let scale: Double = session.pref("subScale", 1.0)
         Text(text)
-            .font(.system(size: base * session.pref("subScale", 1.0), weight: .medium))
+            .font(.system(size: base * CGFloat(scale), weight: .medium))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .shadow(color: .black.opacity(outline ? 1 : 0), radius: 1, x: 1, y: 1)

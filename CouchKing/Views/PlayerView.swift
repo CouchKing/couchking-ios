@@ -1707,7 +1707,7 @@ struct PlayerView: View {
         // never draw episode-timed cues over the waiting/notice clip (AJ Dec 7 "why do i
         // see subtitles playing but it says caching") — gating the draw beats clearing
         // subCues, which an async track load could silently refill mid-wait
-        currentCue = (placeholder || notice) ? ""
+        currentCue = (placeholder || notice || !firstFrame) ? ""
             : (subCues.first(where: { cueMs >= $0.from && cueMs <= $0.to })?.text ?? "")
         // seek discontinuity (Android onPositionDiscontinuity / pendingIntroFrom): jumping back
         // BEFORE a window re-arms its latch; crossing a window's end without skipping latches it

@@ -29,6 +29,7 @@ struct TVShell: View {
     @State private var cameFrom: Tab = .home
     @State private var paths: [Tab: NavigationPath] = [:]
     @FocusState private var railFocus: String?      // "profile" or a Tab rawValue
+    @State private var leaving = false
     @Namespace private var pageNS
     @Environment(\.resetFocus) private var resetFocus
     @State private var picker = false               // rail profile → "Who's watching?"
@@ -62,7 +63,11 @@ struct TVShell: View {
         .onAppear { if !landed { landed = true; if let t = landingTab() { tab = t } } }
         .onChange(of: session.liveTvOn) { on in if !on && tab == .live { select(.home) } }
         .fullScreenCover(isPresented: $picker) {
-            TVWhoIsWatching(onDone: { picker = false }).environmentObject(session)
+            // somebody was picked: start on the page, not back in the open menu
+            TVWhoIsWatching(onDone: {
+                picker = false
+                Task { try? await Task.sleep(for: .milliseconds(700)); if railFocus != nil { await pushOut() } }
+            }).environmentObject(session)
         }
     }
 
@@ -104,7 +109,7 @@ struct TVShell: View {
         .frame(width: TV.dp(expanded ? 190 : 64), alignment: .leading)
         .frame(maxHeight: .infinity)
         .background(expanded ? TV.railOpen : .clear)
-        .disabled(focusLock.rail && tab == .live)   // inside the drawn guide ← walks programmes, not here
+        .disabled(leaving || (focusLock.rail && tab == .live))   // inside the drawn guide ← walks programmes, not here
         .focusSection()
         .onMoveCommand { if $0 == .right { leaveRail() } }
         .ignoresSafeArea()
@@ -116,8 +121,19 @@ struct TVShell: View {
         guard let at = railFocus else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(150))
-            if railFocus == at { resetFocus(in: pageNS) }
+            guard railFocus == at else { return }
+            await pushOut()
         }
+    }
+
+    /// The rail steps aside for a moment, so the remote has only the page to land on. Asking the page
+    /// to take it (resetFocus) did nothing from Search, Home and the profile picture.
+    @MainActor private func pushOut() async {
+        leaving = true
+        try? await Task.sleep(for: .milliseconds(120))
+        if railFocus != nil { resetFocus(in: pageNS) }
+        try? await Task.sleep(for: .milliseconds(250))
+        leaving = false
     }
 
     private var profileEntry: some View {
