@@ -366,6 +366,8 @@ struct PlayerSettingsView: View {
                            options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
                 PrefPicker(label: "Continue Watching opens", key: "cwTitlePage", def: false,
                            options: [(false, "Resume"), (true, "Title page")])
+                PrefPicker(label: "Clicking an episode", key: "epPlays", def: false,
+                           options: [(false, "Shows streams"), (true, "Plays it")])
                 SettingRow(label: "Seek step", value: "\(seek)s") {
                     let steps = [5, 10, 15, 30]
                     let i = steps.firstIndex(of: seek) ?? 1

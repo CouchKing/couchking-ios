@@ -283,6 +283,9 @@ struct MacEpisodeRow: View {
     let ep: Episode
     let episodes: [Episode]
     @State private var open = false
+    @State private var start = false     // play the first stream on arrival
+    /// "Clicking an episode: Plays it" (this profile); the streams are in the right-click menu then.
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("epPlays", false) }
 
     private var watched: Bool { session.isWatched(ep.id) }
     private var progress: Double {
@@ -345,11 +348,16 @@ struct MacEpisodeRow: View {
             .padding(.horizontal, 13.6).padding(.vertical, 10.4)
             .background(hover && !ep.unaired ? Desk.card2 : Desk.card, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
-            .onTapGesture { if !ep.unaired { open = true } }
+            .onTapGesture { if !ep.unaired { start = plays; open = true } }
+            .contextMenu {
+                if plays { Button("Show streams") { start = false; open = true } }
+                if !ep.unaired { Button(watched ? "Mark as Unwatched" : "Mark as Watched") { session.toggleEpisodeWatched(ep.id) } }
+                Button("Clear Episode Progress") { session.clearEpisodeProgress(ep.id, title: meta.id) }
+            }
         }
         .opacity(ep.unaired ? 0.45 : 1)
         .padding(.bottom, 8)
-        .navigationDestination(isPresented: $open) { MacEpisodePage(meta: meta, ep: ep, episodes: episodes) }
+        .navigationDestination(isPresented: $open) { MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: start) }
     }
 }
 
