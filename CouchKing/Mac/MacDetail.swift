@@ -9,7 +9,8 @@ struct MacDetail: View {
     @EnvironmentObject var session: Session
     @Environment(\.openURL) private var openURL
     let meta: Meta
-    var land = false                // from Continue Watching: open at their episode
+    var land = true                 // every way in opens at the episode they're on (AJ Dec 29)
+    @State private var landed = false   // once: coming back leaves the page where it was
     @State private var leftAt: String?     // the episode they were on when an episode page covered this one
     @State private var away = false
     @State private var playing: Episode?
@@ -58,7 +59,7 @@ struct MacDetail: View {
             // watched on meanwhile: the list opens at the episode they're on now
             if let ep = session.currentEpisode(meta.id, episodes), ep.id != leftAt { season = ep.season; reveal(ep.id, proxy) }
         }
-        .task { await load(); if land, let ep = session.currentEpisode(meta.id, episodes) { reveal(ep.id, proxy) } }
+        .task { await load(); if land, !landed, let ep = session.currentEpisode(meta.id, episodes) { landed = true; reveal(ep.id, proxy) } }
         }
         .navigationDestination(isPresented: $showPlaying) {
             if let ep = playing { MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: true) }
