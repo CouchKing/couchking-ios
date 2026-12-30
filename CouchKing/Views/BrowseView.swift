@@ -242,8 +242,7 @@ struct BrowseView: View {
                 }
             } else if y > 0 {
                 // year reroutes through TMDB discover (Cinemeta can't year-filter, §1d)
-                var q = "sort_by=popularity.desc&vote_count.gte=40&"
-                q += kind == "tv" ? "first_air_date_year=\(y)" : "primary_release_year=\(y)"
+                var q = TMDB.yearQuery(kind: kind, year: y, catalog: c.cine, path: c.tmdb)
                 if !g.isEmpty, let gid = TMDB.genreId(g, kind: kind) { q += "&with_genres=\(gid)" }
                 batch = await TMDB.discover(kind: kind, q, page: pg + 1)
             } else if var path = c.tmdb {

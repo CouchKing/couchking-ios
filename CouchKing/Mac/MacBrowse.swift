@@ -206,8 +206,7 @@ struct MacDiscover: View {
         var out: [Meta] = []
         if year > 0 {
             let kind = type == "series" ? "tv" : "movie"
-            var q = "sort_by=popularity.desc&vote_count.gte=40&"
-            q += kind == "tv" ? "first_air_date_year=\(year)" : "primary_release_year=\(year)"
+            var q = TMDB.yearQuery(kind: kind, year: year, catalog: c.cid)
             if !genre.isEmpty, let gid = TMDB.genreId(genre, kind: kind) { q += "&with_genres=\(gid)" }
             for page in 1...4 { out += await TMDB.discover(kind: kind, q, page: page) }
         } else {

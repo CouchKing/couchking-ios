@@ -163,6 +163,16 @@ enum TMDB {
     static func trendingDay(kind: String) async -> [Meta] {
         await metas(results(await get("/trending/\(kind)/day")), kind: kind, limit: 12)
     }
+    /// A catalog with a Year picked: Top Rated and New keep their meaning, and a provider or genre row keeps its filter.
+    static func yearQuery(kind: String, year: Int, catalog: String, path: String? = nil) -> String {
+        let when = kind == "tv" ? "first_air_date_year=\(year)" : "primary_release_year=\(year)"
+        if let p = path, p.hasPrefix("discover/\(kind)?") { return p.dropFirst("discover/\(kind)?".count) + "&" + when }
+        let sort: String
+        if catalog.hasSuffix("imdbRating") { sort = "sort_by=vote_average.desc&vote_count.gte=200" }
+        else if catalog.hasSuffix("year") { sort = "sort_by=\(kind == "tv" ? "first_air_date" : "primary_release_date").desc&vote_count.gte=10" }
+        else { sort = "sort_by=popularity.desc&vote_count.gte=40" }
+        return sort + "&" + when
+    }
     static func discover(kind: String, _ query: String, page: Int = 1) async -> [Meta] {
         await metas(results(await get("/discover/\(kind)", query + "&page=\(page)")), kind: kind, limit: 20)
     }
