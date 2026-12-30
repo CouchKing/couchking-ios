@@ -1,0 +1,13 @@
+tap "Trash" 0
+wait 1.5
+shot del-ask
+tree
+tap "Cancel"
+wait 1
+shot after-cancel
+tap "~watcher"
+wait 3
+shot home-3
+wait 5
+shot home-8
+tree
