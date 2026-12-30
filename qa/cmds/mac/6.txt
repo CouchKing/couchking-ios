@@ -1,0 +1,24 @@
+swipe down
+wait 1.5
+shot acorn
+hoverxy 0.02 0.45
+wait 1
+tap "Settings"
+wait 1
+hoverxy 0.6 0.5
+wait 1
+tap "~Shelves"
+wait 1
+tap "~90s Throwbacks"
+wait 1
+shot unfixed
+tap "‹ Back"
+wait 1
+hoverxy 0.02 0.45
+wait 1
+tap "Discover"
+wait 1
+hoverxy 0.6 0.5
+wait 3
+shot disc
+tree
