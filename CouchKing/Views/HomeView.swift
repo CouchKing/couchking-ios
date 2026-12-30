@@ -307,7 +307,15 @@ struct HeroPager: View {
 
 /// One hero slide (Android buildHero): full-bleed art, bottom scrim, logo or name, facts.
 struct HeroCard: View {
+    @EnvironmentObject var session: Session
     let meta: Meta
+    @State private var eps: [Episode] = []
+    /// "Continue Watching • S3 E12 • Helpless": which one it goes on with (AJ Dec 29)
+    private var cwLine: String? {
+        guard session.canStream, (session.pstate()["continue"] as? [[String: Any]] ?? []).contains(where: { $0["id"] as? String == meta.id }) else { return nil }
+        guard meta.type == "series", let e = session.currentEpisode(meta.id, eps) else { return "Continue Watching" }
+        return "Continue Watching • S\(e.season) E\(e.episode)" + (e.name.isEmpty ? "" : " • " + e.name)
+    }
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             // the wide picture; without one the whole poster, never a zoomed-in piece of it
@@ -335,6 +343,10 @@ struct HeroCard: View {
                 } else {
                     Text(meta.name).font(Platform.isPad ? Font.title.bold() : Font.title3.bold()).lineLimit(1)
                 }
+                if let cwLine {
+                    Text(cwLine).font(.system(size: Platform.isPad ? 17 : 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                        .shadow(color: .black.opacity(0.7), radius: 3)
+                }
                 HStack(spacing: 6) {
                     Text(meta.type == "movie" ? "Movie" : "Show")
                     if let y = meta.releaseInfo { Text("· \(y)") }
@@ -347,6 +359,10 @@ struct HeroCard: View {
         }
         .frame(height: Platform.heroHeight)
         .clipped()
+        .task(id: meta.id) {
+            guard meta.type == "series", cwLine != nil else { return }
+            eps = await MetaCache.shared.videos(for: meta, session: session).compactMap(Episode.init)
+        }
         .titleMenu(meta)
     }
 }
@@ -535,7 +551,7 @@ struct TitleContextMenu: ViewModifier {
         meta.type == "movie" && session.canStream && Downloads.ENABLED && Downloads.shared.allowed
     }
     func body(content: Content) -> some View {
-        content.contextMenu {   // no "Details": a plain click opens the page
+        content.ckMenu {   // no "Details": a plain click opens the page
             Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
                 session.toggleLibrary(meta)
@@ -557,7 +573,7 @@ struct TitleContextMenu: ViewModifier {
     #else
     @EnvironmentObject var session: Session
     func body(content: Content) -> some View {
-        content.contextMenu {
+        content.ckMenu {
             NavigationLink(value: meta) { Label("Details", systemImage: "info.circle") }
             Button(session.inLibrary(meta.id) ? "Remove from Library" : "Add to Library",
                    systemImage: session.inLibrary(meta.id) ? "minus.circle" : "plus.circle") {
@@ -771,3 +787,67 @@ struct ProfileAvatar: View {
     var size: CGFloat = 84
     var body: some View { FaceCircle(profile: profile, size: size) }
 }
+
+/// A held / right-clicked item's menu. The Mac gets our own look instead of the system's grey one (AJ Dec 29).
+extension View {
+    @ViewBuilder func ckMenu<M: View>(@ViewBuilder _ items: @escaping () -> M) -> some View {
+        #if os(macOS)
+        modifier(DeskMenu(items: items))
+        #else
+        contextMenu(menuItems: items)
+        #endif
+    }
+}
+#if os(macOS)
+struct DeskMenu<M: View>: ViewModifier {
+    let items: () -> M
+    @State private var open = false
+    func body(content: Content) -> some View {
+        content
+            .overlay(RightClick { open = true })
+            .popover(isPresented: $open, arrowEdge: .trailing) {
+                VStack(alignment: .leading, spacing: 2) { items() }
+                    .buttonStyle(DeskMenuRow(close: { open = false }))
+                    .padding(8).frame(minWidth: 220, alignment: .leading)
+                    .background(Desk.card)
+                    .preferredColorScheme(.dark)
+            }
+    }
+}
+struct DeskMenuRow: ButtonStyle {
+    let close: () -> Void
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, close: close) }
+    private struct Row: View {
+        let configuration: ButtonStyleConfiguration
+        let close: () -> Void
+        @State private var over = false
+        var body: some View {
+            configuration.label
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(configuration.role == .destructive ? Color.red : Color.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(over ? Desk.menuHover : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+                .onHover { over = $0 }
+                .onChange(of: configuration.isPressed) { down in if !down { DispatchQueue.main.async(execute: close) } }
+        }
+    }
+}
+/// Sees right-clicks (and control-clicks) only; every other click goes to what's underneath.
+struct RightClick: NSViewRepresentable {
+    let action: () -> Void
+    final class V: NSView {
+        var action: () -> Void = {}
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let e = NSApp.currentEvent else { return nil }
+            let right = e.type == .rightMouseDown || e.type == .rightMouseUp || (e.type == .leftMouseDown && e.modifierFlags.contains(.control))
+            return right ? super.hitTest(point) : nil
+        }
+        override func rightMouseDown(with event: NSEvent) { action() }
+        override func mouseDown(with event: NSEvent) { action() }
+    }
+    func makeNSView(context: Context) -> V { let v = V(); v.action = action; return v }
+    func updateNSView(_ v: V, context: Context) { v.action = action }
+}
+#endif

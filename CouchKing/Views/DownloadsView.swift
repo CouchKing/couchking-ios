@@ -135,7 +135,7 @@ struct DownloadsView: View {
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .onTapGesture { if it.state == "done" { startPlay(it) } }
-        .contextMenu {
+        .ckMenu {
             if it.state == "done" {
                 Button { startPlay(it) } label: { Label("Play", systemImage: "play.fill") }
             }

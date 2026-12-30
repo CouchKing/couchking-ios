@@ -79,7 +79,7 @@ struct MultiviewView: View {
                             // mouse: double-click = full screen, single click = take the sound
                             .gesture(TapGesture(count: 2).onEnded { openFull(tile) }
                                 .exclusively(before: TapGesture().onEnded { tileTap(tile) }))
-                            .contextMenu {
+                            .ckMenu {
                                 Button("Watch full screen") { openFull(tile) }
                                 Button("Close this channel", role: .destructive) { closeTile(tile) }
                             }
