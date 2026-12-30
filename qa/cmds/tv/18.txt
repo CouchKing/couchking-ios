@@ -1,0 +1,12 @@
+launch
+waitfor "Who's watching?" 20
+wait 1
+press select
+wait 4
+tap "Search"
+wait 2
+press down 3
+press right
+wait 1
+shot from-discover-right
+tree
