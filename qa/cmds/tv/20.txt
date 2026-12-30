@@ -1,0 +1,8 @@
+press select
+wait 12
+shot ch
+tree
+press up
+wait 1.5
+shot mini-up
+tree
