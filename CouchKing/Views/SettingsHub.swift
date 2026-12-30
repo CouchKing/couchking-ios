@@ -90,11 +90,11 @@ struct SettingsHub: View {
     @ViewBuilder private var homeRows: some View {
         HubSection(text: "HOME")
         HubLink(label: "Shelves", value: "\(session.enabledShelves().count) shelves", route: .shelves)
-        HubLink(label: "Reorder shelves", value: "Set the order they show on Home", route: .reorder)
+        HubLink(label: "Shelf order", value: "", route: .reorder)
         // Top 10 Today row toggle — addon users only (a home row the shell never has)
         if session.hasAddon { HubSwitch(label: "Top 10 Today on Home", key: "top10Row", def: true) }
         HubSwitch(label: "Hide watched titles", key: "hideWatched", def: false)
-        HubRow(label: "Open on", value: landingValue) {
+        HubRow(label: "Open app on", value: landingValue) {
             let opts = landingOptions
             let i = opts.firstIndex(of: landingValue) ?? 0
             session.setPref("landingTab", opts[(i + 1) % opts.count])
@@ -747,8 +747,8 @@ struct HubShelves: View {
     var body: some View {
         let order = session.shelfLabels()
         HubPage(title: onDone != nil ? "Pick your shelves" : "Shelves", root: onDone != nil) {
-            HubDim(text: "Turn rows on or off — the number shows where each one lands on Home. For You is always on."
-                   + (onDone != nil ? " You can reorder them later in Settings." : " Reorder them in Settings → Reorder shelves."))
+            HubDim(text: "Pick the rows you want on Home. For You is always on."
+                   + (onDone != nil ? " You can change these any time in Settings." : ""))
             ForEach(ShelfCatalog.groups, id: \.0) { title, shelves in
                 HubSection(text: title)
                 #if os(tvOS)
@@ -761,30 +761,28 @@ struct HubShelves: View {
                 #endif
             }
             if let onDone { HubPill(text: "Start watching", action: onDone) }
-            else { HubLink(label: "Reorder shelves", value: "Arrange the order they show on Home", route: .reorder) }
+            else { HubLink(label: "Change the order", value: "", route: .reorder) }
         }
     }
 
     private func chip(_ label: String, _ order: [String]) -> some View {
-        let i = order.firstIndex(of: label)
-        let on = i != nil
-        let text = i.map { "\($0 + 1). " + label } ?? label
+        let on = order.contains(label)
+        let mark = Image(systemName: on ? "checkmark.circle.fill" : "circle")
         return Button {
             var keys = order
             if on { keys.removeAll { $0 == label } } else { keys.append(label) }
             session.setShelves(keys)
         } label: {
             #if os(tvOS)
-            Text(text)
+            HStack { Text(label).lineLimit(1); Spacer(minLength: 0); mark.foregroundStyle(on ? TV.accent : TV.dim) }
                 .font(.system(size: TV.sp(14.5), weight: on ? .bold : .regular)).foregroundStyle(on ? .white : TV.dim)
-                .lineLimit(1).frame(maxWidth: .infinity)
                 .padding(.horizontal, TV.dp(10)).padding(.vertical, TV.dp(12))
-                .background(on ? TV.accent : TV.card2, in: RoundedRectangle(cornerRadius: TV.dp(14)))
+                .background(TV.card2.opacity(on ? 1 : 0.5), in: RoundedRectangle(cornerRadius: TV.dp(14)))
             #else
-            Text(text)
+            HStack(spacing: 8) { Text(label); mark.foregroundStyle(on ? Desk.accent : Desk.muted) }
                 .font(.system(size: 14.4, weight: .bold)).foregroundStyle(on ? .white : Desk.muted)
                 .padding(.horizontal, 16).padding(.vertical, 8)
-                .background(on ? Desk.accent : Desk.chip, in: RoundedRectangle(cornerRadius: 16))
+                .background(Desk.chip.opacity(on ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16))
             #endif
         }
         #if os(tvOS)
@@ -800,7 +798,7 @@ struct HubReorder: View {
     @EnvironmentObject var session: Session
     var body: some View {
         let shelves = session.enabledShelves()
-        HubPage(title: "Reorder shelves") {
+        HubPage(title: "Shelf order") {
             HubDim(text: Platform.isTV
                    ? "Move a shelf with ▲ ▼ — the whole row highlights so you know which one. This is the order they show on Home."
                    : "Move a shelf with ▲ ▼ to change where it shows on Home. For You always stays on top.")

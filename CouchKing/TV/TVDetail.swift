@@ -66,7 +66,7 @@ struct TVDetail: View {
     private var movieHeader: some View {
         VStack(alignment: .leading, spacing: TV.dp(6)) {
             logoOrName(height: 70, top: 16)
-            Text([rich.runtime, rich.releaseInfo, rich.imdbRating.map { "★ " + $0 }].compactMap { $0 }
+            Text([rich.runtime, rich.dateOrYear, rich.imdbRating.map { "★ " + $0 }].compactMap { $0 }
                     .filter { !$0.isEmpty }.joined(separator: "   "))
                 .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
             if !rich.genres.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles

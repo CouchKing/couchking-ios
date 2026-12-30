@@ -111,7 +111,7 @@ struct MacDetail: View {
 
     private var metaLine: String {
         var parts: [String] = []
-        if let y = rich.releaseInfo { parts.append(y) }
+        if let y = rich.dateOrYear { parts.append(y) }
         if let r = rich.runtime, !r.isEmpty { parts.append(r) }
         parts.append("★ " + (rich.imdbRating ?? "—"))
         return parts.joined(separator: " · ")
