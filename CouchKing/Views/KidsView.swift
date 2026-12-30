@@ -283,6 +283,8 @@ struct KidsSettingsView: View {
                 SettingSwitch(label: "Autoplay next episode", key: "autoplayNext", def: true)
                 PrefPicker(label: "Ask \"Are you still watching?\"", key: "stillEps", def: 3,
                            options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
+                PrefPicker(label: "Continue Watching opens", key: "cwTitlePage", def: false,
+                           options: [(false, "Resume"), (true, "Title page")])
                 SettingRow(label: "Subtitles", value: subLang == "off" ? "Off" : "English") {
                     session.setPref("subLang", subLang == "off" ? "en" : "off")
                 }

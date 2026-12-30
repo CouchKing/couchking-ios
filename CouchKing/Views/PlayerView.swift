@@ -2767,7 +2767,7 @@ struct SubtitleLookSheet: View {
             Form {
                 Section("Look") {
                     PrefPicker(label: "Size", key: "subScale", def: 1.0,
-                               options: [(0.6, "Tiny"), (0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge")])
+                               options: [(0.6, "Tiny"), (0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge"), (2.0, "Giant")])
                     PrefToggle(label: "Background", key: "subBg", def: false)
                     PrefToggle(label: "Outline", key: "subOutline", def: true)
                     PrefPicker(label: "Position", key: "subPos", def: 0,
@@ -2808,7 +2808,7 @@ struct SubtitlePanel: View {
                 }
                 Section("Look") {
                     PrefPicker(label: "Size", key: "subScale", def: 1.0,
-                               options: [(0.6, "Tiny"), (0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge")])
+                               options: [(0.6, "Tiny"), (0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge"), (2.0, "Giant")])
                     PrefToggle(label: "Background", key: "subBg", def: false)
                     PrefToggle(label: "Outline", key: "subOutline", def: true)
                     PrefPicker(label: "Position", key: "subPos", def: 0,
