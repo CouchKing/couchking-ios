@@ -1,0 +1,11 @@
+focus "~I agree"
+wait 1
+shot terms
+tree
+press select
+wait 1
+shot terms-on
+tap "Sign in"
+wait 6
+shot picker
+tree
