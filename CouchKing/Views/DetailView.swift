@@ -157,7 +157,7 @@ struct DetailView: View {
             PosterCard(meta: meta, width: Platform.posterWidth * 0.9)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    if let y = rich.releaseInfo { Text(y) }
+                    if let y = rich.dateOrYear { Text(y) }
                     if let r = rich.imdbRating { Text("· ⭐ " + r) }
                     if let rt = rich.runtime, !rt.isEmpty { Text("· " + rt) }
                 }

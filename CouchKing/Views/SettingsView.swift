@@ -76,17 +76,12 @@ struct SettingsView: View {
                     SettingRowLabel(label: "Shelves", value: "\(session.shelfLabels().count) shelves")
                 }
                 NavigationLink { ShelfReorderView() } label: {
-                    SettingRowLabel(label: "Reorder shelves", value: "Set the order they show on Home")
+                    SettingRowLabel(label: "Shelf order")
                 }
                 // Top 10 Today row toggle — addon users only (a home row the shell never has)
                 if session.hasAddon { SettingSwitch(label: "Top 10 Today on Home", key: "top10Row", def: true) }
                 SettingSwitch(label: "Hide watched titles", key: "hideWatched", def: false)
-                SettingRow(label: "Open on", value: landingValue) {
-                    let opts = landingOptions
-                    let cur = session.pref("landingTab", "Home")
-                    let i = opts.firstIndex(of: cur) ?? 0
-                    session.setPref("landingTab", opts[(i + 1) % opts.count])
-                }
+                PrefPicker(label: "Open app on", key: "landingTab", def: "Home", options: landingOptions.map { ($0, $0) })
             }
         case "Live TV & Sports":
             // The sports master switch (AJ Dec 26 "like a switch in settings remove sports"): off =
@@ -233,10 +228,6 @@ struct SettingsView: View {
     /// Landing tab options (Android landingTab): Live TV only offered when the tab exists.
     private var landingOptions: [String] {
         (session.liveTvOn && session.canStream) ? ["Home", "Live TV", "Library"] : ["Home", "Library"]
-    }
-    private var landingValue: String {
-        let v = session.pref("landingTab", "Home")
-        return landingOptions.contains(v) ? v : "Home"
     }
     #endif
 
@@ -752,7 +743,7 @@ struct SubtitleText: View {
 }
 
 /// Shelves picker (Android showShelfPicker): grouped sections of chips that flip IN PLACE and
-/// are NUMBERED in the order you turn them on — that number is where the row lands on Home.
+/// have a check on the right (same as the TV, phone and web).
 /// For You is always on (pinned above), so it isn't listed. `onDone` = first run right after
 /// creating a profile ("Start watching").
 struct ShelfPickerView: View {
@@ -766,8 +757,8 @@ struct ShelfPickerView: View {
         let order = session.shelfLabels()
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Turn rows on or off — the number shows where each one lands on Home. For You is always on."
-                     + (onDone != nil ? " You can reorder them later in Settings." : " Reorder them in Settings → Reorder shelves."))
+                Text(onDone != nil ? "We already picked a good set for you. Add or remove any you like. You can change these any time in Settings."
+                     : "Pick the rows you want on Home. For You is always on.")
                     .font(.footnote).foregroundStyle(.secondary)
                 ForEach(ShelfCatalog.groups, id: \.0) { title, shelves in
                     Text(title).font(.subheadline.bold())
@@ -779,12 +770,15 @@ struct ShelfPickerView: View {
                                 if let i = idx { keys.remove(at: i) } else { keys.append(sh.label) }
                                 session.setShelves(keys)
                             } label: {
-                                Text(idx.map { "\($0 + 1). " + sh.label } ?? sh.label)
-                                    .font(.footnote.weight(idx != nil ? .bold : .regular))
-                                    .lineLimit(1).minimumScaleFactor(0.8)
-                                    .frame(maxWidth: .infinity)
+                                HStack(spacing: 8) {
+                                    Text(sh.label).font(.footnote.weight(idx != nil ? .bold : .regular))
+                                        .lineLimit(1).minimumScaleFactor(0.8)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: idx != nil ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(idx != nil ? Theme.accent : .secondary)
+                                }
                                     .padding(.horizontal, 10).padding(.vertical, 12)
-                                    .background(idx != nil ? Theme.accent : Color(red: 0x24 / 255.0, green: 0x1F / 255.0, blue: 0x3D / 255.0),
+                                    .background(idx != nil ? Color(red: 0x2C / 255.0, green: 0x26 / 255.0, blue: 0x49 / 255.0) : Color(red: 0x17 / 255.0, green: 0x14 / 255.0, blue: 0x2A / 255.0),
                                                 in: RoundedRectangle(cornerRadius: 14))
                                     .foregroundStyle(idx != nil ? .white : .secondary)
                             }
@@ -800,8 +794,7 @@ struct ShelfPickerView: View {
                         .padding(.top, 8)
                 } else {
                     NavigationLink { ShelfReorderView() } label: {
-                        HStack { Text("Reorder shelves").bold(); Spacer()
-                            Text("Arrange the order they show on Home").font(.caption).foregroundStyle(.secondary)
+                        HStack { Text("Change the order").bold(); Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(.secondary) }
                         .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -849,7 +842,7 @@ struct ShelfReorderView: View {
         #endif
         .ckPadColumn()
         .background(Theme.bg)
-        .navigationTitle("Reorder shelves")
+        .navigationTitle("Shelf order")
     }
 
     private func move(_ i: Int, by d: Int) {

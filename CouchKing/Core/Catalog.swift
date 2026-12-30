@@ -24,6 +24,16 @@ struct Meta: Identifiable, Hashable {
     var releaseInfo: String? = nil
     var imdbRating: String? = nil
     var runtime: String? = nil
+    var released: String? = nil     // "2026-12-04T00:00:00.000Z"
+    /// The facts line: a movie says its release date ("Dec 4, 2026"), a show its years.
+    var dateOrYear: String? {
+        let d = String((released ?? "").prefix(10))
+        guard type == "movie", d.count == 10, !d.hasPrefix("2099") else { return releaseInfo }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"
+        guard let day = f.date(from: d) else { return releaseInfo }
+        f.dateFormat = "MMM d, yyyy"
+        return f.string(from: day)
+    }
     var tag: String? = nil          // "Ghosts (2021)" when a search has two of that name; shown, never saved
     var shownName: String { tag ?? name }
     init?(_ o: [String: Any], type fallback: String) {
@@ -40,6 +50,7 @@ struct Meta: Identifiable, Hashable {
         if let r = o["imdbRating"] as? String { imdbRating = r }
         else if let r = o["imdbRating"] as? Double { imdbRating = String(format: "%.1f", r) }
         runtime = o["runtime"] as? String
+        released = o["released"] as? String
     }
     init(id: String, type: String, name: String, poster: String?) {
         self.id = id; self.type = type; self.name = name; self.poster = poster
