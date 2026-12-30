@@ -32,6 +32,8 @@ enum DiscoverCats {
         DiscoverCat(label: "Disney+", tmdb: prov("movie", "337")),
         DiscoverCat(label: "Paramount+", tmdb: prov("movie", "2303|2616|531")),
         DiscoverCat(label: "Peacock", tmdb: prov("movie", "386")),
+        DiscoverCat(label: "Acorn TV", tmdb: prov("movie", "87")),
+        DiscoverCat(label: "BritBox", tmdb: prov("movie", "151")),
     ]
     static let tv: [DiscoverCat] = [
         DiscoverCat(label: "Popular", cine: "top"),
@@ -49,6 +51,8 @@ enum DiscoverCats {
         DiscoverCat(label: "Disney+", tmdb: prov("tv", "337")),
         DiscoverCat(label: "Paramount+", tmdb: prov("tv", "2303|2616|531")),
         DiscoverCat(label: "Peacock", tmdb: prov("tv", "386")),
+        DiscoverCat(label: "Acorn TV", tmdb: prov("tv", "87")),
+        DiscoverCat(label: "BritBox", tmdb: prov("tv", "151")),
     ]
     static let movieGenres = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary",
                               "Drama", "Family", "Fantasy", "History", "Horror", "Music", "Mystery", "Romance",
