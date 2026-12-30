@@ -1887,7 +1887,7 @@ struct PlayerView: View {
             ps["addedTs"] = added
         }
         cw.insert(entry, at: 0)
-        ps["continue"] = Array(cw.prefix(12))
+        ps["continue"] = Array(cw.prefix(100))   // cut to 12, older shows left the row and came back with the sync
         // per-title last-episode pointer — resume-on-tap lands on the right episode.
         // cwlastts = WHEN this pointer was chosen (Nov 3, parity w/ TV 2.0.245): the merge
         // favors the most recently chosen episode, so going back to an older one sticks.

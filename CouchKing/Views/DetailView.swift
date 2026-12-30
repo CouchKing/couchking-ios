@@ -10,7 +10,7 @@ import WebKit
 struct DetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
-    var land = false          // from Continue Watching: open at their episode
+    var land = true           // every way in opens at the episode they're on (AJ Dec 29)
     @State private var playing: Episode?
     @State private var playMovie = false
     @State private var full: [String: Any] = [:]

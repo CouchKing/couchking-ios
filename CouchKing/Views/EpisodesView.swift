@@ -44,6 +44,7 @@ struct EpisodesView: View {
     @State private var pick: Episode?
     @State private var detail: Episode?
     @State private var landed = false
+    @State private var landedFor = ""   // coming back to this page runs the task again: same list, same episode = leave it where it was
     init(meta: Meta, videos: [[String: Any]], land: Bool = false, scrollTo: @escaping (String) -> Void = { _ in }) {
         self.meta = meta; self.land = land; self.scrollTo = scrollTo
         all = videos.compactMap(Episode.init)
@@ -124,7 +125,12 @@ struct EpisodesView: View {
         // land on the current episode's season the moment episodes are available — onAppear
         // alone fired before the async list loaded, so it always fell back to Season 1 (AJ:
         // "details brings me to season 1, not the episode I'm on"). Re-run when the list fills.
-        .task(id: "\(all.count)|\(currentId)") { if !currentId.isEmpty { landed = false }; landOnCurrentSeason() }
+        .task(id: "\(all.count)|\(currentId)") {
+            let now = "\(all.count)|\(currentId)"
+            if !currentId.isEmpty, landedFor != now { landed = false }
+            landedFor = now
+            landOnCurrentSeason()
+        }
         // finished it, or went on to the next ones, while its page was open: closing that lands on the episode
         // they're on now. Marks made by hand in the list never move it.
         .onChange(of: target?.id) { id in
