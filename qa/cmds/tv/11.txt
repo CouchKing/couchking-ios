@@ -1,0 +1,13 @@
+press select
+wait .6
+shot size2
+press select
+wait .6
+shot size3
+press select
+wait .6
+shot size4
+press select
+wait .6
+shot size5
+tree
