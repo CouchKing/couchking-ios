@@ -1,0 +1,16 @@
+tap "Normal"
+wait 1.5
+shot normal-sheet
+xy 750 300
+wait 1.5
+shot normal-closed
+tap "Change Text Size"
+wait 1
+xy 620 407
+wait 1
+tap "Huge"
+wait 1
+xy 750 300
+wait 1.5
+shot huge-closed
+tree
