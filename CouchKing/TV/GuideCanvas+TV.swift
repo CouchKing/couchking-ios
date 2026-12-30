@@ -1399,7 +1399,7 @@ struct CKMoreList<Content: View>: View {
     @State private var below = false
     @State private var above = false
     private struct Ends: PreferenceKey {
-        static let defaultValue: [CGFloat] = []
+        static var defaultValue: [CGFloat] { [] }
         static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value += nextValue() }
     }
     var body: some View {
