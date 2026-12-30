@@ -17,6 +17,7 @@ struct HomeView: View {
     @State private var loading = true
     @State private var loadGen = 0
     @State private var resume: CWItem?
+    @State private var titlePage: CWItem?      // "Continue Watching opens: Title page"
     @State private var creator: CreatorLive?
     // Re-poll creator-live every 30s so the banner pops in for someone already sitting on
     // Home when AJ goes live (and drops when he stops) — load() only ran once per appear.
@@ -32,7 +33,7 @@ struct HomeView: View {
                     if session.canStream && !cw.isEmpty {
                         ContinueRow(items: cw) { item in
                             session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                            resume = item
+                            if session.pref("cwTitlePage", false) { titlePage = item } else { resume = item }
                         }
                     }
                     // per-profile row toggle (AJ Nov 15) — gate the PAINT too so OFF bites on
@@ -80,6 +81,9 @@ struct HomeView: View {
                 Task { creator = await session.creatorLive() }
             }
             .refreshable { await load() }
+            .navigationDestination(isPresented: Binding(get: { titlePage != nil }, set: { if !$0 { titlePage = nil } })) {
+                if let item = titlePage { DetailView(meta: item.meta, land: true) }
+            }
             .sheet(item: $resume) { item in
                 ResumeSheet(item: item)
                     .ckDetents()
@@ -501,7 +505,7 @@ struct PosterCard: View {
                 .padding(6)
             }
             if session.pref("showTitles", true) {
-                Text(meta.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(meta.shownName).font(.system(size: 12, weight: .medium)).lineLimit(1)
                     .frame(width: width + 8)
                     .foregroundStyle(.primary)
                     .padding(.top, 2)

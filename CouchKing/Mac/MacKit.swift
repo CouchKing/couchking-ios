@@ -85,11 +85,67 @@ struct DeskRowLabel: View {
 /// (and its outline) is never clipped.
 struct DeskStrip<Content: View>: View {
     @ViewBuilder let content: () -> Content
+    @StateObject private var rail = DeskRail()
+    @State private var hover = false
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: Desk.stripGap) { content() }
                 .padding(.top, 11.2).padding(.horizontal, 9.6).padding(.bottom, 16)
+                .background(DeskRailFinder(rail: rail))
         }
+        .overlay(alignment: .leading) { if hover && rail.left { arrow("chevron.left", -1) } }
+        .overlay(alignment: .trailing) { if hover && rail.right { arrow("chevron.right", 1) } }
+        .onHover { hover = $0; rail.look() }
+    }
+    private func arrow(_ icon: String, _ dir: CGFloat) -> some View {
+        Button { rail.go(dir) } label: {
+            Image(systemName: icon).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 38, height: 86)
+                .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Desk.accent.opacity(0.6), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).padding(.horizontal, 6)
+    }
+}
+
+/// A row's own scroller, for the ‹ › arrows: a plain mouse can't swipe sideways (AJ Dec 29).
+@MainActor final class DeskRail: ObservableObject {
+    @Published var left = false
+    @Published var right = false
+    weak var scroll: NSScrollView? { didSet { if scroll !== oldValue { watch() } } }
+    private var token: NSObjectProtocol?
+    private func watch() {
+        if let t = token { NotificationCenter.default.removeObserver(t); token = nil }
+        guard let c = scroll?.contentView else { return }
+        c.postsBoundsChangedNotifications = true
+        token = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: c, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.look() }
+        }
+    }
+    private var farthest: CGFloat { max(0, (scroll?.documentView?.frame.width ?? 0) - (scroll?.contentView.bounds.width ?? 0)) }
+    func look() {
+        let x = scroll?.contentView.bounds.origin.x ?? 0
+        let l = x > 4, r = x < farthest - 4
+        if l != left { left = l }
+        if r != right { right = r }
+    }
+    func go(_ dir: CGFloat) {
+        guard let c = scroll?.contentView else { return }
+        let x = min(max(0, c.bounds.origin.x + dir * c.bounds.width * 0.9), farthest)
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; $0.allowsImplicitAnimation = true
+            c.animator().setBoundsOrigin(NSPoint(x: x, y: c.bounds.origin.y))
+        }, completionHandler: { [weak self] in Task { @MainActor in
+            if let s = self?.scroll { s.reflectScrolledClipView(s.contentView) }
+            self?.look()
+        } })
+    }
+}
+private struct DeskRailFinder: NSViewRepresentable {
+    let rail: DeskRail
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { if let s = v.enclosingScrollView, rail.scroll !== s { rail.scroll = s; rail.look() } }
     }
 }
 
@@ -155,9 +211,9 @@ struct DeskPoster: View {
             }
             .frame(width: Desk.posterW, height: Desk.posterH)
             if session.pref("showTitles", true) {
-                Text(meta.name).font(.system(size: 12.8, weight: .semibold))
+                Text(meta.shownName).font(.system(size: 12.8, weight: .semibold))
                     .foregroundStyle(Desk.text2).lineLimit(1).truncationMode(.tail)
-                    .frame(width: Desk.posterW).help(meta.name)
+                    .frame(width: Desk.posterW).help(meta.shownName)
             }
         }
         .scaleEffect(hover ? 1.055 : 1)

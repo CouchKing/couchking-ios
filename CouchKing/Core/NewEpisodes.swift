@@ -217,12 +217,42 @@ extension Session {
             // no episode list came back: play the one they were on
             return list.isEmpty ? Episode(["id": item.resumeKey, "season": s, "episode": e]) : nil
         }
+        return goOn(item.meta.id, list, i)
+    }
+    private func goOn(_ id: String, _ list: [Episode], _ i: Int) -> Episode? {
         let ep = list[i]
         if ep.unaired { return nil }
-        if !isWatched(ep.id) || replaying(item.meta.id, key: ep.id, mark: ep.id) { return ep }
+        if !isWatched(ep.id) || replaying(id, key: ep.id, mark: ep.id) { return ep }
         let after = list[(i + 1)...]
         if after.contains(where: { isWatched($0.id) }) { return ep }   // they went back to this one
         return after.first { !$0.unaired }
+    }
+
+    /// Where a show's page opens: the episode they're on, or the next one out when that one is finished. Nothing new =
+    /// the last one they were on. No pointer (seen elsewhere, cleared) = after the last one with a mark. nil = not started.
+    func currentEpisode(_ id: String, _ eps: [Episode]) -> Episode? {
+        let list = eps.filter { $0.season > 0 }
+            .sorted { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
+        let key = ((pstate()["cwlast"] as? [String: Any])?[id] as? String) ?? ""
+        let p = key.split(separator: ":")
+        if p.count >= 3, let s = Int(p[p.count - 2]), let e = Int(p[p.count - 1]),
+           let i = list.firstIndex(where: { $0.season == s && $0.episode == e }) { return goOn(id, list, i) ?? list[i] }
+        guard let i = list.lastIndex(where: { isWatched($0.id) }) else { return nil }
+        return list[(i + 1)...].first { !$0.unaired } ?? list[i]
+    }
+    /// What ▶ on a show's page starts, nil when they're all caught up.
+    func playEpisode(_ id: String, _ eps: [Episode]) -> Episode? {
+        guard let ep = currentEpisode(id, eps) else {
+            return eps.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
+                .min { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
+        }
+        return ep.unaired || (isWatched(ep.id) && !replaying(id, key: ep.id, mark: ep.id)) ? nil : ep
+    }
+    /// Left part-way through (the player's own 92% "finished" rule).
+    func partWay(_ key: String) -> Bool {
+        let p = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "").split(separator: "|")
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
+        return pos > 60_000 && pos / dur < 0.92 && !isWatched(key)
     }
 
     func dismissNewEpsBadge(_ id: String, latestKey: Int) {
@@ -290,6 +320,22 @@ extension Session {
         if eyeOn(id) != was { objectWillChange.send() }   // its posters follow
     }
 
+    // The "+N" itself, kept between starts as [count, newest aired episode]; opening the show on any device
+    // (newEpsSeen reaches that episode) makes the saved one worthless. Same rule on Android and web.
+    private var epCountKey: String { "epcount." + currentProfile }
+    private func savedNewEps(_ id: String) -> Int {
+        guard let v = (UserDefaults.standard.dictionary(forKey: epCountKey) as? [String: [Int]])?[id], v.count == 2,
+              v[1] > StateMerge.stamp((pstate()["newEpsSeen"] as? [String: Any])?[id]) else { return 0 }
+        return v[0]
+    }
+    private func saveNewEps(_ id: String, _ info: NewEpsInfo) {
+        var m = (UserDefaults.standard.dictionary(forKey: epCountKey) as? [String: [Int]]) ?? [:]
+        let want: [Int]? = info.count > 0 ? [info.count, info.latestKey] : nil
+        if m[id] == want { return }
+        m[id] = want
+        UserDefaults.standard.set(m, forKey: epCountKey)
+    }
+
     /// The CW row in its FINAL order, synchronously (Android 2.0.256 first-paint fix): the
     /// persisted boosts answer before any episode list has loaded. The async pass below only
     /// adds the +N badges (and any boost the persisted map missed).
@@ -297,7 +343,9 @@ extension Session {
         var items = continueWatching()
         let boosts = epBoosts()
         for i in items.indices where items[i].meta.type == "series" {
-            items[i].order = max(items[i].order, boosts[items[i].meta.id] ?? 0)
+            let id = items[i].meta.id
+            items[i].order = max(items[i].order, boosts[id] ?? 0)
+            items[i].newEps = savedNewEps(id)   // last count, there from the first moment (AJ Dec 29: "+9 comes a second or two later")
         }
         return shown(items).sorted { $0.order > $1.order }
     }
@@ -308,7 +356,9 @@ extension Session {
     private func shown(_ items: [CWItem]) -> [CWItem] {
         let boosts = epBoosts(), stamps = pstate()["addedTs"] as? [String: Any]
         return items.filter { it in
-            it.meta.type != "series" || !isWatched(it.id) || StateMerge.stamp(stamps?["wt:" + it.id]) == 0
+            let kept = StateMerge.stamp(stamps?["kp:" + it.id])
+            if kept > 0 && kept >= StateMerge.stamp(stamps?["wt:" + it.id]) { return true }
+            return it.meta.type != "series" || !isWatched(it.id) || StateMerge.stamp(stamps?["wt:" + it.id]) == 0
                 || (boosts[it.id] ?? 0) > 0 || replaying(it.id, key: it.resumeKey, mark: it.id)
         }
     }
@@ -326,6 +376,7 @@ extension Session {
             // in-flight / failed fetch → the persisted boost holds the order steady
             guard !vids.isEmpty else {
                 items[i].order = max(items[i].order, boosts[id] ?? 0)
+                items[i].newEps = savedNewEps(id)
                 continue
             }
             let info = newEpisodes(for: items[i].meta, videos: vids)
@@ -333,6 +384,7 @@ extension Session {
             items[i].latestKey = info.latestKey
             items[i].order = max(items[i].order, info.latestAir)
             if newEpsBadgeVisible(id, info) { items[i].newEps = info.count }
+            saveNewEps(id, info)
             setEpBoost(id, info.latestAir)
         }
         return shown(items).sorted { $0.order > $1.order }

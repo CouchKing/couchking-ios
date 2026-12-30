@@ -14,6 +14,7 @@ struct MacHome: View {
     @State private var loadGen = 0
     @State private var resume: CWItem?
     @State private var resuming = false
+    @State private var asPage = false      // "Continue Watching opens: Title page"
     @State private var creator: CreatorLive?
     // same as iPhone: the live banner comes and goes while Home is open
     private let creatorTick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -29,15 +30,15 @@ struct MacHome: View {
                     DeskRowLabel(text: "Continue Watching")
                     DeskStrip {
                         ForEach(cw) { item in
-                            NavigationLink(value: item.meta) {
+                            Button {
+                                session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
+                                resume = item; asPage = session.pref("cwTitlePage", false); resuming = true
+                            } label: {
                                 DeskPoster(meta: item.meta, progress: item.progress, newEps: item.newEps,
                                            episodeChip: chip(item.resumeKey), continueTile: true,
                                            onRemove: { session.clearProgress(item.meta) })
                             }
                             .buttonStyle(.plain)
-                            .simultaneousGesture(TapGesture().onEnded {
-                                session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                            })
                         }
                     }
                 }
@@ -72,7 +73,7 @@ struct MacHome: View {
         // hero Resume (resumeTitle): series → the current episode's page, auto-playing the top
         // stream; movies → details, auto-playing the top stream
         .navigationDestination(isPresented: $resuming) {
-            if let item = resume { MacResume(item: item) }
+            if let item = resume { if asPage { MacDetail(meta: item.meta, land: true) } else { MacResume(item: item) } }
         }
     }
 
@@ -109,7 +110,7 @@ struct MacHome: View {
                         if session.canStream {
                             Button(h.cw != nil ? "▶ Resume" : "▶ Watch") {
                                 resume = h.cw ?? CWItem(meta: h.meta, progress: 0, resumeKey: h.meta.id)
-                                resuming = true
+                                asPage = false; resuming = true
                             }
                             .buttonStyle(DeskButton(kind: .primary))
                         }

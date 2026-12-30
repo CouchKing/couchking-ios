@@ -353,6 +353,14 @@ final class GuideCanvasUIView: UIView {
         }
         setNeedsDisplay()
     }
+    /// One screen of time earlier (-1) or later (1).
+    func slide(_ dir: Int) {
+        let half = 30 * pxPerMin, lane = max(120, bounds.width - chColW)
+        shiftPx = min(max(0, shiftPx + CGFloat(dir) * max(half, floor(lane * 0.8 / half) * half)), maxShift)
+        setNeedsDisplay()
+    }
+    /// Back to what is on now.
+    func goNow() { shiftPx = 0; travelMs = -1; setNeedsDisplay() }
     /// Section titles in grid order (the Jump To list).
     var headers: [String] { rows.compactMap { $0.header } }
 
@@ -525,6 +533,14 @@ final class GuideCanvasUIView: UIView {
     #if os(macOS)
     override var isFlipped: Bool { true }            // top-left origin, same as the phone canvas
     override var acceptsFirstResponder: Bool { true }
+    /// The arrow keys work as soon as the guide is there, without a click first (never out of a text box).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let w = self.window, !(w.firstResponder is NSText) else { return }
+            w.makeFirstResponder(self)
+        }
+    }
     private var hoverArea: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1234,10 +1250,9 @@ struct GuideV3Panel: View {
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel) -> Void
     // Dec 26: the guide carries every section (Upcoming, Local, 24/7 …) and a Jump To list —
-    // a menu on iPhone, a side list on iPad. `onSearch` opens the page's search field.
+    // a menu on iPhone, a side list on iPad (no Search in it: the page's search box is at the top).
     var full = false
     var extras: [LiveChannel] = []
-    var onSearch: (() -> Void)? = nil
     @Environment(\.ckGuideHeight) private var pageH
     @State private var proxy = GuideCanvasProxy()
     @State private var headers: [String] = []
@@ -1259,7 +1274,7 @@ struct GuideV3Panel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            dayTabs
+            if full && !wide { topBar }
             if !recent.isEmpty && day == 0 { recentStrip }
             if guide.channels.isEmpty {
                 Text("No guide right now — pull to refresh.").foregroundStyle(.secondary).padding(24)
@@ -1272,6 +1287,7 @@ struct GuideV3Panel: View {
                                     onTune: onTune, onFav: { ch in if ch.real.isEmpty { onFav(ch) } },
                                     full: full, extras: extras,
                                     onHeaders: { headers = $0 })
+                        .overlay(alignment: .topTrailing) { if Platform.isMac { timeButtons } }
                 }
                 // the canvas owns vertical scrolling inside this slot; day tabs + detail
                 // card + banner chrome above eat the rest of the page
@@ -1281,39 +1297,47 @@ struct GuideV3Panel: View {
         .padding(.horizontal, Platform.gutter)
     }
 
-    private var dayTabs: some View {
+    /// iPhone: Jump To as a menu (there is no room for the side list). No day buttons any more: the guide runs three
+    /// days straight through, like the TV app; "Now" brings you back.
+    private var topBar: some View {
         HStack(spacing: 8) {
-            ForEach(0..<4, id: \.self) { d in
-                Button(LiveTV.dayLabel(d, now: now)) { day = d }
-                    .font(.caption).padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(day == d ? Theme.panel : .clear, in: Capsule())
-                    .overlay(Capsule().stroke(day == d ? Theme.accent : Theme.card, lineWidth: 1))
-                    .foregroundStyle(.primary)
-            }
-            if full && !wide {
-                Spacer(minLength: 0)
-                Menu {
-                    Button("🔎 Search") { onSearch?() }
-                    ForEach(headers, id: \.self) { h in
-                        Button(jumpLabel(h)) { proxy.view?.jump(toHeader: h) }
-                    }
-                } label: {
-                    Text("Jump to ▾").font(.caption.bold())
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Theme.card, in: Capsule())
-                        .foregroundStyle(.primary)
+            Menu {
+                ForEach(headers, id: \.self) { h in
+                    Button(jumpLabel(h)) { proxy.view?.jump(toHeader: h) }
                 }
+            } label: { barPill("Jump to ▾") }
+            Spacer(minLength: 0)
+            Button { proxy.view?.goNow() } label: { barPill("Now") }
+        }
+    }
+    private func barPill(_ t: String) -> some View {
+        Text(t).font(.caption.bold())
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Theme.card, in: Capsule())
+            .foregroundStyle(.primary)
+    }
+    /// Earlier / now / later with a plain mouse, on the time strip's right end (Mac; same buttons as the website).
+    private var timeButtons: some View {
+        HStack(spacing: 4) {
+            ForEach([("‹", -1), ("Now", 0), ("›", 1)], id: \.0) { t, d in
+                Button { if d == 0 { proxy.view?.goNow() } else { proxy.view?.slide(d) } } label: {
+                    Text(t).font(.system(size: d == 0 ? 11 : 15, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 9).frame(height: 22)
+                        .background(Color(red: 0.11, green: 0.125, blue: 0.17), in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
+        .padding(.top, 3).padding(.trailing, 4)
     }
 
     /// iPad: the Jump To list down the left of the grid (TV / web layout).
     private var jumpSide: some View {
-        ScrollView(showsIndicators: false) {
+        CKMoreList {
             VStack(alignment: .leading, spacing: 2) {
                 Text("JUMP TO").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                Button { onSearch?() } label: { jumpRow("🔎 Search", red: false) }
                 ForEach(headers, id: \.self) { h in
                     Button { proxy.view?.jump(toHeader: h) } label: { jumpRow(jumpLabel(h), red: h.hasPrefix("🔴")) }
                 }
@@ -1365,5 +1389,43 @@ struct PunchedScrim: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {}   // swallow taps so the player's show/hide-controls catcher can't fire
+    }
+}
+
+/// A list that goes on past the edge says so: it fades out there with a small arrow, and the arrow is gone at the end
+/// (AJ Dec 29: "will people know there are more options under Entertainment").
+struct CKMoreList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var below = false
+    @State private var above = false
+    private struct Ends: PreferenceKey {
+        static var defaultValue: [CGFloat] { [] }
+        static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) { value += nextValue() }
+    }
+    var body: some View {
+        GeometryReader { box in
+            ScrollView(.vertical, showsIndicators: false) {
+                content().background(GeometryReader { g in
+                    let f = g.frame(in: .named("ckmore"))
+                    Color.clear.preference(key: Ends.self, value: [f.minY, f.maxY])
+                })
+            }
+            .coordinateSpace(name: "ckmore")
+            .onPreferenceChange(Ends.self) { e in
+                guard e.count >= 2 else { return }
+                let b = e[1] > box.size.height + 8, a = e[0] < -8
+                if b != below { below = b }
+                if a != above { above = a }
+            }
+            .mask(LinearGradient(stops: [.init(color: .black.opacity(above ? 0.15 : 1), location: 0), .init(color: .black, location: 0.08),
+                                         .init(color: .black, location: 0.92), .init(color: .black.opacity(below ? 0.15 : 1), location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .top) { if above { arrow("chevron.compact.up") } }
+            .overlay(alignment: .bottom) { if below { arrow("chevron.compact.down") } }
+        }
+    }
+    private func arrow(_ n: String) -> some View {
+        Image(systemName: n).font(.system(size: Platform.isTV ? 34 : 22, weight: .bold))
+            .foregroundStyle(.white).shadow(color: .black, radius: 4).allowsHitTesting(false)
     }
 }

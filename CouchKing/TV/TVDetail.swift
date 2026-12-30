@@ -285,13 +285,14 @@ struct TVEpisodeStrip: View {
     @Binding var focused: Episode?
     @Namespace private var ns
     @State private var jump: String?
+    @State private var leftAt: String?      // the episode they were on when an episode page covered this one
+    @Environment(\.resetFocus) private var resetFocus
     @State private var opened: String?      // where the strip opened: marking a season must not move it
 
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).sorted() }
     private var startId: String {
         if let opened { return opened }
-        if let last = (session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String,
-           episodes.contains(where: { $0.id == last }) { return last }
+        if let ep = session.currentEpisode(meta.id, episodes) { return ep.id }
         return episodes.first { !session.isWatched($0.id) && !$0.unaired }?.id ?? episodes.first?.id ?? ""
     }
 
@@ -347,7 +348,16 @@ struct TVEpisodeStrip: View {
                 }
                 .focusScope(ns)
                 .onChange(of: jump) { id in if let id { withAnimation { proxy.scrollTo(id, anchor: .leading) }; jump = nil } }
-                .onAppear { if opened == nil { opened = startId }; proxy.scrollTo(startId, anchor: .leading) }
+                .onAppear {
+                    let now = session.currentEpisode(meta.id, episodes)?.id
+                    if opened == nil { opened = startId; proxy.scrollTo(startId, anchor: .leading) }
+                    else if let now, now != leftAt {   // watched on meanwhile: the cursor goes to the one they're on now
+                        opened = now; focused = episodes.first { $0.id == now }
+                        proxy.scrollTo(now, anchor: .leading)
+                        Task { @MainActor in try? await Task.sleep(for: .milliseconds(120)); resetFocus(in: ns) }
+                    }
+                }
+                .onDisappear { leftAt = session.currentEpisode(meta.id, episodes)?.id }
             }
             .focusSection()
         }
@@ -437,8 +447,11 @@ struct TVEpisodeCard: View {
 struct TVEpisodePage: View {
     @EnvironmentObject var session: Session
     let meta: Meta
-    let ep: Episode
     let episodes: [Episode]
+    @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
+    init(meta: Meta, ep: Episode, episodes: [Episode]) {
+        self.meta = meta; self.episodes = episodes; _ep = State(initialValue: ep)
+    }
     var body: some View {
         ZStack(alignment: .topLeading) {
             TVPageShell(backdrop: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster)
@@ -455,7 +468,10 @@ struct TVEpisodePage: View {
                     Text("Resume from \(pct)%").font(.system(size: TV.sp(12.5))).foregroundStyle(TV.accent)
                 }
                 if session.canStream {
-                    StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes)
+                    StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, onLeft: { s, e in
+                        if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
+                    })
+                        .id(ep.id)
                         .padding(.top, TV.dp(16))
                 }
             }
@@ -466,7 +482,7 @@ struct TVEpisodePage: View {
     private var resumePct: Int? {
         guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return nil }
         let p = s.split(separator: "|")
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, pos > 60_000 else { return nil }
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, pos > 60_000, pos < dur * 0.95 else { return nil }
         return Int(pos / dur * 100)
     }
 }

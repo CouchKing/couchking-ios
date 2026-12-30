@@ -60,12 +60,10 @@ extension LiveTVView {
         .frame(maxWidth: .infinity, minHeight: 1080 - TV.dp(80))
     }
 
-    // MARK: top row — "Live TV" · On Now · Guide · (day) · region
+    // MARK: top row — On Now · Guide
 
     private var tvTopRow: some View {
         HStack(spacing: TV.dp(8)) {
-            Text("Live TV").font(.system(size: TV.sp(22), weight: .bold)).foregroundStyle(.white)
-                .padding(.trailing, TV.dp(10))
             ForEach(chips, id: \.self) { c in
                 let on = c == chip && !tvSearchOn
                 Button { tvSearchOn = false; q = ""; setChip(c) } label: {
@@ -78,33 +76,10 @@ extension LiveTVView {
                 .prefersDefaultFocus(c == "Guide", in: liveNS)   // open with the cursor on GUIDE
             }
             Spacer()
-            if chip == "Guide" && !tvSearchOn {
-                Menu {
-                    ForEach(0..<4, id: \.self) { d in
-                        Button((d == day ? "✓ " : "   ") + tvDayLabel(d)) { day = d }
-                    }
-                } label: { tvPill(tvDayLabel(day) + " ▾") }
-                .buttonStyle(TVRingButton(radius: TV.dp(18)))
-            }
-            Menu {
-                ForEach(regionOptions) { r in
-                    Button((r.code == region ? "✓ " : "   ") + r.chip) { setRegion(r.code) }
-                }
-            } label: { tvPill((regionOptions.first { $0.code == region }?.chip ?? "🌎 USA") + " ▾") }
-            .buttonStyle(TVRingButton(radius: TV.dp(18)))
         }
         .padding(.vertical, TV.dp(6)).padding(.horizontal, TV.dp(4))
         .disabled(tvGridLock)
         .focusSection()
-    }
-
-    private func tvPill(_ t: String) -> some View {
-        Text(t).font(.system(size: TV.sp(12.5))).foregroundStyle(.white)
-            .padding(.horizontal, TV.dp(12)).padding(.vertical, TV.dp(6))
-            .background(TV.card2, in: RoundedRectangle(cornerRadius: TV.dp(18)))
-    }
-    private func tvDayLabel(_ d: Int) -> String {
-        d < 2 ? LiveTV.dayLabel(d, now: now) : LiveTV.day(now + d * 86_400_000, "EEEE")
     }
 
     // MARK: Guide — Jump To list + the drawn guide
@@ -173,7 +148,7 @@ extension LiveTVView {
     /// Jump To (Android TV / iPad layout): 🔎 Search first, then every section in grid order.
     /// Picking a section moves the grid there and puts the remote in it.
     private var tvJump: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        CKMoreList {
             VStack(alignment: .leading, spacing: TV.dp(2)) {
                 Text("JUMP TO").font(.system(size: TV.sp(10), weight: .semibold)).foregroundStyle(TV.dim)
                     .padding(.horizontal, TV.dp(10)).padding(.vertical, TV.dp(4))

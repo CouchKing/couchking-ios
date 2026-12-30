@@ -37,13 +37,15 @@ struct Episode: Identifiable, Hashable {
 struct EpisodesView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
+    let land: Bool                   // opened from Continue Watching ("Title page"): scroll to their episode
+    let scrollTo: (String) -> Void
     private let all: [Episode]       // parsed once per list, not on every use
     @State private var season = 1
     @State private var pick: Episode?
     @State private var detail: Episode?
     @State private var landed = false
-    init(meta: Meta, videos: [[String: Any]]) {
-        self.meta = meta
+    init(meta: Meta, videos: [[String: Any]], land: Bool = false, scrollTo: @escaping (String) -> Void = { _ in }) {
+        self.meta = meta; self.land = land; self.scrollTo = scrollTo
         all = videos.compactMap(Episode.init)
     }
 
@@ -51,6 +53,11 @@ struct EpisodesView: View {
     /// as episodes exist. Manual season taps set `landed` so this never yanks them back.
     private func landOnCurrentSeason() {
         guard !landed, !all.isEmpty else { return }
+        if let ep = session.currentEpisode(meta.id, all), seasons.contains(ep.season) {
+            season = ep.season; landed = true
+            if land { reveal(ep.id) }
+            return
+        }
         // parse the season straight out of the cwlast pointer ("tt…:S:E") — id-string
         // equality broke whenever the pointer and the episode list disagreed on the id
         // prefix, which is why Details kept opening on Season 1 (AJ ×3)
@@ -67,6 +74,14 @@ struct EpisodesView: View {
                 body: ["email": session.email, "token": session.token, "text": text]) }
         }
     }
+
+    /// Twice: the page is still laying itself out the first time.
+    private func reveal(_ id: String) {
+        Task { @MainActor in
+            for ms in [80, 450] { try? await Task.sleep(for: .milliseconds(ms)); scrollTo(id) }
+        }
+    }
+    private var target: Episode? { session.currentEpisode(meta.id, all) }
 
     private var episodes: [Episode] {
         all.filter { $0.season == season }.sorted { $0.episode < $1.episode }
@@ -99,8 +114,9 @@ struct EpisodesView: View {
                     .onChange(of: season) { s in row.scrollTo(s, anchor: .center) }
                 }
             }
+            let now = target?.id
             ForEach(episodes) { ep in
-                EpisodeRow(meta: meta, ep: ep, current: ep.id == currentId,
+                EpisodeRow(meta: meta, ep: ep, current: ep.id == now,
                            onPlay: { pick = ep }, onDetail: { detail = ep })
             }
             if episodes.isEmpty { Text("No episodes listed yet.").font(.footnote).foregroundStyle(.secondary) }
@@ -108,9 +124,13 @@ struct EpisodesView: View {
         // land on the current episode's season the moment episodes are available — onAppear
         // alone fired before the async list loaded, so it always fell back to Season 1 (AJ:
         // "details brings me to season 1, not the episode I'm on"). Re-run when the list fills.
-        .onAppear { landOnCurrentSeason() }
-        .onChange(of: all.count) { _ in landOnCurrentSeason() }
-        .onChange(of: currentId) { _ in landed = false; landOnCurrentSeason() }
+        .task(id: "\(all.count)|\(currentId)") { if !currentId.isEmpty { landed = false }; landOnCurrentSeason() }
+        // finished it, or went on to the next ones, while its page was open: closing that lands on the episode
+        // they're on now. Marks made by hand in the list never move it.
+        .onChange(of: target?.id) { id in
+            guard let id, detail != nil || pick != nil, let ep = all.first(where: { $0.id == id }) else { return }
+            season = ep.season; reveal(id)
+        }
         .sheet(item: $pick) { ep in
             StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all)
                 .ckDetents()
@@ -421,6 +441,7 @@ struct StreamList: View {
     @State private var notice = ""
     @State private var gate = ""
     @State private var gateTitle = "CouchKing"
+    @State private var blocked = false        // too many devices: say that, not "no streams"
     @State private var play: PlayRequest?
     @State private var wantPlay = false       // Play tapped before the streams arrived
     #if os(tvOS)
@@ -453,7 +474,8 @@ struct StreamList: View {
             }
             else if streams.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("No streams right now.").font(.subheadline)
+                    Text(blocked ? "Too many devices are streaming on this account. Stop one, then try again." : "No streams right now.")
+                        .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     Button("Try again") { Task { await load() } }.font(.footnote)
                 }
             }
@@ -610,7 +632,7 @@ struct StreamList: View {
 
     private func load() async {
         guard session.canStream, !session.isExpired, let base = session.addonBase() else { loading = false; return }
-        loading = true; gate = ""
+        loading = true; gate = ""; blocked = false
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let sid = streamId
         // Live TV channels come through as type "tv" with a cklive:<id> — /stream/tv/<id>.json
@@ -638,7 +660,7 @@ struct StreamList: View {
                 // VOD device limit (AJ Oct 16 "a banner that pops up, no streams"): another IP
                 // holds the account's streaming slot — centered pop-up, Live TV treatment.
                 if let s = body["streams"] as? [[String: Any]], s.first?["ckBlocked"] as? Bool == true {
-                    gateTitle = "Too many devices"
+                    gateTitle = "Too many devices"; blocked = true
                     gate = (s.first?["title"] as? String)
                         ?? "Too many devices are streaming on this account.\nStop one, then press play again."
                     loading = false; warming = false; return
@@ -693,7 +715,15 @@ struct ResumeSheet: View {
     @State private var ep: Episode?
     var body: some View {
         Group {
-            if item.meta.type != "series" {
+            if session.pref("cwTitlePage", false) {   // "Continue Watching opens: Title page" (this profile)
+                NavigationStack {
+                    #if os(tvOS)
+                    TVDetail(meta: item.meta).navigationDestination(for: Meta.self) { TVDetail(meta: $0) }
+                    #else
+                    DetailView(meta: item.meta, land: true).navigationDestination(for: Meta.self) { DetailView(meta: $0) }
+                    #endif
+                }
+            } else if item.meta.type != "series" {
                 StreamSheet(meta: item.meta, autoplay: true)
             } else if !ready {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)

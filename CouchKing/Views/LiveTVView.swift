@@ -9,7 +9,7 @@ import SwiftUI
 struct LiveTVView: View {
     @EnvironmentObject var session: Session
     @Environment(\.scenePhase) private var scenePhase
-    @State var region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
+    @State var region = ""   // USA. The country menu is gone; a country picked back then is forgotten below
     @State var chip = LiveTVView.startChip
     @State var day = 0
     @State var guide = LiveGuide()
@@ -93,7 +93,7 @@ struct LiveTVView: View {
                     await runSearch()
                 }
             }
-            .onAppear { startGamesLoop() }
+            .onAppear { UserDefaults.standard.removeObject(forKey: "liveRegion"); startGamesLoop() }
             .onDisappear { gamesTask?.cancel(); gamesTask = nil }
     }
 
@@ -135,8 +135,7 @@ struct LiveTVView: View {
                                 GuideV3Panel(guide: shownGuide, day: $day, now: now,
                                              onTune: { tuneChannel($0) },
                                              onFav: { toggleFav($0) },
-                                             full: true, extras: region.isEmpty ? extras : [],
-                                             onSearch: { searchOpen = true })
+                                             full: true, extras: region.isEmpty ? extras : [])
                             } else {
                                 GuideGrid(guide: shownGuide, day: $day, now: now,
                                           onTune: { tuneChannel($0) },
@@ -157,22 +156,9 @@ struct LiveTVView: View {
             }
             }
             .background(Theme.bg)
-            .navigationTitle("Live TV")
-            .toolbar {
-                // ⊞ MULTIVIEW (Nov 28, Android parity): up to 4 channels at once
-                ToolbarItem(placement: .ckTrailing) {
-                    Menu {
-                        ForEach(regionOptions) { r in
-                            Button(r.code == region ? "✓ " + r.chip : r.chip) { setRegion(r.code) }
-                        }
-                    } label: {
-                        Text((regionOptions.first { $0.code == region }?.chip ?? "🌎 USA") + " ▾").font(.caption)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(Theme.card, in: Capsule())
-                    }
-                }
-            }
-            .searchable(text: $q, isPresented: $searchOpen, prompt: "Channels & shows airing soon")
+            .navigationTitle("")   // no "Live TV" headline and no country menu (AJ Dec 29): the search box leads the page
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $q, isPresented: $searchOpen, placement: .navigationBarDrawer(displayMode: .always), prompt: "Channels & shows airing soon")
             .onSubmit(of: .search) { searchTask?.cancel(); Task { await runSearch() } }
             .fullScreenCover(isPresented: $showMultiview) { MultiviewView() }
         }
@@ -405,13 +391,6 @@ struct LiveTVView: View {
     }
 
     // MARK: actions
-
-    func setRegion(_ code: String) {
-        region = code
-        UserDefaults.standard.set(code, forKey: "liveRegion")
-        setChip("Guide")
-        Task { await build(force: true) }
-    }
 
     func setChip(_ c: String) {
         chip = c
