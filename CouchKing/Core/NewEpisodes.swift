@@ -290,6 +290,22 @@ extension Session {
         if eyeOn(id) != was { objectWillChange.send() }   // its posters follow
     }
 
+    // The "+N" itself, kept between starts as [count, newest aired episode]; opening the show on any device
+    // (newEpsSeen reaches that episode) makes the saved one worthless. Same rule on Android and web.
+    private var epCountKey: String { "epcount." + currentProfile }
+    private func savedNewEps(_ id: String) -> Int {
+        guard let v = (UserDefaults.standard.dictionary(forKey: epCountKey) as? [String: [Int]])?[id], v.count == 2,
+              v[1] > StateMerge.stamp((pstate()["newEpsSeen"] as? [String: Any])?[id]) else { return 0 }
+        return v[0]
+    }
+    private func saveNewEps(_ id: String, _ info: NewEpsInfo) {
+        var m = (UserDefaults.standard.dictionary(forKey: epCountKey) as? [String: [Int]]) ?? [:]
+        let want: [Int]? = info.count > 0 ? [info.count, info.latestKey] : nil
+        if m[id] == want { return }
+        m[id] = want
+        UserDefaults.standard.set(m, forKey: epCountKey)
+    }
+
     /// The CW row in its FINAL order, synchronously (Android 2.0.256 first-paint fix): the
     /// persisted boosts answer before any episode list has loaded. The async pass below only
     /// adds the +N badges (and any boost the persisted map missed).
@@ -297,7 +313,9 @@ extension Session {
         var items = continueWatching()
         let boosts = epBoosts()
         for i in items.indices where items[i].meta.type == "series" {
-            items[i].order = max(items[i].order, boosts[items[i].meta.id] ?? 0)
+            let id = items[i].meta.id
+            items[i].order = max(items[i].order, boosts[id] ?? 0)
+            items[i].newEps = savedNewEps(id)   // last count, there from the first moment (AJ Dec 29: "+9 comes a second or two later")
         }
         return shown(items).sorted { $0.order > $1.order }
     }
@@ -328,6 +346,7 @@ extension Session {
             // in-flight / failed fetch → the persisted boost holds the order steady
             guard !vids.isEmpty else {
                 items[i].order = max(items[i].order, boosts[id] ?? 0)
+                items[i].newEps = savedNewEps(id)
                 continue
             }
             let info = newEpisodes(for: items[i].meta, videos: vids)
@@ -335,6 +354,7 @@ extension Session {
             items[i].latestKey = info.latestKey
             items[i].order = max(items[i].order, info.latestAir)
             if newEpsBadgeVisible(id, info) { items[i].newEps = info.count }
+            saveNewEps(id, info)
             setEpBoost(id, info.latestAir)
         }
         return shown(items).sorted { $0.order > $1.order }
