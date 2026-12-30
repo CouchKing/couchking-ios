@@ -1,0 +1,21 @@
+press menu
+wait 2
+shot b1
+press menu
+wait 2
+shot b2
+press menu
+wait 2
+shot b3
+press menu
+wait 2
+shot b4
+press down 1
+wait 1
+press up 8
+wait .5
+shot ctl-top
+press select
+wait 4
+shot left-live
+tree
