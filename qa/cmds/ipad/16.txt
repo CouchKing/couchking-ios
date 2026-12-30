@@ -1,0 +1,18 @@
+launch
+wait 5
+tap "watcher"
+wait 3
+tap "Search"
+wait 2
+tap "~Movies, shows"
+wait 1
+type "the office"
+wait 4
+tap "The Office" 0
+wait 5
+shot title
+tree
+swipe up
+wait 1.5
+shot title2
+tree
