@@ -24,6 +24,8 @@ struct Meta: Identifiable, Hashable {
     var releaseInfo: String? = nil
     var imdbRating: String? = nil
     var runtime: String? = nil
+    var tag: String? = nil          // "Ghosts (2021)" when a search has two of that name; shown, never saved
+    var shownName: String { tag ?? name }
     init?(_ o: [String: Any], type fallback: String) {
         guard let id = o["id"] as? String else { return nil }
         self.id = id

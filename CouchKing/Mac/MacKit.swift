@@ -211,9 +211,9 @@ struct DeskPoster: View {
             }
             .frame(width: Desk.posterW, height: Desk.posterH)
             if session.pref("showTitles", true) {
-                Text(meta.name).font(.system(size: 12.8, weight: .semibold))
+                Text(meta.shownName).font(.system(size: 12.8, weight: .semibold))
                     .foregroundStyle(Desk.text2).lineLimit(1).truncationMode(.tail)
-                    .frame(width: Desk.posterW).help(meta.name)
+                    .frame(width: Desk.posterW).help(meta.shownName)
             }
         }
         .scaleEffect(hover ? 1.055 : 1)

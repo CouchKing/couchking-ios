@@ -505,7 +505,7 @@ struct PosterCard: View {
                 .padding(6)
             }
             if session.pref("showTitles", true) {
-                Text(meta.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(meta.shownName).font(.system(size: 12, weight: .medium)).lineLimit(1)
                     .frame(width: width + 8)
                     .foregroundStyle(.primary)
                     .padding(.top, 2)

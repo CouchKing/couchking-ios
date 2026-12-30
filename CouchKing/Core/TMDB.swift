@@ -261,7 +261,13 @@ enum TMDB {
     }
     /// Exact name first, then names that start with what was typed; otherwise the search's own order.
     static func bestFirst(_ q: String, _ list: [Meta]) -> [Meta] {
-        list.enumerated().map { (rank($0.element, q), $0.offset, $0.element) }
+        // same name twice (US and UK Ghosts): each says its year
+        let count = Dictionary(grouping: list) { key($0.name) }.mapValues(\.count)
+        return list.enumerated().map { (i, m) -> (Int, Int, Meta) in
+                var m = m
+                if (count[key(m.name)] ?? 0) > 1, let y = m.releaseInfo?.prefix(4), y.count == 4 { m.tag = "\(m.name) (\(y))" }
+                return (rank(m, q), i, m)
+            }
             .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
     }
     private static func rank(_ m: Meta?, _ q: String) -> Int {
