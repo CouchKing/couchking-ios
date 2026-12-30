@@ -1,1 +1,22 @@
-end
+relaunch
+wait 5
+tap "watcher"
+wait 5
+tap "The Office"
+wait 6
+hold "~S3 E7"
+wait 1.5
+shot holdmenu
+tap "Show streams"
+wait 5
+shot showstreams
+relaunch
+wait 5
+tap "watcher"
+wait 5
+tap "The Office"
+wait 6
+tap "~S3 E7"
+wait 14
+shot clicked
+tree
