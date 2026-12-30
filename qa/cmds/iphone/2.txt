@@ -1,0 +1,6 @@
+tap "OK"
+wait 1
+rotate portrait
+wait 3
+shot after-ok
+tree
