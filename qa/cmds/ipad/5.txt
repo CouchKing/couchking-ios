@@ -1,0 +1,13 @@
+tap "Cancel"
+wait 1.5
+shot after-cancel
+tap "watcher"
+wait 6
+shot home
+wait 5
+shot home-11
+tree
+rotate left
+wait 3
+shot home-land
+tree
