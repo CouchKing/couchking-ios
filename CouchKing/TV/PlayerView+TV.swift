@@ -26,7 +26,7 @@ extension PlayerView {
                 }
                 .buttonStyle(TVRingButton(radius: TV.dp(36)))
                 .focused($pfocus, equals: .play)
-                .opacity(placeholder ? 0 : 1)   // never on top of the getting-ready words
+                .opacity(placeholder || !firstFrame ? 0 : 1)   // never on top of the getting-ready words or the show's logo
             }
             if !currentCue.isEmpty {
                 VStack { Spacer()

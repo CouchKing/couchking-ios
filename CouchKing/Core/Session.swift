@@ -514,6 +514,7 @@ final class Session: ObservableObject {
         ratings[id] = ["v": cur == v ? 0 : v, "ts": Int(Date().timeIntervalSince1970 * 1000)]
         ps["ratings"] = ratings
         setPstate(ps)
+        MoreLike.forget()   // "Because you watched" follows a thumb at once
     }
 
     /// One tiny POST per beat/sit-down (Android Ck.reportServer): powers For You's
@@ -811,7 +812,11 @@ extension Session {
     // Per-person prefs live in the profile state (2.0.93 semantics) — these helpers keep
     // a local mirror for instant UI and push the profile copy for cross-device sync.
     func pref<T>(_ key: String, _ def: T) -> T {
-        ((pstate()["prefs"] as? [String: Any])?[key] as? T) ?? def
+        let raw = (pstate()["prefs"] as? [String: Any])?[key]
+        if let v = raw as? T { return v }
+        // a size saved a moment ago is a Double, and asking for it as a CGFloat found nothing until the
+        // app re-read it from disk: "Huge" did nothing until the player was reopened (Dec 29)
+        return (raw as? NSNumber) as? T ?? def
     }
     func setPref(_ key: String, _ value: Any) {
         var ps = pstate()
