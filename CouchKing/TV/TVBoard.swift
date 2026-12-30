@@ -218,7 +218,7 @@ struct TVPoster: View {
             }
             .frame(width: Self.w, height: Self.h)
             if session.pref("showTitles", true) {
-                Text(meta.name).font(.system(size: TV.sp(12), weight: .medium)).foregroundStyle(.white)
+                Text(meta.shownName).font(.system(size: TV.sp(12), weight: .medium)).foregroundStyle(.white)
                     .lineLimit(1).frame(width: Self.w + TV.dp(8))
                     .padding(.top, TV.dp(2)).padding(.bottom, TV.dp(4))
             }
