@@ -1,0 +1,4 @@
+xy 196 1134
+wait 1.5
+shot cc
+tree
