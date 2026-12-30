@@ -1,14 +1,1 @@
-tap "Pause"
-wait 2
-shot paused-before
-tap "Change Text Size"
-wait 1
-tap "~Size, "
-wait 1
-shot sizes
-tap "Normal"
-wait 1
-xy 0.05 0.5
-wait 2
-shot paused-after
-tree
+end

@@ -1,4 +1,9 @@
-xy 196 1134
-wait 1.5
-shot cc
+relaunch
+wait 6
+shot after-relaunch
+tap "watcher"
+wait 5
+tap "Shrek"
+wait 6
+shot cwtap-shrek
 tree

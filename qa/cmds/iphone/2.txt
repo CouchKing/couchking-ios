@@ -1,0 +1,9 @@
+relaunch
+wait 6
+shot after-relaunch
+tap "watcher"
+wait 5
+tap "Shrek"
+wait 6
+shot cwtap-shrek
+tree

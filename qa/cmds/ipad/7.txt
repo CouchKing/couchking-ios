@@ -1,6 +1,1 @@
-tap "Change Text Size"
-wait 1.5
-xy 620 407
-wait 1.5
-shot sizes
-tree
+end

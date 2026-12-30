@@ -1,6 +1,8 @@
-xy 196 1134
-wait .3
-xy 196 1134
+relaunch
+wait 5
+tap "watcher"
+wait 5
+tap "Search"
 wait 2
-shot cc
+shot search
 tree
