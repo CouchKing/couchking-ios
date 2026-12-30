@@ -1,0 +1,7 @@
+xy 0.41 0.585
+wait 2
+shot a
+hold "watcher"
+wait 1.5
+shot hold-menu
+tree
