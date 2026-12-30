@@ -217,12 +217,42 @@ extension Session {
             // no episode list came back: play the one they were on
             return list.isEmpty ? Episode(["id": item.resumeKey, "season": s, "episode": e]) : nil
         }
+        return goOn(item.meta.id, list, i)
+    }
+    private func goOn(_ id: String, _ list: [Episode], _ i: Int) -> Episode? {
         let ep = list[i]
         if ep.unaired { return nil }
-        if !isWatched(ep.id) || replaying(item.meta.id, key: ep.id, mark: ep.id) { return ep }
+        if !isWatched(ep.id) || replaying(id, key: ep.id, mark: ep.id) { return ep }
         let after = list[(i + 1)...]
         if after.contains(where: { isWatched($0.id) }) { return ep }   // they went back to this one
         return after.first { !$0.unaired }
+    }
+
+    /// Where a show's page opens: the episode they're on, or the next one out when that one is finished. Nothing new =
+    /// the last one they were on. No pointer (seen elsewhere, cleared) = after the last one with a mark. nil = not started.
+    func currentEpisode(_ id: String, _ eps: [Episode]) -> Episode? {
+        let list = eps.filter { $0.season > 0 }
+            .sorted { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
+        let key = ((pstate()["cwlast"] as? [String: Any])?[id] as? String) ?? ""
+        let p = key.split(separator: ":")
+        if p.count >= 3, let s = Int(p[p.count - 2]), let e = Int(p[p.count - 1]),
+           let i = list.firstIndex(where: { $0.season == s && $0.episode == e }) { return goOn(id, list, i) ?? list[i] }
+        guard let i = list.lastIndex(where: { isWatched($0.id) }) else { return nil }
+        return list[(i + 1)...].first { !$0.unaired } ?? list[i]
+    }
+    /// What ▶ on a show's page starts, nil when they're all caught up.
+    func playEpisode(_ id: String, _ eps: [Episode]) -> Episode? {
+        guard let ep = currentEpisode(id, eps) else {
+            return eps.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
+                .min { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
+        }
+        return ep.unaired || (isWatched(ep.id) && !replaying(id, key: ep.id, mark: ep.id)) ? nil : ep
+    }
+    /// Left part-way through (the player's own 92% "finished" rule).
+    func partWay(_ key: String) -> Bool {
+        let p = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "").split(separator: "|")
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
+        return pos > 60_000 && pos / dur < 0.92 && !isWatched(key)
     }
 
     func dismissNewEpsBadge(_ id: String, latestKey: Int) {

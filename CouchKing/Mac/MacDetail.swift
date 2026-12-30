@@ -9,6 +9,12 @@ struct MacDetail: View {
     @EnvironmentObject var session: Session
     @Environment(\.openURL) private var openURL
     let meta: Meta
+    var land = false                // from Continue Watching: open at their episode
+    @State private var leftAt: String?     // the episode they were on when an episode page covered this one
+    @State private var away = false
+    @State private var playing: Episode?
+    @State private var showPlaying = false
+    @State private var playTap = 0
     var autoplay = false            // hero Resume on a movie: play the top stream on arrival
     @State private var full: [String: Any] = [:]
     @State private var providers: TMDB.Providers?
@@ -23,6 +29,7 @@ struct MacDetail: View {
     @State private var episodes: [Episode] = []     // parsed once in load(), not per row per repaint
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             ZStack(alignment: .top) {
                 DeskBackdrop(url: SmallArt.bg(rich.background ?? meta.background) ?? meta.poster, height: 380, opacity: 0.35)
@@ -31,7 +38,7 @@ struct MacDetail: View {
                     head.padding(.vertical, 16)
                     if meta.type == "movie" && session.canStream {
                         DeskRowLabel(text: "Streams")
-                        StreamList(meta: meta, autoplay: autoplay)
+                        StreamList(meta: meta, autoplay: autoplay, playTap: playTap)
                     }
                     if meta.type == "series" { episodeList }
                     if !moreLike.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles
@@ -44,7 +51,18 @@ struct MacDetail: View {
         }
         .background(Desk.bg)
         .navigationBarBackButtonHidden(true)
-        .task { await load() }
+        .onDisappear { away = true; leftAt = session.currentEpisode(meta.id, episodes)?.id }
+        .onAppear {
+            guard away else { return }
+            away = false
+            // watched on meanwhile: the list opens at the episode they're on now
+            if let ep = session.currentEpisode(meta.id, episodes), ep.id != leftAt { season = ep.season; reveal(ep.id, proxy) }
+        }
+        .task { await load(); if land, let ep = session.currentEpisode(meta.id, episodes) { reveal(ep.id, proxy) } }
+        }
+        .navigationDestination(isPresented: $showPlaying) {
+            if let ep = playing { MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: true) }
+        }
         .sheet(item: $trailer) { t in TrailerView(ytId: t.id).frame(minWidth: 900, minHeight: 540) }
         .navigationDestination(isPresented: $showPerson) {
             if let p = person { MacPerson(person: p) }
@@ -55,6 +73,10 @@ struct MacDetail: View {
                     .environmentObject(session)
             }
         }
+    }
+
+    private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
+        Task { @MainActor in for ms in [80, 450] { try? await Task.sleep(for: .milliseconds(ms)); proxy.scrollTo(id, anchor: .center) } }
     }
 
     // MARK: head (.d-head)
@@ -78,6 +100,7 @@ struct MacDetail: View {
                     .lineSpacing(8.8).fixedSize(horizontal: false, vertical: true)   // the whole text, not one line and "…"
                     .frame(maxWidth: 660, alignment: .leading)
                 genreChips
+                playButton
                 buttons.padding(.top, 16)
                 castRow.padding(.vertical, 8)
                 if !session.canStream { whereToWatch }
@@ -95,6 +118,19 @@ struct MacDetail: View {
 
     /// `.d-btns` — all ghost: Trailer · + My List · Mark watched · Download (movies) · Like · Not for me ·
     /// Report. They wrap onto a second line in a narrow window instead of being cut off.
+    @ViewBuilder private var playButton: some View {
+        if session.canStream && !full.isEmpty {
+            if meta.type == "series" {
+                if let ep = session.playEpisode(meta.id, episodes) {
+                    Button("▶ \(session.partWay(ep.id) ? "Resume" : "Play") S\(ep.season) E\(ep.episode)") { playing = ep; showPlaying = true }
+                        .buttonStyle(DeskButton(kind: .primary)).padding(.top, 16)
+                }
+            } else {
+                Button(session.partWay(meta.id) ? "▶ Resume" : "▶ Play") { playTap += 1 }
+                    .buttonStyle(DeskButton(kind: .primary)).padding(.top, 16)
+            }
+        }
+    }
     private var buttons: some View {
         FlowRow(spacing: 9.6) {
             if let yt = ytId, !session.kidMode { Button { trailer = TrailerId(id: yt) } label: { Label("Trailer", systemImage: "film") } }
@@ -206,8 +242,10 @@ struct MacDetail: View {
             }
         }
         .padding(.top, 19.2).padding(.bottom, 11.2)
+        let now = session.currentEpisode(meta.id, episodes)?.id
         ForEach(episodes.filter { $0.season == season }.sorted { $0.episode < $1.episode }) { ep in
             MacEpisodeRow(meta: meta, ep: ep, episodes: episodes)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Desk.accent, lineWidth: ep.id == now ? 2 : 0).padding(.bottom, 8))
         }
     }
 
@@ -223,8 +261,7 @@ struct MacDetail: View {
         if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
             MetaCache.shared.put(meta.id, videos: v)
             // open on the season of the resume pointer (cwlast)
-            if let last = (session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String,
-               let s = Int(last.split(separator: ":").dropLast().last ?? "") { season = s }
+            if let ep = session.currentEpisode(meta.id, episodes) { season = ep.season }
             else if let f = episodes.map(\.season).filter({ $0 > 0 }).min() { season = f }
             // opening the show clears its "+N" on every device (iPhone parity)
             let key = episodes.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
@@ -321,9 +358,13 @@ struct MacEpisodeRow: View {
 struct MacEpisodePage: View {
     @EnvironmentObject var session: Session
     let meta: Meta
-    let ep: Episode
     let episodes: [Episode]
-    var autoplay = false
+    let autoplay: Bool
+    @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
+    @State private var moved = false    // …and doesn't start by itself then
+    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false) {
+        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; _ep = State(initialValue: ep)
+    }
 
     private var resumePct: Int? {
         guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return nil }
@@ -359,7 +400,11 @@ struct MacEpisodePage: View {
                             .buttonStyle(DeskButton(kind: .ghost, small: true))
                         if session.canStream {
                             DeskRowLabel(text: "Streams")
-                            StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay)
+                            StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
+                                       onLeft: { s, e in
+                                           if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
+                                       })
+                                .id(ep.id)
                                 .frame(maxWidth: 760)
                         }
                     }

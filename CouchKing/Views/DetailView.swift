@@ -10,6 +10,9 @@ import WebKit
 struct DetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
+    var land = false          // from Continue Watching: open at their episode
+    @State private var playing: Episode?
+    @State private var playMovie = false
     @State private var full: [String: Any] = [:]
     @State private var trailerId: TrailerId?
     @Environment(\.openURL) private var openURL
@@ -27,17 +30,20 @@ struct DetailView: View {
         // the vertical ScrollView CENTER the whole page — everything "scooted" and clipped
         // at both edges the moment content loaded in (AJ Sep 30).
         GeometryReader { geo in
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 backdrop
                 VStack(alignment: .leading, spacing: 14) {
                     header
                     genreChips
+                    playButton
                     actionRow
                     castRow
                     if !session.canStream { whereToWatch }
                     if meta.type == "series" {
-                        EpisodesView(meta: meta, videos: full["videos"] as? [[String: Any]] ?? [])
+                        EpisodesView(meta: meta, videos: full["videos"] as? [[String: Any]] ?? [],
+                                     land: land, scrollTo: { proxy.scrollTo($0, anchor: .center) })
                     }
                     // STREAMS APPEAR AUTOMATICALLY (Stremio behavior) — only with a valid key.
                     if meta.type == "movie", session.canStream {
@@ -57,9 +63,14 @@ struct DetailView: View {
             .frame(width: geo.size.width, alignment: .leading)
         }
         }
+        }
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .task { await load() }
+        .sheet(item: $playing) { ep in
+            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: true).ckDetents()
+        }
+        .sheet(isPresented: $playMovie) { StreamSheet(meta: meta, autoplay: true).ckDetents() }
         .sheet(item: $trailerId) { t in TrailerView(ytId: t.id) }
         .sheet(item: $person) { p in
             NavigationStack {
@@ -178,6 +189,29 @@ struct DetailView: View {
                 }
             }
         }
+    }
+
+    private var episodes: [Episode] { (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init) }
+
+    /// ▶ the way in, with the episode it starts (web and Android have it too).
+    @ViewBuilder private var playButton: some View {
+        if session.canStream && !session.isExpired && !full.isEmpty {
+            if meta.type == "series" {
+                if let ep = session.playEpisode(meta.id, episodes) {
+                    playLabel((session.partWay(ep.id) ? "Resume" : "Play") + " S\(ep.season) E\(ep.episode)") { playing = ep }
+                }
+            } else if meta.type == "movie" {
+                playLabel(session.partWay(meta.id) ? "Resume" : "Play") { playMovie = true }
+            }
+        }
+    }
+    private func playLabel(_ text: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Label(text, systemImage: "play.fill").font(.headline)
+                .padding(.horizontal, 20).padding(.vertical, 11)
+                .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
     }
 
     private var actionRow: some View {
