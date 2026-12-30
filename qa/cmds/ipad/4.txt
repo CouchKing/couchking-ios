@@ -1,0 +1,4 @@
+tap "Captions"
+wait 2
+shot cc
+tree
