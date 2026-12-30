@@ -1,0 +1,15 @@
+name: menu-check
+on: { push: { branches: [check-menu] } }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p out
+          swiftc -parse-as-library -version >/dev/null 2>&1
+          swiftc menutest/main.swift menutest/menu.swift -target arm64-apple-macosx14.0 -o menutest/t 2>&1 | grep -E "error" ; ./menutest/t
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: menu, path: out }
