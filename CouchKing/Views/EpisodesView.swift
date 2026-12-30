@@ -327,18 +327,12 @@ struct EpisodeDetailView: View {
     let meta: Meta
     let episodes: [Episode]
     @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
-    @State private var playTap = 0
     init(meta: Meta, ep: Episode, episodes: [Episode] = []) {
         self.meta = meta; self.episodes = episodes
         _ep = State(initialValue: ep)
     }
     private var watched: Bool { session.isWatched(ep.id) }
     /// Left part-way through (same 92% "finished" rule as the player's resume).
-    private var started: Bool {
-        let p = ((session.pstate()["positions"] as? [String: Any])?[ep.id] as? String ?? "").split(separator: "|")
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
-        return pos / dur > 0.01 && pos / dur < 0.92
-    }
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
@@ -358,14 +352,6 @@ struct EpisodeDetailView: View {
                             .lineLimit(Platform.isPad ? 3 : nil)   // the streams have to be in sight on an iPad's pop-up
                     }
                     HStack(spacing: 14) {
-                        if session.canStream && !session.isExpired && !ep.unaired {
-                            Button { playTap += 1 } label: {
-                                Label(started ? "Resume" : "Play", systemImage: "play.fill")
-                                    .padding(.horizontal, 14).padding(.vertical, 10)
-                                    .background(Theme.accent, in: Capsule())
-                                    .foregroundStyle(.white)
-                            }
-                        }
                         Button { session.toggleEpisodeWatched(ep.id) } label: {
                             Label(watched ? "Watched" : "Mark watched", systemImage: watched ? "eye.fill" : "eye")
                                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -385,9 +371,9 @@ struct EpisodeDetailView: View {
                     // as soon as the page opens, Stremio-style.
                     if session.canStream && !ep.unaired {
                         Text("Streams").font(.headline).padding(.top, 4)
-                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, playTap: playTap,
+                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes,
                                    onLeft: { s, e in
-                                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { playTap = 0; ep = now }
+                                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
                                    })
                             .id(ep.id)
                     } else if ep.unaired {   // a real card, not just the small date line
@@ -441,7 +427,6 @@ struct StreamList: View {
     var episode: Int? = nil
     var episodes: [Episode] = []     // the real episode list (season-crossing next-up)
     var autoplay = false             // Continue Watching resume: play the first stream on arrival
-    var playTap = 0                  // counts taps on the page's Play button: plays the first stream
     var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
     var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
     @State private var streams: [[String: Any]] = []
@@ -502,12 +487,6 @@ struct StreamList: View {
         } message: { Text(gate) }
         .task { await load() }
         .ckFullScreenCover(item: $play) { req in PlayerView(request: req) }
-        .onChange(of: playTap) { n in
-            guard n > 0 else { return }
-            if let first = streams.first { start(first); return }
-            wantPlay = true
-            if !loading && !warming { Task { await load() } }
-        }
         .onChange(of: play?.id) { open in
             guard open == nil else { return }
             if let onClosed {

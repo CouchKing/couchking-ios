@@ -11,8 +11,6 @@ struct DetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     var land = true           // every way in opens at the episode they're on (AJ Dec 29)
-    @State private var playing: Episode?
-    @State private var playMovie = false
     @State private var full: [String: Any] = [:]
     @State private var trailerId: TrailerId?
     @Environment(\.openURL) private var openURL
@@ -37,7 +35,6 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     header
                     genreChips
-                    playButton
                     actionRow
                     castRow
                     if !session.canStream { whereToWatch }
@@ -67,10 +64,6 @@ struct DetailView: View {
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .task { await load() }
-        .sheet(item: $playing) { ep in
-            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: true).ckDetents()
-        }
-        .sheet(isPresented: $playMovie) { StreamSheet(meta: meta, autoplay: true).ckDetents() }
         .sheet(item: $trailerId) { t in TrailerView(ytId: t.id) }
         .sheet(item: $person) { p in
             NavigationStack {
@@ -192,27 +185,6 @@ struct DetailView: View {
     }
 
     private var episodes: [Episode] { (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init) }
-
-    /// ▶ the way in, with the episode it starts (web and Android have it too).
-    @ViewBuilder private var playButton: some View {
-        if session.canStream && !session.isExpired && !full.isEmpty {
-            if meta.type == "series" {
-                if let ep = session.playEpisode(meta.id, episodes) {
-                    playLabel((session.partWay(ep.id) ? "Resume" : "Play") + " S\(ep.season) E\(ep.episode)") { playing = ep }
-                }
-            } else if meta.type == "movie" {
-                playLabel(session.partWay(meta.id) ? "Resume" : "Play") { playMovie = true }
-            }
-        }
-    }
-    private func playLabel(_ text: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) {
-            Label(text, systemImage: "play.fill").font(.headline)
-                .padding(.horizontal, 20).padding(.vertical, 11)
-                .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-    }
 
     private var actionRow: some View {
         // HORIZONTAL SCROLL (AJ Dec 8 "report a problem is mostly off the screen"): up to 7 actions

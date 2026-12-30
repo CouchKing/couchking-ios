@@ -13,9 +13,6 @@ struct MacDetail: View {
     @State private var landed = false   // once: coming back leaves the page where it was
     @State private var leftAt: String?     // the episode they were on when an episode page covered this one
     @State private var away = false
-    @State private var playing: Episode?
-    @State private var showPlaying = false
-    @State private var playTap = 0
     var autoplay = false            // hero Resume on a movie: play the top stream on arrival
     @State private var full: [String: Any] = [:]
     @State private var providers: TMDB.Providers?
@@ -39,7 +36,7 @@ struct MacDetail: View {
                     head.padding(.vertical, 16)
                     if meta.type == "movie" && session.canStream {
                         DeskRowLabel(text: "Streams")
-                        StreamList(meta: meta, autoplay: autoplay, playTap: playTap)
+                        StreamList(meta: meta, autoplay: autoplay)
                     }
                     if meta.type == "series" { episodeList }
                     if !moreLike.isEmpty && !session.kidMode {   // Kids: no doors out to un-rated titles
@@ -60,9 +57,6 @@ struct MacDetail: View {
             if let ep = session.currentEpisode(meta.id, episodes), ep.id != leftAt { season = ep.season; reveal(ep.id, proxy) }
         }
         .task { await load(); if land, !landed, let ep = session.currentEpisode(meta.id, episodes) { landed = true; reveal(ep.id, proxy) } }
-        }
-        .navigationDestination(isPresented: $showPlaying) {
-            if let ep = playing { MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: true) }
         }
         .sheet(item: $trailer) { t in TrailerView(ytId: t.id).frame(minWidth: 900, minHeight: 540) }
         .navigationDestination(isPresented: $showPerson) {
@@ -101,7 +95,6 @@ struct MacDetail: View {
                     .lineSpacing(8.8).fixedSize(horizontal: false, vertical: true)   // the whole text, not one line and "…"
                     .frame(maxWidth: 660, alignment: .leading)
                 genreChips
-                playButton
                 buttons.padding(.top, 16)
                 castRow.padding(.vertical, 8)
                 if !session.canStream { whereToWatch }
@@ -119,19 +112,6 @@ struct MacDetail: View {
 
     /// `.d-btns` — all ghost: Trailer · + My List · Mark watched · Download (movies) · Like · Not for me ·
     /// Report. They wrap onto a second line in a narrow window instead of being cut off.
-    @ViewBuilder private var playButton: some View {
-        if session.canStream && !full.isEmpty {
-            if meta.type == "series" {
-                if let ep = session.playEpisode(meta.id, episodes) {
-                    Button("▶ \(session.partWay(ep.id) ? "Resume" : "Play") S\(ep.season) E\(ep.episode)") { playing = ep; showPlaying = true }
-                        .buttonStyle(DeskButton(kind: .primary)).padding(.top, 16)
-                }
-            } else {
-                Button(session.partWay(meta.id) ? "▶ Resume" : "▶ Play") { playTap += 1 }
-                    .buttonStyle(DeskButton(kind: .primary)).padding(.top, 16)
-            }
-        }
-    }
     private var buttons: some View {
         FlowRow(spacing: 9.6) {
             if let yt = ytId, !session.kidMode { Button { trailer = TrailerId(id: yt) } label: { Label("Trailer", systemImage: "film") } }
