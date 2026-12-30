@@ -1,0 +1,4 @@
+tap "Change Text Size"
+wait 1
+shot sz1
+tree
