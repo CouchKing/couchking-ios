@@ -1,0 +1,43 @@
+tap "~Back"
+hoverxy 0.02 0.45
+wait 1
+tap "Home"
+wait 1
+hoverxy 0.6 0.5
+wait 2
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+wait 2
+shot h1
+tree
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+swipe up
+wait 3
+shot hend
+tree
