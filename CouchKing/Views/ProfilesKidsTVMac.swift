@@ -245,6 +245,9 @@ struct HubKidsSettings: View {
             HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Title page" : "Resume") {
                 session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
             }
+            HubRow(label: "Clicking an episode", value: session.pref("epPlays", false) ? "Plays it" : "Shows streams") {
+                session.setPref("epPlays", !session.pref("epPlays", false))
+            }
             HubToggle(label: "Subtitles", on: subLang != "off") { session.setPref("subLang", $0 ? "en" : "off") }
             HubRow(label: "Subtitle size", value: sizes[cur].0) {
                 session.setPref("subScale", sizes[(cur + 1) % sizes.count].1)

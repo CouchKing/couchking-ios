@@ -132,7 +132,7 @@ struct EpisodesView: View {
             season = ep.season; reveal(id)
         }
         .sheet(item: $pick) { ep in
-            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all)
+            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all, autoplay: true)
                 .ckDetents()
         }
         .sheet(item: $detail) { ep in
@@ -167,6 +167,8 @@ struct EpisodeRow: View {
     let onPlay: () -> Void
     let onDetail: () -> Void
 
+    /// "Clicking an episode: Plays it" (this profile); the streams are in the hold menu then (AJ Dec 29).
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("epPlays", false) }
     private var watched: Bool { session.isWatched(ep.id) }
     /// Resume fraction from the synced positions map ("pos|dur|ts") — refreshed live by the pull.
     private var progress: Double {
@@ -178,7 +180,7 @@ struct EpisodeRow: View {
 
     var body: some View {
         Button {
-            if session.canStream { onDetail() } else { session.toggleEpisodeWatched(ep.id) }
+            if session.canStream { if plays { onPlay() } else { onDetail() } } else { session.toggleEpisodeWatched(ep.id) }
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 ZStack(alignment: .bottom) {
@@ -228,6 +230,7 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if plays { Button("Show streams", systemImage: "list.bullet") { onDetail() } }
             Button(watched ? "Mark as Unwatched" : "Mark as Watched", systemImage: watched ? "eye.slash" : "eye") {
                 session.toggleEpisodeWatched(ep.id)
             }
