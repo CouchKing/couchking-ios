@@ -139,10 +139,10 @@ final class Session: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "contentOwner") }
     }
 
-    /// below 0 days (0 = the last paid day, still on) with a real expiry date = expired/revoked (Android isExpired). Browse stays
+    /// ≤0 days with a real expiry date = expired/revoked (Android isExpired). Browse stays
     /// open — only the stream list shows the banner, at play time.
     var isExpired: Bool {
-        signedIn && !accessExpiry.isEmpty && accessDaysLeft < 0 && accessDaysLeft > -3650
+        signedIn && !accessExpiry.isEmpty && accessDaysLeft <= 0 && accessDaysLeft > -3650
     }
 
     /// "AJ #b9e1" — the per-person label every play/click carries (Android parity).

@@ -149,8 +149,8 @@ struct SettingsHub: View {
         if !session.signedIn { return "Tap to sign in" }
         let dev = session.accessDevices > 0 ? " · \(session.accessDevices) device\(session.accessDevices == 1 ? "" : "s")" : ""
         if session.accessDaysLeft > 3650 { return "Lifetime access" + dev }
-        if !session.accessExpiry.isEmpty && session.accessDaysLeft < 0 { return "⛔ Subscription expired — renew to keep watching" }
-        if !session.accessExpiry.isEmpty { return (session.accessDaysLeft == 0 ? "Access ends today" : "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left") + dev }
+        if !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0 { return "⛔ Subscription expired — renew to keep watching" }
+        if !session.accessExpiry.isEmpty { return "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left" + dev }
         return "Signed in" + dev
     }
 }
@@ -445,7 +445,7 @@ struct HubUserCard: View {
     let accessLine: String
     var body: some View {
         let letter = String((session.email.first ?? "G")).uppercased()
-        let expired = session.signedIn && !session.accessExpiry.isEmpty && session.accessDaysLeft < 0
+        let expired = session.signedIn && !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0
         #if os(tvOS)
         let card = HStack(spacing: TV.dp(14)) {
             Text(letter).font(.system(size: TV.sp(22), weight: .bold)).foregroundStyle(.white)
