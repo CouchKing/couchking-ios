@@ -13,6 +13,10 @@ struct TVDetail: View {
     @State private var actionLabel = ""
     @State private var focusedEp: Episode?
     @State private var moreLike: [Meta] = []   // server-built "More Like This"; empty = no row
+    @State private var playing: Episode?       // ▶ on a show's page: the episode it starts
+    @State private var showPlaying = false
+    @State private var playZero = false        // …from 0:00 (Start from beginning)
+    @State private var playList = false        // …or its stream list (held the button)
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
     private var episodes: [Episode] {
@@ -26,7 +30,7 @@ struct TVDetail: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
-                        if meta.type == "series" { seriesHeader } else { movieHeader }
+                        if meta.type == "series" { seriesHeader; playButton } else { movieHeader }
                         castStrip.padding(.top, TV.dp(10))
                         actions.padding(.top, TV.dp(12))
                         if !session.canStream { whereToWatch.padding(.top, TV.dp(12)) }
@@ -46,6 +50,25 @@ struct TVDetail: View {
         }
         .ignoresSafeArea()
         .task { await load() }
+        .navigationDestination(isPresented: $showPlaying) {
+            if let ep = playing {
+                TVEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: !playList, fromZero: playZero, forceList: playList)
+            }
+        }
+    }
+
+    /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
+    @ViewBuilder private var playButton: some View {
+        if session.canStream, session.pref("playButtons", false), let ep = session.playEpisode(meta.id, episodes) {
+            let at = session.resumeAt(ep.id)
+            PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+                        play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },
+                        list: { openEpisode(ep, list: true) })
+                .padding(.top, TV.dp(10))
+        }
+    }
+    private func openEpisode(_ ep: Episode, zero: Bool = false, list: Bool = false) {
+        playing = ep; playZero = zero; playList = list; showPlaying = true
     }
 
     // MARK: headers
@@ -373,8 +396,10 @@ struct TVEpisodeCard: View {
     @FocusState private var isFocused: Bool
     @State private var open = false
     @State private var start = false     // play the first stream on arrival
-    /// "Clicking an episode: Plays it" (this profile); the streams are in the hold menu then.
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("epPlays", false) }
+    @State private var zero = false      // …from 0:00 (Start from beginning)
+    @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
+    /// "Play buttons" on (this profile): select plays it; the streams are in the hold menu then.
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
 
     private var watched: Bool { session.isWatched(ep.id) }
     private var progress: Double {
@@ -387,7 +412,7 @@ struct TVEpisodeCard: View {
 
     var body: some View {
         let blur = !watched && session.pref("blurUnwatched", false)
-        Button { if !ep.unaired { start = plays; open = true } } label: {
+        Button { if !ep.unaired { start = plays; zero = false; listOnly = false; open = true } } label: {
             VStack(alignment: .leading, spacing: TV.dp(3)) {
                 ZStack {
                     AsyncImage(url: URL(string: ep.thumb ?? "")) { img in img.resizable().aspectRatio(contentMode: .fill) }
@@ -438,11 +463,16 @@ struct TVEpisodeCard: View {
         .focused($isFocused)
         .onChange(of: isFocused) { f in if f { onFocus() } }
         .contextMenu {
-            if plays { Button("Show streams") { start = false; open = true } }
+            if plays {
+                Button("Stream list") { start = false; zero = false; listOnly = true; open = true }
+                Button("Start from beginning") { start = true; zero = true; listOnly = false; open = true }
+            }
             Button(watched ? "Mark as Unwatched" : "Mark as Watched") { session.toggleEpisodeWatched(ep.id) }
             Button("Clear Episode Progress") { session.clearEpisodeProgress(ep.id, title: meta.id) }
         }
-        .navigationDestination(isPresented: $open) { TVEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: start) }
+        .navigationDestination(isPresented: $open) {
+            TVEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: start, fromZero: zero, forceList: listOnly)
+        }
     }
 }
 
@@ -453,10 +483,13 @@ struct TVEpisodePage: View {
     let meta: Meta
     let episodes: [Episode]
     let autoplay: Bool
+    let fromZero: Bool                  // that start is from 0:00 (Start from beginning)
+    let forceList: Bool                 // "Stream list" was picked: every stream, whatever the setting says
     @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
     @State private var moved = false    // …and doesn't start by itself then
-    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false) {
-        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; _ep = State(initialValue: ep)
+    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false, fromZero: Bool = false, forceList: Bool = false) {
+        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay
+        self.fromZero = fromZero; self.forceList = forceList; _ep = State(initialValue: ep)
     }
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -474,7 +507,8 @@ struct TVEpisodePage: View {
                     Text("Resume from \(pct)%").font(.system(size: TV.sp(12.5))).foregroundStyle(TV.accent)
                 }
                 if session.canStream {
-                    StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved, onLeft: { s, e in
+                    StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
+                               fromZero: fromZero, forceList: forceList, onLeft: { s, e in
                         if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
                     })
                         .id(ep.id)

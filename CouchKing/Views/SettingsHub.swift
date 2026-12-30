@@ -538,9 +538,7 @@ struct HubPlayer: View {
             HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Title page" : "Resume") {
                 session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
             }
-            HubRow(label: "Clicking an episode", value: session.pref("epPlays", false) ? "Plays it" : "Shows streams") {
-                session.setPref("epPlays", !session.pref("epPlays", false))
-            }
+            HubSwitch(label: "Play buttons", key: "playButtons", def: false)
             HubRow(label: "Seek step", value: "\(seek)s") {
                 let steps = [5, 10, 15, 30]
                 let i = steps.firstIndex(of: seek) ?? 1

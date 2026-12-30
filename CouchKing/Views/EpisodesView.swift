@@ -42,7 +42,9 @@ struct EpisodesView: View {
     private let all: [Episode]       // parsed once per list, not on every use
     @State private var season = 1
     @State private var pick: Episode?
+    @State private var pickZero = false     // "Start from beginning": the one in `pick` starts at 0:00
     @State private var detail: Episode?
+    @State private var listFor: Episode?    // "Stream list": the episode's page with every stream
     @State private var landed = false
     @State private var landedFor = ""   // coming back to this page runs the task again: same list, same episode = leave it where it was
     init(meta: Meta, videos: [[String: Any]], land: Bool = false, scrollTo: @escaping (String) -> Void = { _ in }) {
@@ -118,7 +120,8 @@ struct EpisodesView: View {
             let now = target?.id
             ForEach(episodes) { ep in
                 EpisodeRow(meta: meta, ep: ep, current: ep.id == now,
-                           onPlay: { pick = ep }, onDetail: { detail = ep })
+                           onPlay: { pickZero = false; pick = ep }, onDetail: { detail = ep },
+                           onList: { listFor = ep }, onRestart: { pickZero = true; pick = ep })
             }
             if episodes.isEmpty { Text("No episodes listed yet.").font(.footnote).foregroundStyle(.secondary) }
         }
@@ -134,15 +137,21 @@ struct EpisodesView: View {
         // finished it, or went on to the next ones, while its page was open: closing that lands on the episode
         // they're on now. Marks made by hand in the list never move it.
         .onChange(of: target?.id) { id in
-            guard let id, detail != nil || pick != nil, let ep = all.first(where: { $0.id == id }) else { return }
+            guard let id, detail != nil || pick != nil || listFor != nil, let ep = all.first(where: { $0.id == id }) else { return }
             season = ep.season; reveal(id)
         }
         .sheet(item: $pick) { ep in
-            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all, autoplay: true)
+            // played straight from the list: closing the player is back on the list
+            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all, autoplay: true,
+                        fromZero: pickZero, onClosed: { pick = nil })
                 .ckDetents()
         }
         .sheet(item: $detail) { ep in
             EpisodeDetailView(meta: meta, ep: ep, episodes: all)
+                .ckLargeSheet()
+        }
+        .sheet(item: $listFor) { ep in
+            EpisodeDetailView(meta: meta, ep: ep, episodes: all, forceList: true)
                 .ckLargeSheet()
         }
     }
@@ -172,9 +181,11 @@ struct EpisodeRow: View {
     var current = false
     let onPlay: () -> Void
     let onDetail: () -> Void
+    var onList: () -> Void = {}       // hold → Stream list
+    var onRestart: () -> Void = {}    // hold → Start from beginning
 
-    /// "Clicking an episode: Plays it" (this profile); the streams are in the hold menu then (AJ Dec 29).
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("epPlays", false) }
+    /// "Play buttons" on (this profile): a tap plays it; the streams are in the hold menu then (AJ Dec 30).
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
     private var watched: Bool { session.isWatched(ep.id) }
     /// Resume fraction from the synced positions map ("pos|dur|ts") — refreshed live by the pull.
     private var progress: Double {
@@ -236,7 +247,10 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .ckMenu {
-            if plays { Button("Show streams", systemImage: "list.bullet") { onDetail() } }
+            if plays {
+                Button("Stream list", systemImage: "list.bullet") { onList() }
+                Button("Start from beginning", systemImage: "arrow.counterclockwise") { onRestart() }
+            }
             Button(watched ? "Mark as Unwatched" : "Mark as Watched", systemImage: watched ? "eye.slash" : "eye") {
                 session.toggleEpisodeWatched(ep.id)
             }
@@ -326,13 +340,13 @@ struct EpisodeDetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     let episodes: [Episode]
+    let forceList: Bool                 // "Stream list" was picked: every stream, whatever the setting says
     @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
-    init(meta: Meta, ep: Episode, episodes: [Episode] = []) {
-        self.meta = meta; self.episodes = episodes
+    init(meta: Meta, ep: Episode, episodes: [Episode] = [], forceList: Bool = false) {
+        self.meta = meta; self.episodes = episodes; self.forceList = forceList
         _ep = State(initialValue: ep)
     }
     private var watched: Bool { session.isWatched(ep.id) }
-    /// Left part-way through (same 92% "finished" rule as the player's resume).
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
@@ -370,8 +384,9 @@ struct EpisodeDetailView: View {
                     // streams and description on one page") — no extra Play step; they load
                     // as soon as the page opens, Stremio-style.
                     if session.canStream && !ep.unaired {
-                        Text("Streams").font(.headline).padding(.top, 4)
-                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes,
+                        // Play buttons on: the list brings its own heading when it is asked for
+                        if !session.pref("playButtons", false) { Text("Streams").font(.headline).padding(.top, 4) }
+                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, forceList: forceList,
                                    onLeft: { s, e in
                                        if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
                                    })
@@ -394,6 +409,86 @@ struct EpisodeDetailView: View {
             }
         }
     }
+}
+
+/// Settings → Play buttons (per profile, synced, off by default): ▶ Play / Resume and ↺ Start from
+/// beginning stand where the stream list would be, and play the first stream. Holding either one
+/// (right-click on a Mac, a long press on the Apple TV remote) offers the stream list.
+struct PlayButtons: View {
+    let title: String             // "Play", "Resume at 12:01", "Play S1 E1"
+    let restart: Bool             // there is a spot to resume from
+    let play: () -> Void
+    let fromStart: () -> Void
+    let list: () -> Void
+
+    static func label(at: Int, ep: Episode? = nil) -> String {
+        let s = at / 1000
+        let clock = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+                              : String(format: "%d:%02d", s / 60, s % 60)
+        return (at > 0 ? "Resume" : "Play") + (ep.map { " S\($0.season) E\($0.episode)" } ?? "") + (at > 0 ? " at " + clock : "")
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        HStack(spacing: TV.dp(12)) {
+            Button(action: play) { tvLabel("▶ " + title, TV.accent) }
+                .buttonStyle(TVRingButton(radius: TV.dp(14)))
+                .contextMenu { listItem }
+            if restart {
+                Button(action: fromStart) { tvLabel("↺ Start from beginning", TV.chip) }
+                    .buttonStyle(TVRingButton(radius: TV.dp(14)))
+                    .contextMenu { listItem }
+            }
+        }
+        .fixedSize()
+        .focusSection()
+        #elseif os(macOS)
+        HStack(spacing: 9.6) {
+            Button("▶ " + title, action: play).buttonStyle(DeskButton(kind: .primary)).ckMenu { listItem }
+            if restart {
+                Button("↺ Start from beginning", action: fromStart).buttonStyle(DeskButton(kind: .ghost)).ckMenu { listItem }
+            }
+        }
+        #else
+        // side by side where they fit, one under the other on a narrow phone
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { primary; second }
+            VStack(alignment: .leading, spacing: 10) { primary; second }
+        }
+        #endif
+    }
+
+    private var listItem: some View {
+        Button(action: list) { Label("Stream list", systemImage: "list.bullet") }
+    }
+    #if os(tvOS)
+    private func tvLabel(_ text: String, _ fill: Color) -> some View {
+        Text(text).font(.system(size: TV.sp(14.5), weight: .bold)).foregroundStyle(.white).lineLimit(1)
+            .padding(.horizontal, TV.dp(20)).padding(.vertical, TV.dp(11))
+            .background(fill, in: RoundedRectangle(cornerRadius: TV.dp(14)))
+    }
+    #elseif os(iOS)
+    private var primary: some View {
+        Button(action: play) {
+            Label(title, systemImage: "play.fill").font(.headline).lineLimit(1)
+                .padding(.horizontal, 20).padding(.vertical, 11)
+                .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .ckMenu { listItem }
+    }
+    @ViewBuilder private var second: some View {
+        if restart {
+            Button(action: fromStart) {
+                Label("Start from beginning", systemImage: "arrow.counterclockwise").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .background(Theme.card, in: Capsule()).foregroundStyle(.primary)
+            }
+            .buttonStyle(.plain)
+            .ckMenu { listItem }
+        }
+    }
+    #endif
 }
 
 /// Centered CouchKing gate modal (Android showTopBanner / gate card): the reason, one button.
@@ -427,8 +522,11 @@ struct StreamList: View {
     var episode: Int? = nil
     var episodes: [Episode] = []     // the real episode list (season-crossing next-up)
     var autoplay = false             // Continue Watching resume: play the first stream on arrival
+    var fromZero = false             // …and that start is from 0:00 (Start from beginning)
+    var forceList = false            // "Stream list" was picked: the list, whatever the setting says
     var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
     var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
+    @State private var showList = false       // "Stream list" picked from a Play button's hold menu
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
     @State private var warming = false
@@ -477,7 +575,17 @@ struct StreamList: View {
             if !notice.isEmpty {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
             }
-            streamRows
+            // Play buttons on: the first stream plays from a button. Nothing to play = the rows and
+            // notices above and below say why, exactly as the list does.
+            if buttonsOn && !forceList && !showList, let first = playable {
+                let at = session.resumeAt(streamId)
+                PlayButtons(title: PlayButtons.label(at: at), restart: at > 0,
+                            play: { start(first) }, fromStart: { start(first, fromZero: true) },
+                            list: { showList = true })
+            } else {
+                if buttonsOn && !streams.isEmpty { listHeader }
+                streamRows
+            }
         }
         // native alert, NOT an .overlay — StreamList embeds INLINE on the Details page, so an
         // overlay is clipped to the (nearly empty) list frame and the modal rendered pinched
@@ -503,6 +611,23 @@ struct StreamList: View {
                 if play == nil { onLeft(last.season, last.episode) }
             }
         }
+    }
+
+    /// Settings → Play buttons (this profile). Never for Live TV channels.
+    private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", false) }
+    /// The first stream that can play (a notice row has no address).
+    private var playable: [String: Any]? {
+        streams.first { !(($0["ckNotice"] as? Bool) ?? false) && URL(string: $0["url"] as? String ?? "") != nil }
+    }
+    /// "Streams" over the list when a Play button was traded for it (the pages leave theirs out then).
+    @ViewBuilder private var listHeader: some View {
+        #if os(macOS)
+        DeskRowLabel(text: "Streams")
+        #elseif os(iOS)
+        Text("Streams").font(.headline)
+        #else
+        EmptyView()
+        #endif
     }
 
     /// The first ten. The same copy sent twice (same file, same text) shows once; copies that
@@ -594,10 +719,11 @@ struct StreamList: View {
         }
     }
 
-    private func start(_ s: [String: Any]) {
+    private func start(_ s: [String: Any], fromZero: Bool = false) {
         guard let u = s["url"] as? String, let url = URL(string: u) else { return }
         var req = PlayRequest(url: url, meta: meta, season: season, episode: episode)
         req.episodes = episodes
+        req.fromStart = fromZero
         req.streamWindows = PlayerWindows(stream: s)
         req.subtitles = s["subtitles"] as? [[String: Any]] ?? []
         req.placeholder = PlayRequest.isPlaceholder(s)
@@ -667,7 +793,9 @@ struct StreamList: View {
                 if let s = body["streams"] as? [[String: Any]], !s.isEmpty {
                     streams = type == "tv" ? pickLive(s) : s
                     loading = false; warming = false
-                    if autoplay || wantPlay, let first = streams.first { wantPlay = false; start(first) }
+                    if autoplay || wantPlay, let first = (buttonsOn ? playable : nil) ?? streams.first {
+                        wantPlay = false; start(first, fromZero: fromZero)
+                    }
                     return
                 }
             }
@@ -685,6 +813,7 @@ struct StreamSheet: View {
     var episode: Int? = nil
     var episodes: [Episode] = []
     var autoplay = false
+    var fromZero = false
     var onClosed: (() -> Void)? = nil
     @State private var moved: [Int]? = nil      // [season, episode] the player was left on after Next
     private var nowSeason: Int? { moved?[0] ?? season }
@@ -693,7 +822,8 @@ struct StreamSheet: View {
         NavigationStack {
             ScrollView {
                 StreamList(meta: meta, season: nowSeason, episode: nowEpisode, episodes: episodes,
-                           autoplay: autoplay && moved == nil, onLeft: { s, e in moved = [s, e] }, onClosed: onClosed)
+                           autoplay: autoplay && moved == nil, fromZero: fromZero,
+                           onLeft: { s, e in moved = [s, e] }, onClosed: onClosed)
                     .id(moved)
                     .padding(14)
             }
@@ -756,6 +886,7 @@ struct PlayRequest: Identifiable {
     var subtitles: [[String: Any]] = []      // the addon's ranked subtitle files for this stream
     var placeholder = false                  // "not yet available" clip → loop + re-probe + hot-swap
     var streamPath = ""                      // "/stream/<type>/<sid>.json" to re-request the list
+    var fromStart = false                    // Start from beginning: opens at 0:00, no saved or server spot
     // OFFLINE PLAY (iPhone Downloads, Android offlinePlay parity): the url is a LOCAL file —
     // the player skips every server lane (slot beat, /player/resume, probe, remux, v3 subs);
     // intro/credits windows + downloaded .srt files ride in on the request, captured at

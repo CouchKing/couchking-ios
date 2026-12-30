@@ -13,6 +13,10 @@ struct MacDetail: View {
     @State private var landed = false   // once: coming back leaves the page where it was
     @State private var leftAt: String?     // the episode they were on when an episode page covered this one
     @State private var away = false
+    @State private var playing: Episode?       // ▶ on a show's page: the episode it starts
+    @State private var showPlaying = false
+    @State private var playZero = false        // …from 0:00 (Start from beginning)
+    @State private var playList = false        // …or its stream list (right-clicked the button)
     var autoplay = false            // hero Resume on a movie: play the top stream on arrival
     @State private var full: [String: Any] = [:]
     @State private var providers: TMDB.Providers?
@@ -35,7 +39,8 @@ struct MacDetail: View {
                     DeskBack()
                     head.padding(.vertical, 16)
                     if meta.type == "movie" && session.canStream {
-                        DeskRowLabel(text: "Streams")
+                        // Play buttons on: the list brings its own heading when it is asked for
+                        if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams") }
                         StreamList(meta: meta, autoplay: autoplay)
                     }
                     if meta.type == "series" { episodeList }
@@ -57,6 +62,11 @@ struct MacDetail: View {
             if let ep = session.currentEpisode(meta.id, episodes), ep.id != leftAt { season = ep.season; reveal(ep.id, proxy) }
         }
         .task { await load(); if land, !landed, let ep = session.currentEpisode(meta.id, episodes) { landed = true; reveal(ep.id, proxy) } }
+        }
+        .navigationDestination(isPresented: $showPlaying) {
+            if let ep = playing {
+                MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: !playList, fromZero: playZero, forceList: playList)
+            }
         }
         .sheet(item: $trailer) { t in TrailerView(ytId: t.id).frame(minWidth: 900, minHeight: 540) }
         .navigationDestination(isPresented: $showPerson) {
@@ -95,6 +105,7 @@ struct MacDetail: View {
                     .lineSpacing(8.8).fixedSize(horizontal: false, vertical: true)   // the whole text, not one line and "…"
                     .frame(maxWidth: 660, alignment: .leading)
                 genreChips
+                playButton
                 buttons.padding(.top, 16)
                 castRow.padding(.vertical, 8)
                 if !session.canStream { whereToWatch }
@@ -112,6 +123,20 @@ struct MacDetail: View {
 
     /// `.d-btns` — all ghost: Trailer · + My List · Mark watched · Download (movies) · Like · Not for me ·
     /// Report. They wrap onto a second line in a narrow window instead of being cut off.
+    /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
+    @ViewBuilder private var playButton: some View {
+        if meta.type == "series", session.canStream, session.pref("playButtons", false),
+           let ep = session.playEpisode(meta.id, episodes) {
+            let at = session.resumeAt(ep.id)
+            PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+                        play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },
+                        list: { openEpisode(ep, list: true) })
+                .padding(.top, 16)
+        }
+    }
+    private func openEpisode(_ ep: Episode, zero: Bool = false, list: Bool = false) {
+        playing = ep; playZero = zero; playList = list; showPlaying = true
+    }
     private var buttons: some View {
         FlowRow(spacing: 9.6) {
             if let yt = ytId, !session.kidMode { Button { trailer = TrailerId(id: yt) } label: { Label("Trailer", systemImage: "film") } }
@@ -265,8 +290,10 @@ struct MacEpisodeRow: View {
     let episodes: [Episode]
     @State private var open = false
     @State private var start = false     // play the first stream on arrival
-    /// "Clicking an episode: Plays it" (this profile); the streams are in the right-click menu then.
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("epPlays", false) }
+    @State private var zero = false      // …from 0:00 (Start from beginning)
+    @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
+    /// "Play buttons" on (this profile): a click plays it; the streams are in the right-click menu then.
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
 
     private var watched: Bool { session.isWatched(ep.id) }
     private var progress: Double {
@@ -329,16 +356,21 @@ struct MacEpisodeRow: View {
             .padding(.horizontal, 13.6).padding(.vertical, 10.4)
             .background(hover && !ep.unaired ? Desk.card2 : Desk.card, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
-            .onTapGesture { if !ep.unaired { start = plays; open = true } }
+            .onTapGesture { if !ep.unaired { start = plays; zero = false; listOnly = false; open = true } }
             .ckMenu {
-                if plays { Button("Show streams") { start = false; open = true } }
+                if plays {
+                    Button("Stream list") { start = false; zero = false; listOnly = true; open = true }
+                    Button("Start from beginning") { start = true; zero = true; listOnly = false; open = true }
+                }
                 if !ep.unaired { Button(watched ? "Mark as Unwatched" : "Mark as Watched") { session.toggleEpisodeWatched(ep.id) } }
                 Button("Clear Episode Progress") { session.clearEpisodeProgress(ep.id, title: meta.id) }
             }
         }
         .opacity(ep.unaired ? 0.45 : 1)
         .padding(.bottom, 8)
-        .navigationDestination(isPresented: $open) { MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: start) }
+        .navigationDestination(isPresented: $open) {
+            MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: start, fromZero: zero, forceList: listOnly)
+        }
     }
 }
 
@@ -349,11 +381,15 @@ struct MacEpisodePage: View {
     let meta: Meta
     let episodes: [Episode]
     let autoplay: Bool
+    let fromZero: Bool                  // that start is from 0:00 (Start from beginning)
+    let forceList: Bool                 // "Stream list" was picked: every stream, whatever the setting says
     let onClosed: (() -> Void)?
     @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
     @State private var moved = false    // …and doesn't start by itself then
-    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false, onClosed: (() -> Void)? = nil) {
-        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; self.onClosed = onClosed; _ep = State(initialValue: ep)
+    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false, fromZero: Bool = false,
+         forceList: Bool = false, onClosed: (() -> Void)? = nil) {
+        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; self.fromZero = fromZero
+        self.forceList = forceList; self.onClosed = onClosed; _ep = State(initialValue: ep)
     }
 
     private var resumePct: Int? {
@@ -389,8 +425,9 @@ struct MacEpisodePage: View {
                         Button(session.isWatched(ep.id) ? "Watched" : "Mark watched") { session.toggleEpisodeWatched(ep.id) }
                             .buttonStyle(DeskButton(kind: .ghost, small: true))
                         if session.canStream {
-                            DeskRowLabel(text: "Streams")
+                            if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams") }
                             StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
+                                       fromZero: fromZero, forceList: forceList,
                                        onLeft: { s, e in
                                            if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
                                        }, onClosed: onClosed)

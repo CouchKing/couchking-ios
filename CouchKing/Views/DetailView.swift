@@ -11,6 +11,9 @@ struct DetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     var land = true           // every way in opens at the episode they're on (AJ Dec 29)
+    @State private var playing: Episode?      // ▶ on a show's page: the episode it starts
+    @State private var playZero = false       // …from 0:00 (Start from beginning)
+    @State private var listing: Episode?      // …or its stream list (held the button)
     @State private var full: [String: Any] = [:]
     @State private var trailerId: TrailerId?
     @Environment(\.openURL) private var openURL
@@ -35,6 +38,7 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     header
                     genreChips
+                    playSlot
                     actionRow
                     castRow
                     if !session.canStream { whereToWatch }
@@ -43,7 +47,8 @@ struct DetailView: View {
                                      land: land, scrollTo: { proxy.scrollTo($0, anchor: .center) })
                     }
                     // STREAMS APPEAR AUTOMATICALLY (Stremio behavior) — only with a valid key.
-                    if meta.type == "movie", session.canStream {
+                    // (Play buttons on: the button stands up top instead, see playSlot)
+                    if meta.type == "movie", session.canStream, !session.pref("playButtons", false) {
                         Text("Streams").font(.headline)
                         StreamList(meta: meta)
                     }
@@ -64,6 +69,14 @@ struct DetailView: View {
         .background(Theme.bg)
         .ignoresSafeArea(edges: .top)
         .task { await load() }
+        .sheet(item: $playing) { ep in
+            StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: true,
+                        fromZero: playZero, onClosed: { playing = nil })
+                .ckDetents()
+        }
+        .sheet(item: $listing) { ep in
+            EpisodeDetailView(meta: meta, ep: ep, episodes: episodes, forceList: true).ckLargeSheet()
+        }
         .sheet(item: $trailerId) { t in TrailerView(ytId: t.id) }
         .sheet(item: $person) { p in
             NavigationStack {
@@ -185,6 +198,23 @@ struct DetailView: View {
     }
 
     private var episodes: [Episode] { (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init) }
+
+    /// Settings → Play buttons: ▶ the way in, where the page starts. A movie's buttons come with its
+    /// streams, so "not out yet" and the other notices show in their place. A show's start the episode
+    /// it goes on with (nothing when they're caught up).
+    @ViewBuilder private var playSlot: some View {
+        if session.canStream && session.pref("playButtons", false) {
+            if meta.type == "movie" {
+                StreamList(meta: meta)
+            } else if meta.type == "series", !session.isExpired, let ep = session.playEpisode(meta.id, episodes) {
+                let at = session.resumeAt(ep.id)
+                PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+                            play: { playZero = false; playing = ep },
+                            fromStart: { playZero = true; playing = ep },
+                            list: { listing = ep })
+            }
+        }
+    }
 
     private var actionRow: some View {
         // HORIZONTAL SCROLL (AJ Dec 8 "report a problem is mostly off the screen"): up to 7 actions

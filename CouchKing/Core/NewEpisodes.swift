@@ -254,6 +254,12 @@ extension Session {
         guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
         return pos > 60_000 && pos / dur < 0.92 && !isWatched(key)
     }
+    /// Where ▶ Resume goes on from, in ms; 0 = nothing to resume (same rule as partWay).
+    func resumeAt(_ key: String) -> Int {
+        guard partWay(key) else { return 0 }
+        let p = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "").split(separator: "|")
+        return Int(p.first.flatMap { Double($0) } ?? 0)
+    }
 
     func dismissNewEpsBadge(_ id: String, latestKey: Int) {
         guard latestKey > 0 else { return }

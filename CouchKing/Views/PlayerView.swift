@@ -1404,7 +1404,7 @@ struct PlayerView: View {
         // resume: local positions map first (synced), server pos as fallback — never in live mode
         // or on a placeholder clip
         var resume = 0
-        if !isLive && !placeholder {
+        if !isLive && !placeholder && !request.fromStart {   // Start from beginning: no saved spot, here or on the server
             let kept = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String ?? "")
                 .split(separator: "|").map { Int($0) ?? 0 }
             // left in its last few minutes = finished: it starts over (web and Android rule)
@@ -1840,7 +1840,8 @@ struct PlayerView: View {
     func reconcileServer() async {
         let w = await PlayerWindows.fetch(session: session, id: request.meta.id,
                                           season: request.season, episode: request.episode)
-        if w.resumeMs > posMs + 60_000, w.resumeMs < durMs { serverAhead = w.resumeMs }
+        // started over on purpose: the old spot on the server is not "another device ahead"
+        if !request.fromStart, w.resumeMs > posMs + 60_000, w.resumeMs < durMs { serverAhead = w.resumeMs }
         // MARKER RE-POLL (Oct 16, AJ's Landman E10): the analyzer often publishes
         // intro/recap windows DURING the first viewer's watch — adopt them when the
         // initial fetch came back empty, so the pills still appear mid-episode.
