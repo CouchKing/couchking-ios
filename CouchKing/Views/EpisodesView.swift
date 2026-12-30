@@ -106,7 +106,7 @@ struct EpisodesView: View {
                                 Button("Season \(s)") { season = s }
                                     .buttonStyle(.bordered)
                                     .tint(s == season ? Theme.accent : .gray)
-                                    .contextMenu { SeasonMarkButton(ids: Session.airedIds(all, season: s)) }
+                                    .ckMenu { SeasonMarkButton(ids: Session.airedIds(all, season: s)) }
                                     .id(s)
                             }
                         }
@@ -235,7 +235,7 @@ struct EpisodeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu {
+        .ckMenu {
             if plays { Button("Show streams", systemImage: "list.bullet") { onDetail() } }
             Button(watched ? "Mark as Unwatched" : "Mark as Watched", systemImage: watched ? "eye.slash" : "eye") {
                 session.toggleEpisodeWatched(ep.id)
@@ -558,7 +558,7 @@ struct StreamList: View {
                     }
                     .buttonStyle(TVRingButton(radius: 20))
                     .prefersDefaultFocus(i == 0, in: streamNS)
-                    .contextMenu { reportMenu(s) }
+                    .ckMenu { reportMenu(s) }
                 }
             }
             .padding(.vertical, 20).padding(.horizontal, 8)
@@ -567,7 +567,7 @@ struct StreamList: View {
         #elseif os(macOS)
         ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
             DeskStreamRow(stream: s) { start(s) }
-                .contextMenu { reportMenu(s) }
+                .ckMenu { reportMenu(s) }
         }
         #else
         ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
@@ -582,7 +582,7 @@ struct StreamList: View {
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
             }
             .ckTile()
-            .contextMenu { reportMenu(s) }
+            .ckMenu { reportMenu(s) }
         }
         #endif
     }

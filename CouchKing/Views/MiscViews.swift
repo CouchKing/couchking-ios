@@ -70,7 +70,7 @@ struct ProfilePickerView: View {
                                 .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
                             }
                             .buttonStyle(.plain)
-                            .contextMenu {
+                            .ckMenu {
                                 Button("Edit profile", systemImage: "pencil") { kidGate(nil) { edit = p } }
                                 if session.profiles.count > 1 {
                                     Button("Delete profile", systemImage: "trash", role: .destructive) { askDelete(p) }

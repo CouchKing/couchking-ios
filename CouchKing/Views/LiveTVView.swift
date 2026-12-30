@@ -512,7 +512,7 @@ extension View {
     /// would steal the pan (same reason channel ★ uses a context menu, not onLongPressGesture).
     @ViewBuilder func ckGameReminderMenu(show: Bool, on: Bool, _ toggle: @escaping () -> Void) -> some View {
         if show {
-            self.contextMenu {
+            self.ckMenu {
                 Button(on ? "Cancel reminder" : "Remind me ~10 min before",
                        systemImage: on ? "bell.slash" : "bell") { toggle() }
             }
@@ -883,7 +883,7 @@ struct GuideBlock: View {
         }
         .buttonStyle(.plain)
         .focused($focused)
-        .contextMenu {
+        .ckMenu {
             Button(isFav ? "Remove from Favorites" : "Add to Favorites",
                    systemImage: isFav ? "star.slash" : "star") { onFav() }
         }
@@ -922,7 +922,7 @@ extension View {
         #else
         Button(action: tune) { self }
             .buttonStyle(.plain)
-            .contextMenu {
+            .ckMenu {
                 if let fav {
                     Button(isFav ? "Remove from Favorites" : "Add to Favorites",
                            systemImage: isFav ? "star.slash" : "star") { fav() }

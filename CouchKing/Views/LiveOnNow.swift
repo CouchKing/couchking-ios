@@ -91,7 +91,7 @@ extension LiveTVView {
             ForEach(list) { ch in
                 Button { tuneChannel(ch) } label: { OnNowChannelCard(channel: ch, now: now, fav: guide.favs.contains(ch.id)) }
                     .buttonStyle(.plain)
-                    .contextMenu {
+                    .ckMenu {
                         Button(guide.favs.contains(ch.id) ? "Remove from favorites" : "Add to favorites",
                                systemImage: guide.favs.contains(ch.id) ? "star.slash" : "star") { toggleFav(ch) }
                     }

@@ -86,7 +86,7 @@ struct TVWhoIsWatching: View {
                         }
                         .buttonStyle(TVRingButton(radius: TV.dp(18)))
                         .prefersDefaultFocus(i == 0, in: ns)
-                        .contextMenu {
+                        .ckMenu {
                             Button("Edit profile") { kidGate(nil) { path.append(.edit(p.id)) } }
                             if session.profiles.count > 1 {
                                 Button("Delete profile", role: .destructive) { askDelete(p) }

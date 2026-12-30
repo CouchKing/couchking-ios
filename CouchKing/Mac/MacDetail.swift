@@ -350,7 +350,7 @@ struct MacEpisodeRow: View {
             .background(hover && !ep.unaired ? Desk.card2 : Desk.card, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
             .onTapGesture { if !ep.unaired { start = plays; open = true } }
-            .contextMenu {
+            .ckMenu {
                 if plays { Button("Show streams") { start = false; open = true } }
                 if !ep.unaired { Button(watched ? "Mark as Unwatched" : "Mark as Watched") { session.toggleEpisodeWatched(ep.id) } }
                 Button("Clear Episode Progress") { session.clearEpisodeProgress(ep.id, title: meta.id) }

@@ -139,8 +139,11 @@ struct MacHome: View {
             // title in the banner after Clear Progress
             let own = full["background"] as? String ?? ""
             let bg = own.isEmpty ? (SmallArt.wide(first.meta) ?? "") : own
-            var sub = "Continue watching"
-            if let c = chip(first.resumeKey) { sub += " · " + c }
+            // "Continue Watching • S3 E12 • Helpless": which one it goes on with (AJ Dec 29)
+            var sub = "Continue Watching"
+            if first.meta.type == "series", let e = session.currentEpisode(first.meta.id, (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)) {
+                sub += " • S\(e.season) E\(e.episode)" + (e.name.isEmpty ? "" : " • " + e.name)
+            } else if let c = chip(first.resumeKey) { sub += " • " + c }
             hero = HeroItem(meta: first.meta, background: bg, sub: sub, cw: first)
         } else if hero == nil || hero?.cw != nil {
             if let t = await TMDB.trending(kind: "tv").first(where: { $0.background != nil }) {
