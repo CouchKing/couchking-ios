@@ -514,6 +514,7 @@ final class Session: ObservableObject {
         ratings[id] = ["v": cur == v ? 0 : v, "ts": Int(Date().timeIntervalSince1970 * 1000)]
         ps["ratings"] = ratings
         setPstate(ps)
+        MoreLike.forget()   // "Because you watched" follows a thumb at once
     }
 
     /// One tiny POST per beat/sit-down (Android Ck.reportServer): powers For You's

@@ -58,16 +58,23 @@ enum MoreLike {
     @MainActor
     static func homeStrips(session: Session) async -> [(String, [Meta])] {
         guard let (k, p) = cred(session) else { return [] }
-        if let c = homeCache[p], nowMs() - c.0 < 3 * 3_600_000 { return c.1 }
+        if let c = homeCache[p], nowMs() - c.0 < 3 * 3_600_000 { return liked(c.1, session) }
         guard let (r, code) = try? await API.jsonStatus("/morelike/\(k)/home.json?p=\(p)"),
               code == 200 else { return [] }
         var out: [(String, [Meta])] = []
         for s in r["strips"] as? [[String: Any]] ?? [] {
             guard out.count < 5, let title = s["title"] as? String, !title.isEmpty else { continue }
+            if let seed = s["seed"] as? String, session.rating(seed) == -1 { continue }
             let items = parse(s["items"])
             if !items.isEmpty { out.append((title, items)) }
         }
         homeCache[p] = (nowMs(), out)
-        return out
+        return liked(out, session)
     }
+    /// Thumbs down = out of these rows right away, even if it was watched. `forget` on a new thumb asks again.
+    @MainActor
+    private static func liked(_ rows: [(String, [Meta])], _ session: Session) -> [(String, [Meta])] {
+        rows.compactMap { r in let l = r.1.filter { session.rating($0.id) != -1 }; return l.isEmpty ? nil : (r.0, l) }
+    }
+    @MainActor static func forget() { homeCache = [:] }
 }
