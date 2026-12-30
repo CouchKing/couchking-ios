@@ -70,13 +70,14 @@ struct LoginView: View {
             LoginField("Email", text: $email, kind: .email)
             LoginField("Password", text: $password, kind: .password)
             if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.bottom, Platform.isTV ? 22 : 0) }
+            if Platform.isTV { terms }   // on a TV the box sat below the screen: "accept the Terms" with nothing to tick
             LoginPill(busy ? "Signing in…" : "Sign in", disabled: busy) { gate { await signIn() } }
             LoginGhost("Forgot password?") { err = ""; mode = .forgot }
             LoginGhost("New here? Create account") { err = ""; mode = .signUp }
             LoginGhost("Continue as guest") {
                 gate { session.setOnboarded(true); onDone?() }
             }
-            terms
+            if !Platform.isTV { terms }
         }
     }
 
@@ -92,9 +93,10 @@ struct LoginView: View {
             LoginField("Password (4+ characters)", text: $password, kind: .password)
             LoginField("Confirm password", text: $password2, kind: .password)
             if !err.isEmpty { Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.bottom, Platform.isTV ? 22 : 0) }
+            if Platform.isTV { terms }
             LoginPill(busy ? "Creating account…" : "Create account", disabled: busy) { gate { await signUp() } }
             LoginGhost("Already have an account? Sign in") { err = ""; mode = .signIn }
-            terms
+            if !Platform.isTV { terms }
         }
     }
 
@@ -148,16 +150,17 @@ struct LoginView: View {
                     Image(systemName: agreed ? "checkmark.square.fill" : "square")
                         .foregroundStyle(agreed ? Theme.accent : .secondary)
                     Text("I agree to the Terms & Conditions and Privacy Policy")
-                        .font(.footnote).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                        .font(.footnote).foregroundStyle(Platform.isTV ? Color.white : Color.primary).multilineTextAlignment(.leading)
                 }
+                .padding(Platform.isTV ? 12 : 0)
             }
-            .buttonStyle(.plain)
+            .loginStyle(12)
             HStack(spacing: 18) {
                 Button("Terms & Conditions") { legal = LegalDoc(id: "t", title: "Terms of Service", text: Legal.terms) }
                 Button("Privacy Policy") { legal = LegalDoc(id: "p", title: "Privacy Policy", text: Legal.privacy) }
             }
             .font(.footnote).foregroundStyle(Theme.accent)
-            .buttonStyle(.plain)
+            .loginStyle(12)
         }
         .padding(.top, 8)
     }
@@ -255,9 +258,20 @@ struct LoginPill: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 13)
                 .background(Theme.accent, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .loginStyle()
         .disabled(disabled)
         .opacity(disabled ? 0.7 : 1)
+    }
+}
+
+private extension View {
+    /// Apple TV: a white ring on the button itself. The system's own look drew black words on dark purple.
+    @ViewBuilder func loginStyle(_ radius: CGFloat = 60) -> some View {
+        #if os(tvOS)
+        buttonStyle(TVRingButton(radius: radius))
+        #else
+        buttonStyle(.plain)
+        #endif
     }
 }
 
@@ -268,10 +282,10 @@ struct LoginGhost: View {
     init(_ text: String, action: @escaping () -> Void) { self.text = text; self.action = action }
     var body: some View {
         Button(action: action) {
-            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(Platform.isTV ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity).padding(.vertical, 11)
                 .background(Theme.card, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .loginStyle()
     }
 }
