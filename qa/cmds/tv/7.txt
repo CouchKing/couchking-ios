@@ -1,0 +1,50 @@
+press right
+wait .5
+shot r-profile
+press left
+press up 8
+press right
+wait .5
+shot r-top
+press left
+press up 8
+press down 1
+press right
+press left
+press up 8
+press down 2
+press right
+press left
+press up 8
+press down 3
+press right
+press left
+press up 8
+press down 4
+press right
+press left
+press up 8
+press down 5
+press right
+press left
+press up 8
+press down 6
+press right
+wait .5
+shot r-settings
+press down 1
+wait .5
+shot d1
+press down 1
+wait 1
+shot d2
+press down 3
+wait 1
+shot d5
+press down 5
+wait 1.5
+shot d10
+press down 6
+wait 2
+shot d-end
+tree
