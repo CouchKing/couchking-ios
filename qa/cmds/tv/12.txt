@@ -1,0 +1,14 @@
+press select 4
+wait .5
+shot giant-paused
+press play
+wait 8
+shot giant-play1
+wait 4
+shot giant-play2
+press down 1
+wait 1
+shot giant-ctl
+press down 2
+wait .5
+tree
