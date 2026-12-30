@@ -1,0 +1,4 @@
+holdpress select 1 1.5
+wait 1.5
+shot hold-menu
+tree
