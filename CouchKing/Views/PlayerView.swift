@@ -150,7 +150,8 @@ struct PlayerView: View {
     @State var noticeConfirmed = false   // the redirect probe actually saw a notice file in the chain
     @State var noticeCleared = false     // tripwire fired but the chain was clean (a real short video) — stand down for good
     @State var noticePoll: Task<Void, Never>?
-    static let noticeMarks = ["_downloading", "ck-toomany", "ck-notreleased", "ck-unaired", "ck-nostream"]
+    static let noticeMarks = ["_downloading", "ck-toomany", "ck-notreleased", "ck-unaired", "ck-nostream", "ck-expired", "ck-noplan"]
+    @State var planNote: PlanKind?       // the clip is a plan message (ck-toomany / ck-expired / ck-noplan): its card covers it
     // ---- /webplay/probe (IOS_CONTRACTS §4) ----
     @State var probeInfo = ""
     @State var probedDurMs = 0   // true media duration from /webplay/probe (the remux HLS playlist only reports what's transcoded)
@@ -321,9 +322,9 @@ struct PlayerView: View {
         .onDisappear { PlayerView.openCount = max(0, PlayerView.openCount - 1); stop() }
         // device limit took the slot mid-play (another device started) — stop and say so,
         // the VOD version of Live TV's mid-stream cutoff (AJ Oct 16 "playing on both")
-        .alert("Too many devices", isPresented: $vodKicked) {
-            Button("OK") { close() }
-        } message: { Text("Too many devices are streaming on this account.\nStop one, then press play again.") }
+        .planCover(Binding(get: { vodKicked ? PlanKind.many : nil }, set: { if $0 == nil { vodKicked = false } }),
+                   onClose: { close() })
+        .planCover($planNote, onClose: { close() })
         // subtitles: Mac and Apple TV draw their own panel in the overlay. A second one used to open as a
         // sheet on top of it (Dec 28).
         #if os(macOS)
@@ -2462,7 +2463,11 @@ struct PlayerView: View {
                     let h = hop.lowercased()
                     return Self.noticeMarks.contains { h.contains($0) }
                 }
-                if blocked { await MainActor.run { noticeConfirmed = true }; continue }
+                if blocked {
+                    let card = PlanKind.clip(chain)
+                    await MainActor.run { noticeConfirmed = true; if let card, !vodKicked, planNote != card { planNote = card } }
+                    continue
+                }
                 await MainActor.run {
                     if noticeConfirmed { noticeSwap() }
                     else { notice = false; noticeCleared = true; scheduleHide() }

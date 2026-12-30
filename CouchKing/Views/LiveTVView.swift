@@ -180,13 +180,9 @@ struct LiveTVView: View {
     // MARK: pieces
 
     var lockedPanel: some View {
-        VStack(spacing: 10) {
-            Text("🔒").font(.system(size: 48))
-            Text("CouchKing Live TV — Locked").font(.system(size: 22, weight: .bold))
-            Text("Live TV isn't part of your plan.\nContact support to unlock it.")
-                .font(.system(size: 14)).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity).padding(.top, 80)
+        PlanCardView(kind: session.isExpired ? .over : .live)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity).padding(.top, 60)
     }
 
     /// 📅 Upcoming tab (AJ Dec 8 "do iphone as all"): every sport's live + upcoming games,

@@ -533,6 +533,8 @@ struct StreamList: View {
     @State private var gate = ""
     @State private var gateTitle = "CouchKing"
     @State private var blocked = false        // too many devices: say that, not "no streams"
+    @State private var plan: PlanKind?        // a plan message stands where the streams would be
+    @State private var planOver: PlanKind?    // …or over the list (a live channel that would not open)
     @State private var play: PlayRequest?
     @State private var wantPlay = false       // Play tapped before the streams arrived
     #if os(tvOS)
@@ -549,14 +551,11 @@ struct StreamList: View {
             // expiry banner WHERE the streams would be (Android expiryBanner, driven by the
             // /tvapp/access expires/daysLeft) — browsing never blocks, play time says so
             if session.isExpired || expired {
-                VStack(alignment: .center, spacing: 6) {
-                    Text("⛔").font(.system(size: 44))
-                    Text("Subscription expired").font(.system(size: 20, weight: .bold)).padding(.top, 10)
-                    Text("Renew your plan to keep watching.")
-                        .font(.system(size: 14)).foregroundStyle(Theme.dim)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
+                PlanCardView(kind: .over).frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            else if let plan {   // every device in use, or not in the plan
+                PlanCardView(kind: plan).frame(maxWidth: .infinity).padding(.vertical, 12)
+                if plan == .many { Button("Try again") { Task { await load() } }.font(.footnote) }
             }
             else if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
             else if warming && streams.isEmpty {
@@ -565,7 +564,7 @@ struct StreamList: View {
             }
             else if streams.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(blocked ? "Too many devices are streaming on this account. Stop one, then try again." : "No streams right now.")
+                    Text("No streams right now.")
                         .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     Button("Try again") { Task { await load() } }.font(.footnote)
                 }
@@ -592,6 +591,7 @@ struct StreamList: View {
             Button("OK", role: .cancel) {}
         } message: { Text(gate) }
         .task { await load() }
+        .planCover($planOver)
         .ckFullScreenCover(item: $play) { req in PlayerView(request: req) }
         .onChange(of: play?.id) { open in
             guard open == nil else { return }
@@ -731,7 +731,8 @@ struct StreamList: View {
             // Live TV: gate probe first (429/503/403 → reason modal, never a spinning player)
             Task {
                 let code = await API.probe(url)
-                if let reason = API.gateReason(code) { gate = reason } else { play = req }
+                if let k = PlanKind.gate(code, live: true, ended: session.isExpired) { planOver = k }
+                else if let reason = API.gateReason(code) { gate = reason } else { play = req }
             }
         } else { play = req }
     }
@@ -753,7 +754,7 @@ struct StreamList: View {
 
     private func load() async {
         guard session.canStream, !session.isExpired, let base = session.addonBase() else { loading = false; return }
-        loading = true; gate = ""; blocked = false
+        loading = true; gate = ""; blocked = false; plan = nil
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let sid = streamId
         // Live TV channels come through as type "tv" with a cklive:<id> — /stream/tv/<id>.json
@@ -773,18 +774,14 @@ struct StreamList: View {
             }
             if let r {
                 let body = r.0, code = r.1
-                if let reason = API.gateReason(code) {
-                    gateTitle = type == "tv" ? "Live TV locked" : "CouchKing"
-                    gate = reason; loading = false; warming = false; return
-                }
-                if body["ckExpired"] as? Bool == true { expired = true; loading = false; warming = false; return }
-                // VOD device limit (AJ Oct 16 "a banner that pops up, no streams"): another IP
-                // holds the account's streaming slot — centered pop-up, Live TV treatment.
-                if let s = body["streams"] as? [[String: Any]], s.first?["ckBlocked"] as? Bool == true {
-                    gateTitle = "Too many devices"; blocked = true
-                    gate = (s.first?["title"] as? String)
-                        ?? "Too many devices are streaming on this account.\nStop one, then press play again."
+                // refused, or the list carries a plan message: its card stands where the streams would be
+                if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body) {
+                    if k == .over { expired = true } else { plan = k; blocked = k == .many }
                     loading = false; warming = false; return
+                }
+                if let reason = API.gateReason(code) {   // full right now (503)
+                    gateTitle = "CouchKing"
+                    gate = reason; loading = false; warming = false; return
                 }
                 if let n = body["ckNotice"] as? String { notice = n }
                 else if let n = body["ckNotice"] as? Bool, n { notice = "Some streams may take a moment to appear." }

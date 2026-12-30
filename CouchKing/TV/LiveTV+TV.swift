@@ -50,13 +50,7 @@ extension LiveTVView {
     }
 
     private var tvLocked: some View {
-        VStack(spacing: 0) {
-            Text("🔒").font(.system(size: TV.sp(48)))
-            Text("CouchKing Live TV — Locked").font(.system(size: TV.sp(22), weight: .bold)).foregroundStyle(.white)
-                .padding(.top, TV.dp(14)).padding(.bottom, TV.dp(8))
-            Text("Live TV isn't part of your plan.\nContact support to unlock it.")
-                .font(.system(size: TV.sp(14))).foregroundStyle(TV.dim).multilineTextAlignment(.center)
-        }
+        PlanCardView(kind: session.isExpired ? .over : .live)
         .frame(maxWidth: .infinity, minHeight: 1080 - TV.dp(80))
     }
 

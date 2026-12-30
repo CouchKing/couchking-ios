@@ -87,13 +87,7 @@ extension LiveTVView {
     }
 
     private func deskLocked(height: CGFloat) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "lock.fill").font(.system(size: 48)).foregroundStyle(Desk.muted)
-            Text("CouchKing Live TV — Locked").font(.system(size: 26, weight: .heavy)).foregroundStyle(Desk.fg)
-            Text("Live TV isn't part of your plan. Contact support to unlock it.")
-                .font(.system(size: 15)).foregroundStyle(Desk.hex(0x9A9AA4))
-                .multilineTextAlignment(.center).frame(maxWidth: 420)
-        }
+        PlanCardView(kind: session.isExpired ? .over : .live)
         .padding(32)
         .frame(maxWidth: .infinity, minHeight: height * 0.6)
     }

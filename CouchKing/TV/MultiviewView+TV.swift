@@ -68,6 +68,7 @@ struct MultiviewView: View {
     @State private var guide = LiveGuide()
     @State private var gatePassed = false
     @State private var gate = ""                 // non-empty = the access-gate modal
+    @State private var plan: PlanKind?           // …or a plan message
     @State private var full: Meta? = nil         // OK on the audio owner → the real player
     @State private var showPicker = false
     @State private var hint = true
@@ -107,7 +108,8 @@ struct MultiviewView: View {
                         .position(x: slot.midX, y: slot.midY)
                 }
                 if hint { hintStrip }
-                if !gate.isEmpty { GateModal(text: gate) { dismiss() } }
+                if let plan { PlanCardView(kind: plan, onClose: { dismiss() }).padding(24) }
+                else if !gate.isEmpty { GateModal(text: gate) { dismiss() } }
             }
         }
         .onPlayPauseCommand { showPicker = true }     // ⏯ = add/replace a channel
@@ -246,6 +248,7 @@ struct MultiviewView: View {
             // one device, so the first probe covers the whole grid.
             if !gatePassed {
                 let code = await API.probe(url)
+                if let k = PlanKind.gate(code, live: true, ended: session.isExpired) { plan = k; return }
                 if let reason = API.gateReason(code) { gate = reason; return }
                 gatePassed = true
             }

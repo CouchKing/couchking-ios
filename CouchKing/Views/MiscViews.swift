@@ -367,11 +367,14 @@ struct LiveTuneView: View {
     let channel: Meta
     @State private var req: PlayRequest?
     @State private var gate = ""
+    @State private var plan: PlanKind?
     private func close() { if let ckClose { ckClose() } else { dismiss() } }
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if gate.isEmpty {
+            if let plan {
+                PlanCardView(kind: plan, onClose: { close() }).padding(24)
+            } else if gate.isEmpty {
                 VStack(spacing: 12) {
                     AsyncImage(url: URL(string: channel.logo ?? channel.poster ?? "")) { img in
                         img.resizable().aspectRatio(contentMode: .fit)
@@ -396,6 +399,7 @@ struct LiveTuneView: View {
             gate = "This channel has no feed right now."; return
         }
         let code = await API.probe(url)
+        if let k = PlanKind.gate(code, live: true, ended: session.isExpired) { plan = k; return }
         if let reason = API.gateReason(code) { gate = reason; return }
         req = PlayRequest(url: url, meta: channel, season: nil, episode: nil)
     }

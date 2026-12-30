@@ -49,6 +49,8 @@ final class Session: ObservableObject {
     @Published var accessDaysLeft: Int = UserDefaults.standard.object(forKey: "accessDaysLeft") as? Int ?? -1
     /// paid device count (one number, live + streaming) — shown on the Settings account card
     @Published var accessDevices: Int = UserDefaults.standard.object(forKey: "accessDevices") as? Int ?? 0
+    /// The plan is on this account's own email (/tvapp/access `own`); false = the plan cards say "the same email as before".
+    @Published var planOwn: Bool = UserDefaults.standard.object(forKey: "accessOwn") as? Bool ?? true
     /// The /tvapp/access verdict (`allowed`), cached across launches. Streams and Live TV exist
     /// only while this is true — an expired or revoked key silently degrades the app to the
     /// tracker shell (no tab, no rows, no "no streams" message; nothing that opens onto an error).
@@ -339,7 +341,8 @@ final class Session: ObservableObject {
         return true
     }
 
-    func setAccessStatus(expires: String, daysLeft: Int, allowed: Bool? = nil, devices: Int? = nil) {
+    func setAccessStatus(expires: String, daysLeft: Int, allowed: Bool? = nil, devices: Int? = nil, own: Bool? = nil) {
+        if let own { if planOwn != own { planOwn = own }; UserDefaults.standard.set(own, forKey: "accessOwn") }
         // only real changes: each assignment repaints everything on screen
         if accessExpiry != expires { accessExpiry = expires }
         if accessDaysLeft != daysLeft { accessDaysLeft = daysLeft }
@@ -404,7 +407,8 @@ final class Session: ObservableObject {
         setAccessStatus(expires: r["expires"] as? String ?? "",
                         daysLeft: r["daysLeft"] as? Int ?? -1,
                         allowed: allowed,
-                        devices: r["devices"] as? Int ?? 0)
+                        devices: r["devices"] as? Int ?? 0,
+                        own: (r["own"] as? Bool) ?? true)
         if allowed, addons.isEmpty, let assigned = r["addon"] as? String, !assigned.isEmpty {
             let u = API.normalizeAddress(assigned)
             // the probe only gives a prettier name, never a gate (Android finishAuth)
