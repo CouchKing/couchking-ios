@@ -1,0 +1,12 @@
+press select
+wait 1
+press menu
+wait 1.5
+shot m1
+press menu
+wait 2
+shot m2
+press menu
+wait 2
+shot m3
+tree
