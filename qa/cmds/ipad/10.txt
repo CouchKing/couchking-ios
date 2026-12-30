@@ -1,0 +1,9 @@
+wait 1
+shot style
+tap "Size, Normal"
+wait 1
+shot sizes
+tap "Huge"
+wait 1
+shot sized
+tree
