@@ -466,7 +466,7 @@ struct TVEpisodePage: View {
     private var resumePct: Int? {
         guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return nil }
         let p = s.split(separator: "|")
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, pos > 60_000 else { return nil }
+        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, pos > 60_000, pos < dur * 0.95 else { return nil }
         return Int(pos / dur * 100)
     }
 }
