@@ -1,0 +1,7 @@
+tap "Clear text"
+type "the office"
+wait 4
+tap "The Office" 1
+wait 5
+shot title
+tree
