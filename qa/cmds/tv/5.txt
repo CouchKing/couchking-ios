@@ -1,6 +1,0 @@
-press down 1
-wait .5
-press select
-wait 1.5
-shot del-ask
-tree

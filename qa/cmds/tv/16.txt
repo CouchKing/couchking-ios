@@ -1,9 +1,0 @@
-relaunch
-waitfor "Who's watching?" 20
-wait 1
-press select
-wait 4
-tap "Search"
-wait 2
-shot search
-tree

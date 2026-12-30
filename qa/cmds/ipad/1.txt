@@ -1,8 +1,0 @@
-hold "watcher"
-wait 1.5
-shot hold-menu
-tree
-tap "~Delete" 0
-wait 1.5
-shot del-ask
-tree
