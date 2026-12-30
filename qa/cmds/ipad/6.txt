@@ -1,0 +1,5 @@
+tree
+xy 750 407
+wait 1.5
+shot sizes
+tree
