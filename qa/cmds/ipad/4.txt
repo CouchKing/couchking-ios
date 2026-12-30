@@ -1,0 +1,4 @@
+tap "Delete profile"
+wait 1.5
+shot del-ask
+tree
