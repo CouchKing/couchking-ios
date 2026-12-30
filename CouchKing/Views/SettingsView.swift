@@ -213,7 +213,7 @@ struct SettingsView: View {
     /// access line; a guest taps it to sign in.
     private var userCard: some View {
         let letter = String((session.email.first ?? "G")).uppercased()
-        let expired = session.signedIn && !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0
+        let expired = session.signedIn && !session.accessExpiry.isEmpty && session.accessDaysLeft < 0
         return Button { if !session.signedIn { showLogin = true } } label: {
             HStack(spacing: 14) {
                 Text(letter).font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
@@ -248,11 +248,11 @@ struct SettingsView: View {
         if session.accessDaysLeft > 3650 { return "Lifetime access" + dev }
         // ≤ 0 days = EXPIRED/REVOKED — no ambiguous "expires today" (revoked should read
         // as gone, not like they still have access today)
-        if !session.accessExpiry.isEmpty && session.accessDaysLeft <= 0 {
+        if !session.accessExpiry.isEmpty && session.accessDaysLeft < 0 {
             return "⛔ Subscription expired — renew to keep watching"
         }
         if !session.accessExpiry.isEmpty {
-            return "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left" + dev
+            return (session.accessDaysLeft == 0 ? "Access ends today" : "Access through \(session.accessExpiry) · \(session.accessDaysLeft) days left") + dev
         }
         return "Signed in" + dev
     }
