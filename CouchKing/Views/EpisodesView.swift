@@ -443,6 +443,7 @@ struct StreamList: View {
     var autoplay = false             // Continue Watching resume: play the first stream on arrival
     var playTap = 0                  // counts taps on the page's Play button: plays the first stream
     var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
+    var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
     @State private var warming = false
@@ -508,7 +509,15 @@ struct StreamList: View {
             if !loading && !warming { Task { await load() } }
         }
         .onChange(of: play?.id) { open in
-            guard open == nil, let onLeft, let last = PlayerView.lastEpisode, last.show == meta.id,
+            guard open == nil else { return }
+            if let onClosed {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))   // let the player finish closing first
+                    if play == nil { onClosed() }
+                }
+                return
+            }
+            guard let onLeft, let last = PlayerView.lastEpisode, last.show == meta.id,
                   last.season != season || last.episode != episode else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))   // let the player finish closing first
@@ -697,6 +706,7 @@ struct StreamSheet: View {
     var episode: Int? = nil
     var episodes: [Episode] = []
     var autoplay = false
+    var onClosed: (() -> Void)? = nil
     @State private var moved: [Int]? = nil      // [season, episode] the player was left on after Next
     private var nowSeason: Int? { moved?[0] ?? season }
     private var nowEpisode: Int? { moved?[1] ?? episode }
@@ -704,7 +714,7 @@ struct StreamSheet: View {
         NavigationStack {
             ScrollView {
                 StreamList(meta: meta, season: nowSeason, episode: nowEpisode, episodes: episodes,
-                           autoplay: autoplay && moved == nil, onLeft: { s, e in moved = [s, e] })
+                           autoplay: autoplay && moved == nil, onLeft: { s, e in moved = [s, e] }, onClosed: onClosed)
                     .id(moved)
                     .padding(14)
             }
@@ -722,9 +732,10 @@ struct ResumeSheet: View {
     let item: CWItem
     @State private var ready = false
     @State private var ep: Episode?
+    @State private var watched = false   // the player closed: the show's page at the episode they're on (AJ Dec 29)
     var body: some View {
         Group {
-            if session.pref("cwTitlePage", false) {   // "Continue Watching opens: Title page" (this profile)
+            if watched || session.pref("cwTitlePage", false) {   // "Continue Watching opens: Title page" (this profile)
                 NavigationStack {
                     #if os(tvOS)
                     TVDetail(meta: item.meta).navigationDestination(for: Meta.self) { TVDetail(meta: $0) }
@@ -733,12 +744,12 @@ struct ResumeSheet: View {
                     #endif
                 }
             } else if item.meta.type != "series" {
-                StreamSheet(meta: item.meta, autoplay: true)
+                StreamSheet(meta: item.meta, autoplay: true, onClosed: { watched = true })
             } else if !ready {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
                     .task { ep = await session.resumeEpisode(item); ready = true }
             } else if let ep {
-                StreamSheet(meta: item.meta, season: ep.season, episode: ep.episode, autoplay: true)
+                StreamSheet(meta: item.meta, season: ep.season, episode: ep.episode, autoplay: true, onClosed: { watched = true })
             } else {
                 NavigationStack {
                     #if os(tvOS)
