@@ -102,10 +102,16 @@ extension LiveTVView {
     func onNowStrip<Cards: View>(_ title: String, @ViewBuilder cards: () -> Cards) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.system(size: 16, weight: .bold)).padding(.horizontal, Platform.gutter)
+            #if os(macOS)
+            // a mouse has no sideways swipe: the cards fill rows down the page (same as the website)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10, alignment: .topLeading)], alignment: .leading, spacing: 10) { cards() }
+                .padding(.horizontal, Platform.gutter)
+            #else
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) { cards() }
                     .padding(.horizontal, Platform.gutter)
             }
+            #endif
         }
     }
 }
@@ -228,7 +234,7 @@ struct OnNowGameCard: View {
                 .lineLimit(1).padding(.top, 8)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(width: 210, alignment: .leading)
+        .frame(minWidth: 210, maxWidth: Platform.isMac ? .infinity : 210, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }
@@ -263,7 +269,7 @@ struct OnNowChannelCard: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 5)
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(width: 196, alignment: .leading)
+        .frame(minWidth: 196, maxWidth: Platform.isMac ? .infinity : 196, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }

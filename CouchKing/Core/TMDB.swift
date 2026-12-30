@@ -345,7 +345,8 @@ enum TMDB {
     static func people(_ q: String) async -> [Person] {
         results(await get("/search/person", "query=\(enc(q))&include_adult=false")).compactMap { o in
             guard let id = o["id"] as? Int, let n = o["name"] as? String else { return nil }
-            return Person(id: id, name: n, profile: img(o["profile_path"] as? String, "w185"),
+            guard let pic = img(o["profile_path"] as? String, "w185") else { return nil }   // no photo = not shown, same everywhere
+            return Person(id: id, name: n, profile: pic,
                           known: o["known_for_department"] as? String ?? "")
         }
     }

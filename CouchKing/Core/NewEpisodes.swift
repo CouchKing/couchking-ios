@@ -308,7 +308,9 @@ extension Session {
     private func shown(_ items: [CWItem]) -> [CWItem] {
         let boosts = epBoosts(), stamps = pstate()["addedTs"] as? [String: Any]
         return items.filter { it in
-            it.meta.type != "series" || !isWatched(it.id) || StateMerge.stamp(stamps?["wt:" + it.id]) == 0
+            let kept = StateMerge.stamp(stamps?["kp:" + it.id])
+            if kept > 0 && kept >= StateMerge.stamp(stamps?["wt:" + it.id]) { return true }
+            return it.meta.type != "series" || !isWatched(it.id) || StateMerge.stamp(stamps?["wt:" + it.id]) == 0
                 || (boosts[it.id] ?? 0) > 0 || replaying(it.id, key: it.resumeKey, mark: it.id)
         }
     }

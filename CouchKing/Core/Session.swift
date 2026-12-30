@@ -1086,11 +1086,17 @@ extension Session {
         var removed = ps["removedTs"] as? [String: Any] ?? [:]
         let now = nowMs()
         let show = meta.type == "series"
+        // Marked watched BY HAND while it was in Continue Watching: it stays in the row, wearing the eye, until Clear
+        // Progress (AJ Dec 29). Really watching something to the end still takes it off. "kp:" is as new as the mark
+        // itself for as long as that hand-made mark is the last word. Same rule on Android and web.
+        func keep() {
+            if (ps["continue"] as? [[String: Any]] ?? []).contains(where: { $0["id"] as? String == meta.id }) { added["kp:" + meta.id] = now }
+        }
         // its eye was off for a new episode: this press marks it watched AGAIN, it doesn't take the mark away
         if show, ids.contains(meta.id), !eyeOn(meta.id) {
             let old = StateMerge.stamp(added["wt:" + meta.id])
             for id in ids where id.hasPrefix(meta.id + ":") && StateMerge.stamp(added["wt:" + id]) == old { added["wt:" + id] = now }
-            added["wt:" + meta.id] = now
+            added["wt:" + meta.id] = now; keep()
             ps["addedTs"] = added
             setPstate(ps); setEpBoost(meta.id, 0)
             Task { await markShowEpisodes(meta.id, at: now) }
@@ -1112,13 +1118,7 @@ extension Session {
             ids.append(meta.id)
             if !wt.contains(where: { $0["id"] as? String == meta.id }) { wt.insert(meta.dict, at: 0) }
             added["wt:" + meta.id] = now; removed["wt:" + meta.id] = nil
-            // a finished MOVIE leaves Continue Watching, with the stamp that keeps the next sync from putting it
-            // back; a show stays, so its next new episode still brings it to the front (Dec 29)
-            var cw = ps["continue"] as? [[String: Any]] ?? []
-            if !show, cw.contains(where: { $0["id"] as? String == meta.id }) {
-                cw.removeAll { $0["id"] as? String == meta.id }
-                ps["continue"] = cw; removed["cw:" + meta.id] = now
-            }
+            keep()
         }
         ps["watchedIds"] = ids; ps["watchedTitles"] = wt
         ps["addedTs"] = added; ps["removedTs"] = removed

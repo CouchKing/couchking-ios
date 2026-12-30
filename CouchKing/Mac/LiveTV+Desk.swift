@@ -2,13 +2,13 @@
 import SwiftUI
 import AppKit
 
-// Live TV on the Mac (iPhone / Android TV parity, Dec 26): "Live TV" + two buttons — On Now ·
-// Guide — the search box and the region menu; the page always opens on the Guide.
+// Live TV on the Mac (iPhone / Android TV parity, Dec 26): two buttons — On Now · Guide — and
+// the search box; the page always opens on the Guide. No title, country menu or day buttons (AJ Dec 29).
 // • Guide = the drawn guide ("guide v3", TV/GuideCanvas+TV.swift — the same canvas iPhone, iPad
-//   and Apple TV use) with the Jump To list down its left side (🔎 Search first, then every
+//   and Apple TV use) with the Jump To list down its left side (every
 //   section in grid order: Favorites, live games, Upcoming … Local and 24/7 last). Wheel /
 //   trackpad pans it both ways, the row under the pointer fills the detail card, click = watch,
-//   right-click = ★ favorite, arrow keys walk it after a click.
+//   right-click = ★ favorite, arrow keys walk it.
 // • On Now = AJ's stream when he is live, live game cards (logos, scores, clock, LIVE / HALFTIME
 //   / BREAK), Coming up, today's finals, favorite and recent channels, then "<Section> on now" —
 //   the iPhone page itself (Views/LiveOnNow.swift).
@@ -51,12 +51,10 @@ extension LiveTVView {
         .background(Desk.bg)
     }
 
-    // MARK: head — title · On Now · Guide · search · region
+    // MARK: head — On Now · Guide · search
 
     private var deskHead: some View {
         HStack(spacing: 8) {
-            Text("Live TV").font(.system(size: 24, weight: .bold)).foregroundStyle(Desk.fg)
-                .padding(.trailing, 10)
             if !locked {
                 ForEach(chips, id: \.self) { c in
                     let on = chip == c && !searching
@@ -82,20 +80,6 @@ extension LiveTVView {
                     .frame(width: 240)
                     .background(Desk.hex(0x1C1C22), in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(deskSearchFocus ? Desk.accent : Desk.hex(0x3A3A44), lineWidth: 1))
-                Menu {
-                    ForEach(regionOptions) { r in
-                        Button(r.code == region ? "✓ " + r.chip : r.chip) { setRegion(r.code) }
-                    }
-                } label: {
-                    Text(regionOptions.first { $0.code == region }?.chip ?? "🌎 USA")
-                        .font(.system(size: 14.4)).foregroundStyle(DeskLive.selectFg)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .padding(.horizontal, 11.2).padding(.vertical, 7.2)
-                .background(Desk.card2, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(DeskLive.border, lineWidth: 1))
-                .help("Region")
             }
         }
         .padding(.horizontal, Platform.gutter)
@@ -120,17 +104,16 @@ extension LiveTVView {
         if guide.channels.isEmpty {
             DeskLive.loadingText(loading ? "Loading the guide…" : "No guide right now.")
         } else {
-            // the drawn guide fills what is left of the window under the head, the day tabs and
+            // the drawn guide fills what is left of the window under the head and
             // (today only) the recent strip — the panel takes its canvas height from this value
             let recent = day == 0 && guide.recent.contains { id in
                 guide.channels.contains { $0.id == id } || guide.favChannels.contains { $0.id == id }
             }
-            let free = height - Desk.pageTop - 62 - 44 - (recent ? 70 : 0) - 14
+            let free = height - Desk.pageTop - 62 - (recent ? 70 : 0) - 14
             GuideV3Panel(guide: shownGuide, day: $day, now: now,
                          onTune: { tuneChannel($0) },
                          onFav: { toggleFav($0) },
-                         full: true, extras: region.isEmpty ? extras : [],
-                         onSearch: { deskSearchFocus = true })
+                         full: true, extras: region.isEmpty ? extras : [])   // no Search in Jump To: the box is right above
                 .environment(\.ckGuideHeight, free + 230)
                 .buttonStyle(.plain)
         }
