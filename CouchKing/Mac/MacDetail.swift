@@ -369,10 +369,11 @@ struct MacEpisodePage: View {
     let meta: Meta
     let episodes: [Episode]
     let autoplay: Bool
+    let onClosed: (() -> Void)?
     @State private var ep: Episode      // follows the player: leaving it after Next lands on that episode
     @State private var moved = false    // …and doesn't start by itself then
-    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false) {
-        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; _ep = State(initialValue: ep)
+    init(meta: Meta, ep: Episode, episodes: [Episode], autoplay: Bool = false, onClosed: (() -> Void)? = nil) {
+        self.meta = meta; self.episodes = episodes; self.autoplay = autoplay; self.onClosed = onClosed; _ep = State(initialValue: ep)
     }
 
     private var resumePct: Int? {
@@ -412,7 +413,7 @@ struct MacEpisodePage: View {
                             StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
                                        onLeft: { s, e in
                                            if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
-                                       })
+                                       }, onClosed: onClosed)
                                 .id(ep.id)
                                 .frame(maxWidth: 760)
                         }

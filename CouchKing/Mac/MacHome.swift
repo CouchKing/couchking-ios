@@ -209,13 +209,14 @@ struct MacResume: View {
     let item: CWItem
     @State private var episodes: [Episode]?
     @State private var target: Episode?   // the one they are on, or the next one out
+    @State private var watched = false   // the player closed: the show's page at the episode they're on (AJ Dec 29)
 
     var body: some View {
         Group {
             if item.meta.type == "series" {
                 if let episodes {
-                    if let ep = target {
-                        MacEpisodePage(meta: item.meta, ep: ep, episodes: episodes, autoplay: true)
+                    if let ep = target, !watched {
+                        MacEpisodePage(meta: item.meta, ep: ep, episodes: episodes, autoplay: true, onClosed: { watched = true })
                     } else {
                         MacDetail(meta: item.meta)
                     }
