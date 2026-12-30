@@ -41,8 +41,7 @@ struct EpisodesView: View {
     let scrollTo: (String) -> Void
     private let all: [Episode]       // parsed once per list, not on every use
     @State private var season = 1
-    @State private var pick: Episode?
-    @State private var pickZero = false     // "Start from beginning": the one in `pick` starts at 0:00
+    @State private var pick: Episode?       // "Start from beginning" in an episode's hold menu: plays from 0:00
     @State private var detail: Episode?
     @State private var listFor: Episode?    // "Stream list": the episode's page with every stream
     @State private var landed = false
@@ -120,8 +119,7 @@ struct EpisodesView: View {
             let now = target?.id
             ForEach(episodes) { ep in
                 EpisodeRow(meta: meta, ep: ep, current: ep.id == now,
-                           onPlay: { pickZero = false; pick = ep }, onDetail: { detail = ep },
-                           onList: { listFor = ep }, onRestart: { pickZero = true; pick = ep })
+                           onDetail: { detail = ep }, onList: { listFor = ep }, onRestart: { pick = ep })
             }
             if episodes.isEmpty { Text("No episodes listed yet.").font(.footnote).foregroundStyle(.secondary) }
         }
@@ -143,7 +141,7 @@ struct EpisodesView: View {
         .sheet(item: $pick) { ep in
             // played straight from the list: closing the player is back on the list
             StreamSheet(meta: meta, season: ep.season, episode: ep.episode, episodes: all, autoplay: true,
-                        fromZero: pickZero, onClosed: { pick = nil })
+                        fromZero: true, onClosed: { pick = nil })
                 .ckDetents()
         }
         .sheet(item: $detail) { ep in
@@ -179,12 +177,12 @@ struct EpisodeRow: View {
     let meta: Meta
     let ep: Episode
     var current = false
-    let onPlay: () -> Void
     let onDetail: () -> Void
     var onList: () -> Void = {}       // hold → Stream list
     var onRestart: () -> Void = {}    // hold → Start from beginning
 
-    /// "Play buttons" on (this profile): a tap plays it; the streams are in the hold menu then (AJ Dec 30).
+    /// "Play buttons" on (this profile): its page has Play / Resume, so the hold menu offers the streams
+    /// and a start from 0:00. A tap opens the page either way (AJ Dec 30).
     private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
     private var watched: Bool { session.isWatched(ep.id) }
     /// Resume fraction from the synced positions map ("pos|dur|ts") — refreshed live by the pull.
@@ -197,7 +195,7 @@ struct EpisodeRow: View {
 
     var body: some View {
         Button {
-            if session.canStream { if plays { onPlay() } else { onDetail() } } else { session.toggleEpisodeWatched(ep.id) }
+            if session.canStream { onDetail() } else { session.toggleEpisodeWatched(ep.id) }
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 ZStack(alignment: .bottom) {
@@ -844,7 +842,7 @@ struct ResumeSheet: View {
     @State private var watched = false   // the player closed: the show's page at the episode they're on (AJ Dec 29)
     var body: some View {
         Group {
-            if watched || session.pref("cwTitlePage", false) {   // "Continue Watching opens: Title page" (this profile)
+            if watched || session.pref("playButtons", false) {   // Play buttons on (this profile): the title's page, where Resume is
                 NavigationStack {
                     #if os(tvOS)
                     TVDetail(meta: item.meta).navigationDestination(for: Meta.self) { TVDetail(meta: $0) }

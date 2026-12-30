@@ -242,9 +242,6 @@ struct HubKidsSettings: View {
             HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
                 session.setPref("stillEps", (ask + 1) % 11)
             }
-            HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Title page" : "Resume") {
-                session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
-            }
             HubSwitch(label: "Play buttons", key: "playButtons", def: false)
             HubToggle(label: "Subtitles", on: subLang != "off") { session.setPref("subLang", $0 ? "en" : "off") }
             HubRow(label: "Subtitle size", value: sizes[cur].0) {

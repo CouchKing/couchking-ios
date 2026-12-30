@@ -535,9 +535,6 @@ struct HubPlayer: View {
             HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
                 session.setPref("stillEps", (ask + 1) % 11)
             }
-            HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Title page" : "Resume") {
-                session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
-            }
             HubSwitch(label: "Play buttons", key: "playButtons", def: false)
             HubRow(label: "Seek step", value: "\(seek)s") {
                 let steps = [5, 10, 15, 30]

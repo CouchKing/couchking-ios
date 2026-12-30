@@ -32,7 +32,7 @@ struct MacHome: View {
                         ForEach(cw) { item in
                             Button {
                                 session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                                resume = item; asPage = session.pref("cwTitlePage", false); resuming = true
+                                resume = item; asPage = session.pref("playButtons", false); resuming = true
                             } label: {
                                 DeskPoster(meta: item.meta, progress: item.progress, newEps: item.newEps,
                                            episodeChip: chip(item.resumeKey), continueTile: true,

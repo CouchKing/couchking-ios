@@ -292,7 +292,7 @@ struct MacEpisodeRow: View {
     @State private var start = false     // play the first stream on arrival
     @State private var zero = false      // …from 0:00 (Start from beginning)
     @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
-    /// "Play buttons" on (this profile): a click plays it; the streams are in the right-click menu then.
+    /// "Play buttons" on (this profile): its page has Play / Resume; the menu offers the streams and a start from 0:00.
     private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
 
     private var watched: Bool { session.isWatched(ep.id) }
@@ -356,7 +356,7 @@ struct MacEpisodeRow: View {
             .padding(.horizontal, 13.6).padding(.vertical, 10.4)
             .background(hover && !ep.unaired ? Desk.card2 : Desk.card, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
-            .onTapGesture { if !ep.unaired { start = plays; zero = false; listOnly = false; open = true } }
+            .onTapGesture { if !ep.unaired { start = false; zero = false; listOnly = false; open = true } }
             .ckMenu {
                 if plays {
                     Button("Stream list") { start = false; zero = false; listOnly = true; open = true }

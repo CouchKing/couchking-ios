@@ -398,7 +398,7 @@ struct TVEpisodeCard: View {
     @State private var start = false     // play the first stream on arrival
     @State private var zero = false      // …from 0:00 (Start from beginning)
     @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
-    /// "Play buttons" on (this profile): select plays it; the streams are in the hold menu then.
+    /// "Play buttons" on (this profile): its page has Play / Resume; the menu offers the streams and a start from 0:00.
     private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
 
     private var watched: Bool { session.isWatched(ep.id) }
@@ -412,7 +412,7 @@ struct TVEpisodeCard: View {
 
     var body: some View {
         let blur = !watched && session.pref("blurUnwatched", false)
-        Button { if !ep.unaired { start = plays; zero = false; listOnly = false; open = true } } label: {
+        Button { if !ep.unaired { start = false; zero = false; listOnly = false; open = true } } label: {
             VStack(alignment: .leading, spacing: TV.dp(3)) {
                 ZStack {
                     AsyncImage(url: URL(string: ep.thumb ?? "")) { img in img.resizable().aspectRatio(contentMode: .fill) }

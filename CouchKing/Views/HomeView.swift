@@ -33,7 +33,7 @@ struct HomeView: View {
                     if session.canStream && !cw.isEmpty {
                         ContinueRow(items: cw) { item in
                             session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                            if session.pref("cwTitlePage", false) { titlePage = item } else { resume = item }
+                            if session.pref("playButtons", false) { titlePage = item }   // Play buttons on: the title's page else { resume = item }
                         }
                     }
                     // per-profile row toggle (AJ Nov 15) — gate the PAINT too so OFF bites on
