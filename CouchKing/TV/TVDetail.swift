@@ -543,25 +543,25 @@ struct TVEpisodePage: View {
                             .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
                         if let d = ep.overview, !d.isEmpty {
                             Text(d).font(.system(size: TV.sp(15.5))).foregroundStyle(TV.detailDesc).lineSpacing(TV.dp(3))
-                                .lineLimit(buttons ? 6 : 4)
+                                .lineLimit(5)
                                 .frame(width: TV.dp(520), alignment: .leading).padding(.top, TV.dp(4))
                         }
-                        if buttons {
-                            streams(extra: AnyView(WatchedPill(id: ep.id)), first: forceList).padding(.top, TV.dp(14))
+                        // ONE LAYOUT (AJ Dec 31): the setting off is the setting on with "Stream list"
+                        // picked — Mark watched, then the streams, the same size in the same place
+                        if session.canStream {
+                            streams(extra: AnyView(WatchedPill(id: ep.id)), first: !buttons || forceList).padding(.top, TV.dp(14))
                         } else {
-                            WatchedPill(id: ep.id).padding(.top, TV.dp(8)).focusSection()
+                            WatchedPill(id: ep.id).padding(.top, TV.dp(14)).focusSection()
                         }
                     }
                     Spacer(minLength: 0)
-                    // a little smaller over the stream strip
-                    EpisodeStillCard(ep: ep, width: TV.dp(buttons ? 300 : 230), corner: TV.dp(12), back: TV.card)
+                    // the same size and place whichever way this profile plays (AJ Dec 31), sized so the
+                    // stream strip fits under the header too
+                    EpisodeStillCard(ep: ep, width: TV.dp(280), corner: TV.dp(12), back: TV.card)
                         .id(ep.id)
                 }
-                if !buttons && session.canStream {
-                    streams(extra: nil, first: true).padding(.top, TV.dp(6))
-                }
             }
-            .padding(.leading, TV.dp(30)).padding(.top, TV.dp(buttons ? 64 : 34)).padding(.trailing, TV.dp(40))
+            .padding(.leading, TV.dp(30)).padding(.top, TV.dp(48)).padding(.trailing, TV.dp(40))
         }
         .ignoresSafeArea()
     }

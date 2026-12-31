@@ -371,7 +371,9 @@ struct EpisodeDetailView: View {
     private var watched: Bool { session.isWatched(ep.id) }
     /// Settings → Play buttons (this profile): Play / Resume lead the buttons; otherwise the stream list follows them.
     /// "Stream list" picked there puts the list where the buttons were; nothing else on the page moves.
-    private var buttonsPage: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
+    /// ONE LAYOUT (AJ Dec 31): the setting off is the setting on with "Stream list" picked — Mark watched and
+    /// ⬇, then the streams, in the same place.
+    private var buttonsPage: Bool { session.canStream && !ep.unaired }
     /// iPad with the room: the picture beside the words, like the Mac. Settled once, when the page
     /// opens, so turning the iPad never rebuilds the page under a playing episode.
     @State private var wide: Bool?
@@ -426,7 +428,8 @@ struct EpisodeDetailView: View {
                    onLeft: { s, e in
                        if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
                    },
-                   rowExtra: buttonsPage ? AnyView(HStack(spacing: 10) { WatchedPill(id: ep.id); download }) : nil)
+                   rowExtra: buttonsPage ? AnyView(HStack(spacing: 10) { WatchedPill(id: ep.id); download }) : nil,
+                   heading: true)
             .id(ep.id)
     }
     /// Under the words: the buttons (Play buttons on) or Mark watched and ⬇ alone.
@@ -443,11 +446,11 @@ struct EpisodeDetailView: View {
                         HStack(alignment: .top, spacing: 20) {
                             VStack(alignment: .leading, spacing: 12) { headText; underText }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            EpisodeStillCard(ep: ep, width: min(420, (geo.size.width - 52) * (buttonsPage ? 0.45 : 0.38)),
+                            EpisodeStillCard(ep: ep, width: min(420, (geo.size.width - 52) * 0.45),   // the same in both modes
                                              corner: 14, back: Theme.card)
                                 .id(ep.id)
                         }
-                        .padding(.top, buttonsPage ? 14 : 4)
+                        .padding(.top, 14)
                     } else {
                         EpisodeStill(url: ep.thumb ?? "", back: Theme.card).id(ep.id)
                         .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
@@ -459,13 +462,8 @@ struct EpisodeDetailView: View {
                     // STREAMS RIGHT HERE (AJ: "when I click an episode it should pop up the
                     // streams and description on one page") — no extra Play step; they load
                     // as soon as the page opens, Stremio-style.
-                    if buttonsPage {
-                        // the buttons are up with the words
-                    } else if session.canStream && !ep.unaired {
-                        // Play buttons on: the list brings its own heading when it is asked for
-                        if !session.pref("playButtons", false) { Text("Streams").font(.headline).padding(.top, 4) }
-                        streams
-                    } else if ep.unaired {   // a real card, not just the small date line
+                    // (they are up with the words, under Mark watched, in either mode)
+                    if ep.unaired {   // a real card, not just the small date line
                         VStack(alignment: .leading, spacing: 4) {
                             Text("This episode hasn't aired yet").font(.headline)
                             if !ep.airDate.isEmpty { Text(ep.noDate ? "There is no date yet." : "It airs \(ep.airDate).").font(.subheadline).foregroundStyle(Theme.gold) }
@@ -587,6 +585,27 @@ struct PlayButtons: View {
     /// Nothing to play after all: the button stays where it was, grey, saying why ("Not out yet",
     /// "Getting this ready"). It does nothing, but the Apple TV remote can still rest on it.
     var off: String? = nil
+    /// What Play will start, once the streams are in: "1080p", "4K", "CAM" — a small tag on the right of
+    /// the button, red for a camera copy, so nobody presses Play expecting better (AJ Dec 31).
+    var quality: String? = nil
+
+    /// The tag for a stream: what follows "CouchKing |" in its name ("⚡ CouchKing | 1080p" → "1080p"),
+    /// the parts joined by " · ". nil when the name says nothing of the kind.
+    static func quality(of stream: [String: Any]?) -> String? {
+        // a "getting ready" stand-in says a percent or "Queued" there, not a quality
+        guard let stream, !PlayRequest.isPlaceholder(stream),
+              let name = stream["name"] as? String, let r = name.range(of: "CouchKing") else { return nil }
+        let parts = name[r.upperBound...].split(whereSeparator: { $0 == "|" || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let first = parts.first else { return nil }
+        let all = parts.joined(separator: " · ")
+        return all.count <= 16 ? all : first     // a long one would crowd the button: its first part says it
+    }
+    /// A camera / telesync / screener copy.
+    static func rough(_ quality: String) -> Bool {
+        quality.range(of: #"\b(hd)?(cam|ts|tc)\b|telesync|telecine|screener|\b(dvd)?scr\b"#,
+                      options: [.regularExpression, .caseInsensitive]) != nil
+    }
 
     private var restart: Bool { at > 0 && off == nil }   // there is a spot to resume from
     /// The small line under Play / Resume: "S5 E5 · from 15:04", "from 15:04", "S5 E5" or nothing.
@@ -672,8 +691,18 @@ struct PlayButtons: View {
                     }
                 }
                 .lineLimit(1)
+                .fixedSize()                 // "Resume" / "from 15:00" is never cut short for the tag
+                .layoutPriority(1)
+                if let q = quality, pending != false {
+                    Text(q).font(.system(size: PlayPill.u(11.5), weight: .heavy)).lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, PlayPill.u(8)).padding(.vertical, PlayPill.u(3))
+                        .background(PlayButtons.rough(q) ? Color(red: 0.86, green: 0.15, blue: 0.2) : Color.black.opacity(0.28),
+                                    in: Capsule())
+                        .padding(.leading, PlayPill.u(4))
+                }
             }
-            .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(24))
+            .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(quality == nil ? 24 : 14))
             .frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(PlayPill(primary: true))
@@ -797,6 +826,7 @@ struct StreamList: View {
     var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
     var rowExtra: AnyView? = nil              // one more button beside Play (or above the list when there is no Play)
     var focusFirst = false                    // Apple TV: the cursor goes to the first stream when the list arrives
+    var heading = false                       // an episode page: "Streams" stands over the list in either mode
     @State private var showList = false       // "Stream list" picked from a Play button's hold menu
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
@@ -870,7 +900,7 @@ struct StreamList: View {
             Text(notice).font(.caption).foregroundStyle(.secondary)
         }
         if let rowExtra { rowExtra }
-        if buttonsOn && !streams.isEmpty { listHeader }
+        if (buttonsOn || heading) && !streams.isEmpty { listHeader }
         streamRows
     }
 
@@ -903,8 +933,17 @@ struct StreamList: View {
             // one button through all of it, so it never moves and the Apple TV cursor stays on it
             PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
                         play: { press(zero: false) }, fromStart: { press(zero: true) },
-                        list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra, off: offWhy)
-            if planBlock == nil && !loading { emptyNote }
+                        list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra, off: offWhy,
+                        quality: planBlock == nil ? PlayButtons.quality(of: playable) : nil)
+            if planBlock == nil && !loading {
+                if offWhy != nil && streams.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("We're still finding a copy of this one, so there's nothing to play yet. Check back in a few minutes.")
+                            .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        Button("Try again") { Task { await load() } }.font(.footnote)
+                    }
+                } else { emptyNote }
+            }
             if !notice.isEmpty {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
             }
@@ -922,7 +961,7 @@ struct StreamList: View {
     /// Rows that only say something (no address) = the server says it is not out; no rows = no copy yet.
     private var offWhy: String? {
         guard !loading, !warming, playable == nil, planBlock == nil else { return nil }
-        return streams.isEmpty ? "Getting this ready" : "Not out yet"
+        return streams.isEmpty ? "Not ready yet" : "Not out yet"
     }
     /// "It airs Friday, January 8, 2027." when the date is known and still to come; nil otherwise.
     private var comingText: String? {
@@ -1102,6 +1141,7 @@ struct StreamList: View {
         req.streamWindows = PlayerWindows(stream: s)
         req.subtitles = s["subtitles"] as? [[String: Any]] ?? []
         req.placeholder = PlayRequest.isPlaceholder(s)
+        req.quality = PlayButtons.quality(of: s)
         let sid = streamId
         req.streamPath = "/stream/\(season != nil && episode != nil ? "series" : (meta.type == "tv" ? "tv" : "movie"))/\(sid).json"
         if meta.type == "tv" {
@@ -1269,6 +1309,7 @@ struct PlayRequest: Identifiable {
     var placeholder = false                  // "not yet available" clip → loop + re-probe + hot-swap
     var streamPath = ""                      // "/stream/<type>/<sid>.json" to re-request the list
     var fromStart = false                    // Start from beginning: opens at 0:00, no saved or server spot
+    var quality: String? = nil               // "1080p" / "4K" / "CAM" of the copy, for the loading screen; nil = not known
     // OFFLINE PLAY (iPhone Downloads, Android offlinePlay parity): the url is a LOCAL file —
     // the player skips every server lane (slot beat, /player/resume, probe, remux, v3 subs);
     // intro/credits windows + downloaded .srt files ride in on the request, captured at

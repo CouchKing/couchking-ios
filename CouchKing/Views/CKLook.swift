@@ -72,6 +72,7 @@ struct CKStage: View {
     let logo: String?
     let name: String
     var episode = ""
+    var quality: String? = nil    // the copy that is starting: "1080p", "4K", "CAM" (red) — a small tag under the lines
     var status = ""
     var note = ""
     var percent = -1
@@ -116,6 +117,12 @@ struct CKStage: View {
                 if !episode.isEmpty {
                     Text(episode).font(.system(size: CKSize.sub, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92)).multilineTextAlignment(.center).lineLimit(2)
+                }
+                if let q = quality, !q.isEmpty {
+                    Text(q).font(.system(size: CKSize.small, weight: .heavy)).foregroundStyle(.white).lineLimit(1)
+                        .padding(.horizontal, CKSize.small * 0.8).padding(.vertical, CKSize.small * 0.3)
+                        .background(PlayButtons.rough(q) ? Color(red: 0.86, green: 0.15, blue: 0.2) : Color.white.opacity(0.18),
+                                    in: Capsule())
                 }
                 if percent > 0 {
                     CKBar(value: Double(percent) / 100, height: CKSize.barH).frame(width: CKSize.barW)

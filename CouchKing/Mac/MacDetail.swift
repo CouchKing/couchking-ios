@@ -437,7 +437,6 @@ struct MacEpisodePage: View {
     // The website's episode page: the episode's picture on the right, its name large on the left,
     // one row of buttons; the stream list, when that is what this profile uses, under the whole header.
     var body: some View {
-        let buttons = buttonsPage
         GeometryReader { geo in
             ScrollView {
                 ZStack(alignment: .top) {
@@ -446,23 +445,19 @@ struct MacEpisodePage: View {
                         HStack(alignment: .top, spacing: 40) {
                             VStack(alignment: .leading, spacing: 0) {
                                 headText
-                                if buttons { streams(extra: AnyView(watchedPill)).padding(.top, 22) }
-                                else { watchedPill.padding(.top, 18) }
+                                // ONE LAYOUT (AJ Dec 31): the setting off is the setting on with "Stream list"
+                                // picked — Mark watched, then the streams, the same size in the same place
+                                if session.canStream { streams(extra: AnyView(watchedPill)).padding(.top, 22) }
+                                else { watchedPill.padding(.top, 22) }
                             }
                             .frame(maxWidth: 760, alignment: .leading)
                             Spacer(minLength: 0)
-                            // a little smaller over a list, so the list starts higher
-                            EpisodeStillCard(ep: ep, width: buttons ? min(440, max(280, geo.size.width * 0.34))
-                                                                    : min(360, max(240, geo.size.width * 0.28)),
-                                             back: Desk.card)
+                            // the same size and place whichever way this profile plays (AJ Dec 31): only what
+                            // is under the header differs
+                            EpisodeStillCard(ep: ep, width: min(440, max(280, geo.size.width * 0.34)), back: Desk.card)
                                 .id(ep.id)
                         }
-                        .padding(.top, geo.size.height * (buttons ? 0.11 : 0.04))   // a little down from the top
-                        if !buttons && session.canStream {
-                            // Play buttons on: the list brings its own heading
-                            if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams").padding(.top, 8) }
-                            streams(extra: nil)
-                        }
+                        .padding(.top, geo.size.height * 0.11)   // a little down from the top
                     }
                     .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
                 }
@@ -493,7 +488,7 @@ struct MacEpisodePage: View {
                    fromZero: fromZero, forceList: forceList,
                    onLeft: { s, e in
                        if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
-                   }, onClosed: onClosed, rowExtra: extra)
+                   }, onClosed: onClosed, rowExtra: extra, heading: true)
             .id(ep.id)
     }
 

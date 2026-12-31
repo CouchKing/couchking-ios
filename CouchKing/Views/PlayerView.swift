@@ -424,7 +424,7 @@ struct PlayerView: View {
         // CouchKing brand mark (AJ Sep 30, both directions).
         CKStage(art: request.meta.background ?? titleBackdrop,
                 logo: request.meta.logo ?? titleLogo, name: request.meta.name,
-                episode: episodeLine, status: isLive ? "Tuning" : "")
+                episode: episodeLine, quality: request.quality, status: isLive ? "Tuning" : "")
     }
 
     /// "S1 E3 · Occam's Razor" — empty for movies and live.
@@ -2571,6 +2571,7 @@ struct PlayerView: View {
         req.episodes = allEpisodes
         req.streamWindows = PlayerWindows(stream: st)
         req.subtitles = st["subtitles"] as? [[String: Any]] ?? []
+        req.quality = PlayButtons.quality(of: st)
         return req
     }
 
