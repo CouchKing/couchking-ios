@@ -76,14 +76,15 @@ struct TVScaleButton: ButtonStyle {
     }
 }
 
-/// "Couch" (#A855F7) + "King" (#F0F0F5) wordmark, 17sp bold, letterSpacing .02.
+/// "Couch" (#A855F7) + "King TV" (#F0F0F5) wordmark (Android rail: brandSpan("CouchKing TV"), 17sp bold,
+/// letterSpacing .02, maxLines 1). One Text: it stays on one line and, in the 190dp rail, shrinks as one
+/// piece before it would ever be cut.
 struct TVWordmark: View {
+    var size: CGFloat = TV.sp(17)
     var body: some View {
-        HStack(spacing: 0) {
-            Text("Couch").foregroundStyle(TV.couch)
-            Text("King").foregroundStyle(TV.king)
-        }
-        .font(.system(size: TV.sp(17), weight: .bold)).tracking(0.7)
+        (Text("Couch").foregroundColor(TV.couch) + Text("King TV").foregroundColor(TV.king))
+            .font(.system(size: size, weight: .bold)).tracking(0.7)
+            .lineLimit(1).minimumScaleFactor(0.75)
     }
 }
 #endif

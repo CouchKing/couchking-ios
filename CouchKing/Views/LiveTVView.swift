@@ -112,9 +112,51 @@ struct LiveTVView: View {
     }
 
     #if os(iOS)
+    /// The Guide is the whole page: no search results, no plan card in the way.
+    private var guideFills: Bool { !locked && !searching && chip == "Guide" && ckUseGuideV3 }
+
     var phonePage: some View {
         NavigationStack {
             GeometryReader { geo in
+                Group {
+                    if guideFills { guidePage(geo.size) } else { scrollPage(geo.size) }
+                }
+                .environment(\.ckGuideWidth, geo.size.width)
+                .environment(\.ckGuideHeight, geo.size.height)   // guide v3 canvas viewport
+            }
+            .ignoresSafeArea(.keyboard, edges: guideFills ? .bottom : [])   // the keyboard covers the guide, it doesn't squeeze it (search results still move up)
+            .background(Theme.bg)
+            .navigationTitle("")   // no "Live TV" headline and no country menu (AJ Dec 29): the search box leads the page
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $q, isPresented: $searchOpen, placement: .navigationBarDrawer(displayMode: .always), prompt: "Channels & shows airing soon")
+            .onSubmit(of: .search) { searchTask?.cancel(); Task { await runSearch() } }
+            .fullScreenCover(isPresented: $showMultiview) { MultiviewView() }
+        }
+    }
+
+    /// THE GUIDE PAGE DOES NOT SCROLL (Dec 31, AJ "cramped down and scrolling is odd"; Android pins the page and
+    /// sizes the guide to what is left of the screen). It used to sit inside the page's own up-and-down scroller
+    /// at a guessed height: the page moved under the finger as well as the guide, and with the recent strip
+    /// showing the last rows hung off the bottom. Now the buttons stay put and the guide gets every point below them.
+    private func guidePage(_ size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // a phone on its side has no room for the banner
+            if let c = creator, size.height >= 420 { CreatorBanner(info: c) }   // 🔴 only when AJ is live
+            chipsRow
+            if guide.channels.isEmpty && loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GuideV3Panel(guide: shownGuide, day: $day, now: now,
+                             onTune: { tuneChannel($0) },
+                             onFav: { toggleFav($0) },
+                             full: true, extras: region.isEmpty ? extras : [], fill: true)
+            }
+        }
+        .padding(.top, 8)
+        .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    private func scrollPage(_ size: CGSize) -> some View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                     if locked {
@@ -131,18 +173,11 @@ struct LiveTVView: View {
                         if searching { searchResults }
                         else if chip == "On Now" { onNowPanel }
                         else if chip == "Guide" {
-                            // GUIDE V3 (Nov 7): the canvas guide (TV/GuideCanvas+TV.swift) —
-                            // flip ckUseGuideV3 off to get the old GuideGrid back untouched.
-                            if ckUseGuideV3 {
-                                GuideV3Panel(guide: shownGuide, day: $day, now: now,
-                                             onTune: { tuneChannel($0) },
-                                             onFav: { toggleFav($0) },
-                                             full: true, extras: region.isEmpty ? extras : [])
-                            } else {
-                                GuideGrid(guide: shownGuide, day: $day, now: now,
-                                          onTune: { tuneChannel($0) },
-                                          onFav: { toggleFav($0) })
-                            }
+                            // the drawn guide has its own page (guidePage); this is the old grid, kept
+                            // for the day ckUseGuideV3 is switched off
+                            GuideGrid(guide: shownGuide, day: $day, now: now,
+                                      onTune: { tuneChannel($0) },
+                                      onFav: { toggleFav($0) })
                         }
                         else if chip == "★ Favorites" { channelList(guide.favChannels, empty: "Long-press a channel to add it here.") }
                         else if chip == "📅 Upcoming" { upcomingPanel }
@@ -152,18 +187,8 @@ struct LiveTVView: View {
                     }
                 }
                 .padding(.vertical, 8)
-                .frame(width: geo.size.width, alignment: .leading)
-                .environment(\.ckGuideWidth, geo.size.width)
-                .environment(\.ckGuideHeight, geo.size.height)   // guide v3 canvas viewport
+                .frame(width: size.width, alignment: .leading)
             }
-            }
-            .background(Theme.bg)
-            .navigationTitle("")   // no "Live TV" headline and no country menu (AJ Dec 29): the search box leads the page
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $q, isPresented: $searchOpen, placement: .navigationBarDrawer(displayMode: .always), prompt: "Channels & shows airing soon")
-            .onSubmit(of: .search) { searchTask?.cancel(); Task { await runSearch() } }
-            .fullScreenCover(isPresented: $showMultiview) { MultiviewView() }
-        }
     }
     #endif
 

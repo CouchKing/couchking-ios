@@ -69,6 +69,9 @@ struct TVWhoIsWatching: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
+                // brand header over the picker (Android showProfilePicker: 112dp logo + "CouchKing TV" 22sp bold)
+                Image("Logo").resizable().scaledToFit().frame(width: TV.dp(112), height: TV.dp(112))
+                TVWordmark(size: TV.sp(22)).fixedSize().padding(.top, TV.dp(6)).padding(.bottom, TV.dp(2))
                 Text("Who's watching?").font(.system(size: TV.sp(28), weight: .bold)).foregroundStyle(.white)
                     .padding(.top, TV.dp(8)).padding(.bottom, TV.dp(6))
                 Spacer().frame(height: TV.dp(26))
@@ -110,7 +113,7 @@ struct TVWhoIsWatching: View {
                     .padding(.top, TV.dp(10))
                 Spacer()
             }
-            .padding(.top, TV.dp(48)).padding(.horizontal, TV.dp(28))
+            .padding(.top, TV.dp(24)).padding(.horizontal, TV.dp(28))   // 24dp on TV (Android), the brand sits above the question
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(TV.bg.ignoresSafeArea())
             .focusScope(ns)
@@ -252,15 +255,23 @@ struct MacProfileManager: View {
         ZStack {
             (gate ? Desk.bg : Color.black.opacity(0.67)).ignoresSafeArea()
                 .onTapGesture { if !gate { onClose?() } }
-            VStack(alignment: .leading, spacing: 12.8) {
-                if choosing { chooseView }
-                else if editing != nil || creating { editView }
-                else { listView }
+            VStack(spacing: 20) {
+                if gate {   // the launch "who's watching": logo + "CouchKing TV" over the card (Android picker header)
+                    VStack(spacing: 8) {
+                        Image("Logo").resizable().scaledToFit().frame(width: 72, height: 72)
+                        DeskWordmark(size: 22).fixedSize()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12.8) {
+                    if choosing { chooseView }
+                    else if editing != nil || creating { editView }
+                    else { listView }
+                }
+                .padding(22.4)
+                .frame(minWidth: 340, alignment: .leading)
+                .fixedSize()
+                .background(Desk.card, in: RoundedRectangle(cornerRadius: 16))
             }
-            .padding(22.4)
-            .frame(minWidth: 340, alignment: .leading)
-            .fixedSize()
-            .background(Desk.card, in: RoundedRectangle(cornerRadius: 16))
             if let p = confirmDelete {
                 ConfirmCard(title: "Delete profile \"\(p.name)\"?", text: "Its library, progress and watched marks go with it.", confirm: "Delete") {
                     let wasCurrent = p.id == session.currentProfile
