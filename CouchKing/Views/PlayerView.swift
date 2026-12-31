@@ -2465,11 +2465,22 @@ struct PlayerView: View {
                 guard !Task.isCancelled, let base = session.addonBase(), !request.streamPath.isEmpty else { return }
                 let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
                 guard let r = try? await API.json(request.streamPath + "?u=\(u)", base: base),
-                      let list = r["streams"] as? [[String: Any]],
-                      let real = list.first(where: { !PlayRequest.isPlaceholder($0) && ($0["url"] as? String) != nil
-                                                     && $0["ckBlocked"] as? Bool != true })   // never hot-swap to the device-limit clip
-                else { continue }
-                await MainActor.run { hotSwap(real) }
+                      let list = r["streams"] as? [[String: Any]] else { continue }
+                let there = list.filter { !PlayRequest.isPlaceholder($0) && ($0["url"] as? String) != nil
+                                          && $0["ckBlocked"] as? Bool != true }   // never hot-swap to the device-limit clip
+                guard var real = there.first else { continue }
+                // anime: of the copies that are there now, the kind this profile watches
+                var mode = request.anime
+                if !list.contains(where: Anime.isNotice), Anime.isAnime(list) {
+                    let want = session.animeWant(request.meta.id)
+                    if let pick = Anime.pickRow(there, want: want) { real = pick }
+                    mode = Anime.mode(list: list, row: real, want: want)
+                }
+                let swap = real, how = mode
+                await MainActor.run {
+                    if how != animeMode { animeBegin(how) }
+                    hotSwap(swap)
+                }
                 return
             }
         }

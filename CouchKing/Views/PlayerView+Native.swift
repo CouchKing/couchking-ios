@@ -214,7 +214,8 @@ extension PlayerView {
     func adoptNativeTracks(_ n: NativeEngine) {
         let all = n.tracks()
         nativeAudio = all.filter { $0.kind == "audio" }
-        animeTracksKnown(nativeAudio.map { Lang.canon($0.lang) })
+        // (subtitles it turns ON are picked below, once the file's own subtitle tracks are in the list)
+        animeTracksKnown(all.filter { $0.kind == "audio" }.map { Lang.canon($0.lang) }, pickNow: false)
         let embedded: [[String: Any]] = all.filter { $0.kind == "sub" }.map { t in
             let rawLang = t.lang.lowercased()
             // an untagged in-file track is the release's own English subs (same call the

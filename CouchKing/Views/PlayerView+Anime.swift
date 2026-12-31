@@ -23,22 +23,22 @@ extension PlayerView {
     /// The copy's real audio tracks are known (their languages as short codes): an English-only copy played
     /// for a "sub" member needs no subtitles forced on, and a Japanese-only copy played for a "dub" member
     /// gets English subtitles. Only acts when at least one track is tagged Japanese or English.
-    func animeTracksKnown(_ langs: [String]) {
+    func animeTracksKnown(_ langs: [String], pickNow: Bool = true) {
         guard let mode = animeMode, animeSubsFree, !placeholder, !notice else { return }
         let ja = langs.contains("ja"), en = langs.contains("en")
         guard ja || en else { return }
-        animeSubsApply(mode == "sub" ? (ja ? "en" : nil) : (en ? nil : "en"))
+        animeSubsApply(mode == "sub" ? (ja ? "en" : nil) : (en ? nil : "en"), pickNow: pickNow)
     }
 
     /// The anime subtitle rule changed: subtitles come on or go back to the profile's usual, at once.
-    func animeSubsApply(_ subs: String?) {
+    func animeSubsApply(_ subs: String?, pickNow: Bool = true) {
         guard subs != animeSubs else { return }
         let was = subsWanted
         animeSubs = subs
         let now = subs.map { $0 != "off" } ?? (session.pref("subLang", "off") != "off")
         guard was != now else { return }
         if !now { if subIndex >= 0 { pickSub(-1) }; return }
-        guard subIndex < 0, !subTracks.isEmpty else { return }   // none here yet: they come on as they arrive
+        guard pickNow, subIndex < 0, !subTracks.isEmpty else { return }   // none here yet: they come on as they arrive
         subTracks = rankSubtitles(subTracks)
         pickSub(defaultSubIndex())
     }
