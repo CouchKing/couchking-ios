@@ -248,17 +248,20 @@ extension Session {
         }
         return ep.unaired || (isWatched(ep.id) && !replaying(id, key: ep.id, mark: ep.id)) ? nil : ep
     }
-    /// Left part-way through (the player's own 92% "finished" rule).
-    func partWay(_ key: String) -> Bool {
-        let p = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "").split(separator: "|")
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0 else { return false }
-        return pos > 60_000 && pos / dur < 0.92 && !isWatched(key)
+    /// The saved spot the player opens at, in ms; 0 = it starts at the beginning. ONE rule for the player and for
+    /// every Play / Resume label: any spot kept on this device counts, a watched mark or not, unless it was left in
+    /// its last few minutes (92% on) — that is finished, and starts over.
+    func savedSpot(_ key: String) -> Int {
+        let kept = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "")
+            .split(separator: "|").map { Int($0) ?? 0 }
+        let done = kept.count > 1 && kept[1] > 0 && kept[0] * 100 >= kept[1] * 92
+        return done ? 0 : kept.first ?? 0
     }
-    /// Where ▶ Resume goes on from, in ms; 0 = nothing to resume (same rule as partWay).
+    /// Where ▶ Resume goes on from, in ms; 0 = plain Play. It is the player's own spot (savedSpot), so the label
+    /// always says what the player will do; the first 15 seconds are not worth a Resume button.
     func resumeAt(_ key: String) -> Int {
-        guard partWay(key) else { return 0 }
-        let p = ((pstate()["positions"] as? [String: Any])?[key] as? String ?? "").split(separator: "|")
-        return Int(p.first.flatMap { Double($0) } ?? 0)
+        let at = savedSpot(key)
+        return at > 15_000 ? at : 0
     }
 
     func dismissNewEpsBadge(_ id: String, latestKey: Int) {

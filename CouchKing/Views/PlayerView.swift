@@ -1415,11 +1415,9 @@ struct PlayerView: View {
         // or on a placeholder clip
         var resume = 0
         if !isLive && !placeholder && !request.fromStart {   // Start from beginning: no saved spot, here or on the server
-            let kept = ((session.pstate()["positions"] as? [String: Any])?[posKey()] as? String ?? "")
-                .split(separator: "|").map { Int($0) ?? 0 }
-            // left in its last few minutes = finished: it starts over (web and Android rule)
-            let done = kept.count > 1 && kept[1] > 0 && kept[0] * 100 >= kept[1] * 92
-            let local = done ? 0 : kept.first ?? 0
+            // left in its last few minutes = finished: it starts over (web and Android rule). The same
+            // rule the Play / Resume buttons read, so their label matches what happens here
+            let local = session.savedSpot(posKey())
             resume = max(local, windows.resumeMs)
         }
         let r0 = resume
