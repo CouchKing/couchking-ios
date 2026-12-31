@@ -374,7 +374,9 @@ final class Session: ObservableObject {
         if contentOwner.isEmpty { contentOwner = email }
         let e = email.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let t = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
-        guard let r = try? await API.jsonStatus("/tvapp/state?e=\(e)&t=\(t)") else { return false }
+        // dev = which install is asking (the same id as d= elsewhere); the server may use it, older ones ignore it
+        let dev = API.deviceId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        guard let r = try? await API.jsonStatus("/tvapp/state?e=\(e)&t=\(t)&dev=\(dev)") else { return false }
         // 401/403 = token revoked server-side (/logout, password change) — sign this device
         // out for real instead of living on local state forever (AJ Oct 16, Brandon)
         if r.1 == 401 || r.1 == 403 {
@@ -438,13 +440,18 @@ final class Session: ObservableObject {
         var out = state
         out["v"] = 2
         out["activeProfile"] = currentProfile   // per-profile settings guard (server 2.0.93+)
-        let body: [String: Any] = ["email": email, "token": token, "appVer": Self.appVer, "state": out]
+        // dev = this install, now = this device's clock when it is sent (ms): lets the server tell a wrong
+        // clock and two devices of one model apart. Extra fields only; older servers ignore them.
+        let body: [String: Any] = ["email": email, "token": token, "appVer": Self.appVer, "state": out,
+                                   "dev": API.deviceId]
         let sent = pstate()["prefs"] as? [String: Any] ?? [:], pid = currentProfile
         Task { @MainActor in
             for wait in [0, 5, 20, 60] {   // a save that didn't get through is tried again (a newer one replaces it)
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard Session.pushNo == no else { return }
-                if let (r, code) = try? await API.postStatus("/tvapp/state", body: body), code == 200, r["ok"] as? Bool == true {
+                var send = body
+                send["now"] = Int(Date().timeIntervalSince1970 * 1000)   // stamped per try, not when it was queued
+                if let (r, code) = try? await API.postStatus("/tvapp/state", body: send), code == 200, r["ok"] as? Bool == true {
                     prefsSaved(sent, profile: pid)
                     return
                 }
