@@ -350,9 +350,7 @@ struct EpisodeDetailView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    AsyncImage(url: URL(string: ep.thumb ?? "")) { img in
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Theme.card }
+                    EpisodeStill(url: ep.thumb ?? "", back: Theme.card).id(ep.id)
                     .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
                     .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -409,6 +407,37 @@ struct EpisodeDetailView: View {
     }
 }
 
+/// An episode's own picture, drawn large. The lists use TVMaze's 250-pixel-wide copy, which looks soft
+/// at this size: the full-size one is asked for first, and the small one if that does not load.
+/// It fills whatever frame it is given; the caller sizes, blurs and clips it.
+struct EpisodeStill: View {
+    let url: String
+    var back: Color = .black
+    var onGone: (() -> Void)? = nil      // neither copy loaded
+    @State private var small = false     // the full-size one did not load
+
+    /// The same picture at full size, where the address says which size it is.
+    static func large(_ url: String) -> String {
+        #if os(tvOS)
+        return url
+        #else
+        return url.replacingOccurrences(of: "/medium_landscape/", with: "/original_untouched/")
+        #endif
+    }
+
+    var body: some View {
+        let big = EpisodeStill.large(url)
+        AsyncImage(url: URL(string: small ? url : big)) { phase in
+            switch phase {
+            case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
+            case .failure:
+                back.onAppear { if !small && big != url { small = true } else { onGone?() } }
+            default: back
+            }
+        }
+    }
+}
+
 /// Settings → Play buttons (per profile, synced, off by default): ▶ Play / Resume and ↺ Start from
 /// beginning stand where the stream list would be, and play the first stream. Holding either one
 /// (right-click on a Mac, a long press on the Apple TV remote) offers the stream list.
@@ -419,6 +448,7 @@ struct PlayButtons: View {
     let play: () -> Void
     let fromStart: () -> Void
     let list: () -> Void
+    var extra: AnyView? = nil     // one more button on the same row (a Mac episode page's Mark watched)
 
     private var restart: Bool { at > 0 }   // there is a spot to resume from
     /// The small line under Play / Resume: "S5 E5 · from 15:04", "from 15:04", "S5 E5" or nothing.
@@ -442,7 +472,7 @@ struct PlayButtons: View {
             .fixedSize()
             .focusSection()
         #else
-        HStack(spacing: 10) { primary; second }
+        HStack(spacing: 10) { primary; second; if let extra { extra } }
         #endif
     }
 
@@ -588,6 +618,7 @@ struct StreamList: View {
     var forceList = false            // "Stream list" was picked: the list, whatever the setting says
     var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
     var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
+    var rowExtra: AnyView? = nil              // one more button beside Play (or above the list when there is no Play)
     @State private var showList = false       // "Stream list" picked from a Play button's hold menu
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
@@ -644,8 +675,9 @@ struct StreamList: View {
             if buttonsOn && !forceList && !showList, early || playable != nil {
                 PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
                             play: { press(zero: false) }, fromStart: { press(zero: true) },
-                            list: { wantPlay = false; showList = true })
+                            list: { wantPlay = false; showList = true }, extra: rowExtra)
             } else {
+                if let rowExtra { rowExtra }
                 if buttonsOn && !streams.isEmpty { listHeader }
                 streamRows
             }

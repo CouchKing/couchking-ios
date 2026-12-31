@@ -22,6 +22,7 @@ struct LiveTVView: View {
     @State var builtAt = 0
     @State var now = LiveTV.nowMs()
     @State var favDirty = false
+    @State var favPlan: PlanKind?              // a star was asked for on a plan without Live TV: its card
     @State var tune: Meta?
     @State var gamesTask: Task<Void, Never>?
     @State var creator: CreatorLive?
@@ -75,6 +76,7 @@ struct LiveTVView: View {
     var body: some View {
         platformPage
             .ckFullScreenCover(item: $tune, onDismiss: { Task { await afterTune() } }) { c in LiveTuneView(channel: c) }
+            .planCover($favPlan)
             .task(id: "\(session.catalogs.count)|\(session.currentProfile)") { await build(force: false) }
             .onChange(of: scenePhase) { ph in
                 // rebuild any Live TV page older than 60s on foreground resume
@@ -402,16 +404,38 @@ struct LiveTVView: View {
     /// Long-press ★ toggle: patch locally so the star shows instantly, then POST the desired state.
     /// favGate = the Android 1.2s per-channel debounce (fav POSTs fired in identical pairs,
     /// sometimes add-then-remove, silently un-starring — GuideCanvas.favToggle, Nov 14).
-    func toggleFavId(_ id: String, channel: LiveChannel?) {
-        guard LiveTV.favGate(id) else { return }
+    /// NO FAVORITES WITHOUT LIVE TV (AJ Dec 31): while the guide is look-only the star stays as it
+    /// is and the plan card comes up, the same one a channel gets. The server is asked once more
+    /// first, so someone who has just added Live TV gets their star.
+    /// A star the server did not save (refused, or no answer) is put back.
+    /// Returns whether the star changed right now.
+    @discardableResult
+    func toggleFavId(_ id: String, channel: LiveChannel?) -> Bool {
+        guard LiveTV.favGate(id) else { return false }
+        if LiveTV.lookOnly(session) {
+            Task {
+                if let k = await LiveTV.noPlay(session) { favPlan = k } else { setFavId(id, channel: channel) }
+            }
+            return false
+        }
+        setFavId(id, channel: channel)
+        return true
+    }
+    private func setFavId(_ id: String, channel: LiveChannel?) {
         let on = !guide.favs.contains(id)
         let ch = channel ?? (guide.channels + guide.favChannels).first { $0.id == id }
-        guide.favs.removeAll { $0 == id }
-        guide.favChannels.removeAll { $0.id == id }
-        if on { guide.favs.append(id); if let ch { guide.favChannels.append(ch) } }
-        LiveTV.patchFav(profile: LiveTV.profile(session), region: region, id: id, on: on, channel: ch)
+        let put: (Bool) -> Void = { on in
+            guide.favs.removeAll { $0 == id }
+            guide.favChannels.removeAll { $0.id == id }
+            if on { guide.favs.append(id); if let ch { guide.favChannels.append(ch) } }
+            LiveTV.patchFav(profile: LiveTV.profile(session), region: region, id: id, on: on, channel: ch)
+        }
+        put(on)
         favDirty = true
-        Task { _ = await LiveTV.setFav(session, id: id, on: on) }
+        Task {
+            if await LiveTV.setFav(session, id: id, on: on) { return }
+            if guide.favs.contains(id) == on { put(!on) }   // not saved, and not changed again since
+        }
     }
 
     /// Build the page (Android liveRenderGuide): guide + games, stamped for the 60s staleness rule.

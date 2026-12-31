@@ -623,25 +623,39 @@ struct PlayerView: View {
             ovToggleFav(ch); return
         }
         guard LiveTV.favGate(id) else { return }
+        if LiveTV.lookOnly(session) { favRefused(); return }
         liveFav.toggle()
         let on = liveFav
         flashLabel(on ? "★ Added to favorites" : "Removed from favorites")
-        Task { _ = await LiveTV.setFav(session, id: id, on: on) }
+        Task {
+            if await LiveTV.setFav(session, id: id, on: on) { return }
+            if liveFav == on { liveFav = !on; flashLabel("Couldn't save that favorite") }   // not saved: the star goes back
+        }
     }
+    /// No favorites without Live TV (AJ Dec 31): the star stays put and the player says why, the
+    /// way a channel hop does (its plan card closes the player, so here it is the label).
+    func favRefused() { flashLabel(PlanKind.live.words.title) }
     /// ★ from the overlay guide: patch the local + LiveTV caches so the star and the
     /// ★-Favorites re-sort land instantly, then POST the desired state (LiveTVView pattern).
     func ovToggleFav(_ ch: LiveChannel) {
         guard LiveTV.favGate(ch.id) else { return }   // 1.2s per-channel double-fire guard (Nov 14)
+        if LiveTV.lookOnly(session) { favRefused(); return }
         let on = !ovGuide.favs.contains(ch.id)
-        ovGuide.favs.removeAll { $0 == ch.id }
-        ovGuide.favChannels.removeAll { $0.id == ch.id }
-        if on { ovGuide.favs.append(ch.id); ovGuide.favChannels.append(ch) }
-        // ★-ing what's PLAYING from the guide keeps the player's Favorite control honest (Nov 15)
-        if ch.id == request.meta.id.replacingOccurrences(of: "cklive:", with: "") { liveFav = on }
         let region = UserDefaults.standard.string(forKey: "liveRegion") ?? ""
-        LiveTV.patchFav(profile: LiveTV.profile(session), region: region, id: ch.id, on: on, channel: ch)
+        let put: (Bool) -> Void = { on in
+            ovGuide.favs.removeAll { $0 == ch.id }
+            ovGuide.favChannels.removeAll { $0.id == ch.id }
+            if on { ovGuide.favs.append(ch.id); ovGuide.favChannels.append(ch) }
+            // ★-ing what's PLAYING from the guide keeps the player's Favorite control honest (Nov 15)
+            if ch.id == request.meta.id.replacingOccurrences(of: "cklive:", with: "") { liveFav = on }
+            LiveTV.patchFav(profile: LiveTV.profile(session), region: region, id: ch.id, on: on, channel: ch)
+        }
+        put(on)
         flashLabel(on ? "★ Added to favorites" : "Removed from favorites")
-        Task { _ = await LiveTV.setFav(session, id: ch.id, on: on) }
+        Task {
+            if await LiveTV.setFav(session, id: ch.id, on: on) { return }
+            if ovGuide.favs.contains(ch.id) == on { put(!on); flashLabel("Couldn't save that favorite") }   // not saved: the star goes back
+        }
     }
     /// Overlay guide fetch + 30s clock tick — shared by the iPhone overlay and the tvOS one.
     func ovGuideLoop() async {

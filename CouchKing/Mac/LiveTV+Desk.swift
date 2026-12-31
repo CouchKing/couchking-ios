@@ -165,7 +165,7 @@ struct DeskLiveRow: View {
     let name: String, logo: String, nowT: String, nowS: Int, nowE: Int, next: String
     let at: Int
     let fav: Bool
-    let onFav: () -> Void
+    let onFav: () -> Bool          // false = the star did not change (no Live TV in the plan)
     let onPlay: () -> Void
     @State private var starred: Bool?
 
@@ -205,7 +205,7 @@ struct DeskLiveRow: View {
                 Text(next).font(.system(size: 12.2)).foregroundStyle(DeskLive.dim).lineLimit(1)
                     .frame(width: 220, alignment: .leading)
                 HStack(spacing: 6) {
-                    Button { starred = !on; onFav() } label: {
+                    Button { if onFav() { starred = !on } } label: {
                         Text(on ? "★" : "☆").foregroundStyle(on ? DeskLive.favOn : .white)
                             .frame(width: 34, height: 34).background(Desk.accent, in: RoundedRectangle(cornerRadius: 8))
                     }
@@ -222,6 +222,7 @@ struct DeskLiveRow: View {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(hover ? Desk.accent : Color.white.opacity(0.05), lineWidth: 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onPlay)
+            .onChange(of: fav) { _ in starred = nil }   // the list's own answer wins (a star that was put back)
             .padding(.bottom, 7.2)
         }
     }
