@@ -1,0 +1,24 @@
+name: check-anime
+on:
+  push: { branches: [check-anime] }
+permissions: { contents: read }
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          NEW=$(ls -d /Applications/Xcode_2*.app 2>/dev/null | sort -V | tail -1); [ -n "$NEW" ] && sudo xcode-select -s "$NEW"
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -list -project CouchKing.xcodeproj | sed -n '/Schemes/,$p'
+      - run: |
+          F=0
+          for t in "CouchKing|generic/platform=iOS Simulator" "CouchKing-tvOS|generic/platform=tvOS Simulator" "CouchKing-macOS|platform=macOS,arch=arm64"; do
+            S=${t%%|*}; D=${t#*|}
+            xcodebuild -project CouchKing.xcodeproj -scheme "$S" -configuration Debug -destination "$D" -derivedDataPath dd ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > b.log 2>&1 || F=1
+            echo "== $S"; grep -E "error:|BUILD (SUCC|FAIL)" b.log | sort -u | head -30
+          done
+          exit $F
