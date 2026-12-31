@@ -241,3 +241,131 @@ extension PlayerView {
         return req
     }
 }
+
+// MARK: - the once-a-second clock
+//
+// AVPlayer's own ticker stands still while it is paused (and counts quarter seconds), so what has to happen
+// by the clock happens here: holding this device's slot, noticing a pause nobody pressed, and a picture that
+// has been waiting on data for too long.
+
+extension PlayerView {
+    func startClock() {
+        secTimer?.invalidate()
+        secTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            Task { @MainActor in everySecond() }
+        }
+    }
+
+    func everySecond() {
+        guard !stopped else { return }
+        secCount += 1
+        let steady = firstFrame && !failed && !failingOver && !netWaiting && !placeholder && !notice
+        // THE PAUSE AS IT REALLY IS: a call, headphones pulled, the system pausing — not only the button.
+        // Coming back after a long one, the server's conversion is picked up fresh at this spot (it is let go
+        // after a while), and whatever fails next tries the same copy first.
+        if steady, shuttleLevel == 0 {
+            if engPaused { if pausedAt == nil { pausedAt = Date() } }
+            else if let since = pausedAt {
+                let away = Date().timeIntervalSince(since)
+                pausedAt = nil
+                if away > 60 { resumedAt = Date() }
+                if remuxed, !nativeOn, !isLive, !request.offline, away > 75 { playRemux(fromMs: posMs) }
+            }
+        }
+        // STREAMING-SLOT BEAT: every 15 s while the player is open — PLAYING *or PAUSED* — so a paused stream
+        // still counts toward the device limit (same as Android and the web). Paused over 30 minutes = walked
+        // away: it stops holding (resuming reclaims). Live has its own slot system; leaving frees it at once.
+        // 3 "no slot" answers (~45 s) mid-play = another device took over → the card.
+        if secCount % 15 == 0, !isLive, !request.offline, !placeholder, !notice, durMs > 0, !finishedHandled, !failed {
+            if engRunning { pauseStart = 0 }
+            else if pauseStart == 0 { pauseStart = Date().timeIntervalSinceReferenceDate }
+            let pausedTooLong = pauseStart != 0 && (Date().timeIntervalSinceReferenceDate - pauseStart) > 1800
+            if !pausedTooLong {
+                Task {
+                    let ok = await session.beat()
+                    await MainActor.run {
+                        if ok { vodMiss = 0 }
+                        else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; engPause() } }
+                    }
+                }
+            }
+        }
+        // STALL WATCHDOG (AVPlayer; the engine has its own): 20 s of waiting on data with nothing arriving =
+        // that connection is gone. The same copy is opened again right here, twice at most; a channel is
+        // retuned. Never while paused, scrubbing or scanning.
+        if steady, !nativeOn, !request.offline, !scrubbing, shuttleLevel == 0,
+           player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            stallSecs += 1
+            if stallSecs >= 20 {
+                stallSecs = 0
+                if isLive { liveFailed() }
+                else if cutReopens < 2 {
+                    cutReopens += 1; goodTicks = 0
+                    if remuxed { playRemux(fromMs: posMs) } else { reopenDirect(at: posMs) }
+                }
+            }
+        } else { stallSecs = 0 }
+    }
+
+    /// The same address on a fresh connection, at this spot (0 for a channel).
+    func reopenDirect(at ms: Int) {
+        captureHold()
+        seeking = true; pendingSeeks = 0
+        ensureAVTicker()
+        pendingSeekMs = (!isLive && ms > 0) ? ms : -1
+        if !isLive { posMs = ms }
+        let item = AVPlayerItem(url: playURL)
+        player.replaceCurrentItem(with: item)
+        observeItem(item)
+        player.play()
+    }
+
+    /// Leaving the screen: the spot is kept now (the half-minute save may never come).
+    func saveSpotNow(push: Bool = true) {
+        guard !isLive, !placeholder, !notice, !finishedHandled, !failingOver, !stopped, firstFrame,
+              durMs > 0, posMs > 5000 else { return }
+        savePos(posMs, durMs, push: push)
+        if push {
+            session.reportProgress(id: request.meta.id, season: request.season, episode: request.episode,
+                                   pos: posMs, dur: durMs)
+        }
+    }
+
+    /// A channel failed (or sat waiting on data). Never the film conversion route: first is this device
+    /// still let in (the plan ended, every device in use → the card), then the same feed again twice, then
+    /// the channel's next feed, then the usual words.
+    func liveFailed() {
+        guard isLive, !liveFixing, !stopped else { return }
+        liveFixing = true
+        let id = request.id
+        Task { @MainActor in
+            defer { liveFixing = false }
+            let code = await API.probe(request.url)
+            guard !stopped, request.id == id else { return }
+            if let k = PlanKind.gate(code, live: true, ended: session.isExpired) {
+                player.pause()
+                planNote = k
+                return
+            }
+            if let last = liveFailAt, Date().timeIntervalSince(last) > 90 { liveRetries = 0 }
+            liveFailAt = Date()
+            var tried = liveTried
+            tried.insert(request.url.absoluteString)
+            liveTried = tried
+            if liveRetries < 2 { liveRetries += 1; reopenDirect(at: 0); return }
+            if let base = session.addonBase() {
+                let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                let r = try? await API.json("/stream/tv/\(request.meta.id).json?u=\(u)", base: base)
+                guard !stopped, request.id == id else { return }
+                let feeds = (r?["streams"] as? [[String: Any]] ?? []).compactMap { $0["url"] as? String }
+                if let next = feeds.first(where: { !$0.isEmpty && !tried.contains($0) }), let url = URL(string: next) {
+                    tried.insert(next)
+                    await reloadInPlace(PlayRequest(url: url, meta: request.meta, season: nil, episode: nil))
+                    liveTried = tried
+                    return
+                }
+            }
+            failed = true
+        }
+    }
+}
