@@ -220,7 +220,7 @@ struct EpisodeRow: View {
                 }
                 .frame(width: Platform.episodeThumbWidth, height: Platform.episodeThumbWidth * 9 / 16)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.accent, lineWidth: current ? 2 : 0))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.accent, lineWidth: current && Platform.isTV ? 2 : 0))
                 .overlay(alignment: .topTrailing) {
                     if watched {
                         CKWatchedEye()
