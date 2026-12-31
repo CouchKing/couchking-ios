@@ -242,7 +242,7 @@ struct HubKidsSettings: View {
             HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
                 session.setPref("stillEps", (ask + 1) % 11)
             }
-            HubSwitch(label: "Play buttons", key: "playButtons", def: false)
+            HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: false)
             HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Episode list" : "Play") {
                 session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
             }
