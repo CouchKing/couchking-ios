@@ -192,7 +192,11 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 self.allowedAskTs = 0
                 return
             }
-            self.setAllowed(ok)
+            if ok { self.setAllowed(true); return }
+            // "no" hides the feature at once, but what is saved goes only when the plan is CONFIRMED over —
+            // a passing "no" (a hiccup on the server, a plan being switched) must not cost anyone their files
+            let asked = await s.checkAccess()
+            self.setAllowed(false, purge: asked && s.isExpired)
         }
     }
 
@@ -204,10 +208,10 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         return c.string
     }
 
-    @MainActor private func setAllowed(_ ok: Bool) {
+    @MainActor private func setAllowed(_ ok: Bool, purge: Bool = false) {
         UserDefaults.standard.set(ok, forKey: "downloadsAllowed")
         if allowed != ok { allowed = ok }
-        guard !ok else { return }
+        guard !ok, purge else { return }
         // the server said no (expired / revoked / off the whitelist): an expired member keeps
         // NOTHING — stop every transfer, then clear the Downloads dir (files + index.json)
         for it in items { delete(it) }   // iterates a value copy; delete() mutates self.items
@@ -230,9 +234,10 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let isEp = season != nil && episode != nil
         let sid = isEp ? "\(meta.id):\(season!):\(episode!)" : meta.id
         let type = isEp ? "series" : "movie"
-        let r = try? await API.json("/stream/\(type)/\(sid).json?u=\(u)", base: base)
+        // dl=1: this list is for a download, not a play
+        let r = try? await API.json("/stream/\(type)/\(sid).json?u=\(u)&dl=1", base: base)
         let streams = (r?["streams"] as? [[String: Any]] ?? []).filter {
-            ($0["ckBlocked"] as? Bool) != true && !PlayRequest.isPlaceholder($0)
+            !Anime.isNotice($0) && !PlayRequest.isPlaceholder($0)   // never a message row saved as the film
         }
         func make(url: String, bytes: Int64, q: String, subs: [[String: Any]]) -> Offer {
             Offer(itemId: sid, type: type, showName: meta.name, epName: epName ?? "",
@@ -520,7 +525,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let finalURL: URL? = downloadTask.response?.url ?? downloadTask.currentRequest?.url
         let finalPath: String = finalURL?.path.lowercased() ?? ""
         let clip: String = finalPath.contains("/files/")
-            ? (["_downloading", "_trouble", "ck-toomany", "ck-expired"].first(where: { finalPath.contains($0) }) ?? "")
+            ? (["_downloading", "_trouble", "ck-toomany", "ck-expired", "ck-noplan"].first(where: { finalPath.contains($0) }) ?? "")
             : ""
         DispatchQueue.main.async {
             self.tasks[key] = nil
@@ -559,6 +564,7 @@ final class Downloads: NSObject, ObservableObject, URLSessionDownloadDelegate {
                 switch clip {
                 case "ck-toomany": self.items[i].note = "too many devices streaming — try again"
                 case "ck-expired": self.items[i].note = "membership expired"
+                case "ck-noplan": self.items[i].note = "movies and shows aren't part of your plan"
                 case "_trouble": self.items[i].note = "this copy is having trouble — try again later"
                 default: self.items[i].note = "still getting ready on the server — try again in a few minutes"
                 }
