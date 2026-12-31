@@ -8,7 +8,8 @@ import AppKit
 //   and Apple TV use) with the Jump To list down its left side (every
 //   section in grid order: Favorites, live games, Upcoming … Local and 24/7 last). Wheel /
 //   trackpad pans it both ways, the row under the pointer fills the detail card, click = watch,
-//   right-click = ★ favorite, arrow keys walk it.
+//   right-click on the channel's own cell = ★ favorite (on a programme: the other channels
+//   carrying that game), arrow keys walk it.
 // • On Now = AJ's stream when he is live, live game cards (logos, scores, clock, LIVE / HALFTIME
 //   / BREAK), Coming up, today's finals, favorite and recent channels, then "<Section> on now" —
 //   the iPhone page itself (Views/LiveOnNow.swift).

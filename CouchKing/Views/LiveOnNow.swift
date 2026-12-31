@@ -23,6 +23,7 @@ extension LiveTVView {
                 ForEach(live) { g in
                     Button { tune = g.meta } label: { OnNowGameCard(game: g, live: true, reminder: false, now: now) }
                         .buttonStyle(.plain)
+                        .ckGameFeedsMenu(g) { tune = $0 }   // hold / right-click: the other channels it is on
                 }
             }
         }
@@ -33,6 +34,7 @@ extension LiveTVView {
                     Button { tune = g.meta } label: { OnNowGameCard(game: g, live: false, reminder: hasRem, now: now) }
                         .buttonStyle(.plain)
                         .ckGameReminderMenu(show: Platform.isPhone, on: hasRem) { toggleReminder(g) }   // reminders: iPhone / iPad only
+                        .ckGameFeedsMenu(Platform.isPhone ? nil : g) { tune = $0 }
                 }
             }
         }
@@ -94,8 +96,17 @@ extension LiveTVView {
                     .ckMenu {
                         Button(guide.favs.contains(ch.id) ? "Remove from favorites" : "Add to favorites",
                                systemImage: guide.favs.contains(ch.id) ? "star.slash" : "star") { toggleFav(ch) }
+                        alsoOnItems(ch)
                     }
             }
+        }
+    }
+
+    /// For a channel card's menu: the other channels carrying the game it is showing, if any.
+    @ViewBuilder func alsoOnItems(_ ch: LiveChannel) -> some View {
+        if let g = LiveTV.alsoOn(regionSports, channel: ch.id) {
+            Text(g.alsoOnTitle)
+            ForEach(g.feeds) { f in Button(f.text) { tune = g.meta(f) } }
         }
     }
 

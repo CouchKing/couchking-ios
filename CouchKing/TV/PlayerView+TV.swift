@@ -99,7 +99,8 @@ extension PlayerView {
     // The iPhone corner-player overlay re-hosted for the remote: punched scrim, the SAME live
     // video keeps playing top-right, the drawn canvas fills the rest. The focus surface here
     // owns the remote while the guide is up (seek-bar pattern: focusable + onMoveCommand):
-    // arrows drive the canvas cursor, OK tunes in place, long-press OK / ⏯ = ★, BACK = fullscreen.
+    // arrows drive the canvas cursor, OK tunes in place, long-press OK / ⏯ on the channel name = ★,
+    // BACK = fullscreen.
     var tvGuideOverlay: some View {
         GeometryReader { geo in
             let hole = cornerVideoRect(geo.size)
@@ -133,7 +134,7 @@ extension PlayerView {
                                                              name: request.meta.name, logo: request.meta.logo ?? request.meta.poster ?? "",
                                                              section: "", progs: []))
                     }
-                    Text("←→↑↓ move · OK watch · hold OK or ⏯ = ★ favorite · BACK for fullscreen")
+                    Text("←→↑↓ move · OK watch · hold OK or ⏯ on the channel name = ★ favorite · BACK for fullscreen")
                         .font(.system(size: TV.sp(11))).foregroundStyle(TV.dim.opacity(0.8))
                         .padding(.leading, TV.dp(2))
                 }
@@ -155,7 +156,7 @@ extension PlayerView {
                 }
             }
             .onTapGesture { epTouched = true; ovProxy.view?.dpadSelect() }   // Select = tune (seek-bar pattern)
-            .onLongPressGesture(minimumDuration: 0.5) { ovProxy.view?.dpadFav() }   // hold OK = ★ (TVLiveRow parity)
+            .onLongPressGesture(minimumDuration: 0.5) { ovProxy.view?.dpadFav() }   // hold OK = ★ on the channel name (TVLiveRow parity)
         }
         .ignoresSafeArea()
         .task { await ovGuideLoop() }

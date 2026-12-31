@@ -255,6 +255,7 @@ struct LiveTVView: View {
                         // UPCOMING games get a reminder toggle on long-press (Android parity):
                         // the server pushes ~10 min before kickoff to every device on this profile.
                         .ckGameReminderMenu(show: !live, on: hasRem) { toggleReminder(g) }
+                        .ckGameFeedsMenu(live ? g : nil) { tune = $0 }
                     }
                 }
                 .padding(.horizontal, Platform.gutter)
@@ -511,6 +512,17 @@ extension View {
             self.ckMenu {
                 Button(on ? "Cancel reminder" : "Remind me ~10 min before",
                        systemImage: on ? "bell.slash" : "bell") { toggle() }
+            }
+        } else { self }
+    }
+
+    /// Hold / right-click a game that other channels carry too (home, away, backups): the list
+    /// of them, each one tunes (Android showGameFeedPicker). A game on one channel gets no menu.
+    @ViewBuilder func ckGameFeedsMenu(_ g: LiveGame?, tune: @escaping (Meta) -> Void) -> some View {
+        if let g, g.feeds.count > 1 {
+            self.ckMenu {
+                Text(g.alsoOnTitle)
+                ForEach(g.feeds) { f in Button(f.text) { tune(g.meta(f)) } }
             }
         } else { self }
     }
@@ -796,7 +808,7 @@ struct GuideRow: View {
                 let vx0 = max(x(p.s), scrollX)
                 let vx1 = min(x(p.e), right)
                 GuideBlock(prog: p, live: p.s <= now && now < p.e, width: max(8, vx1 - vx0 - 4),
-                           onTune: onTune, onFav: onFav, isFav: isFav,
+                           onTune: onTune,
                            onFocus: { onFocusX?(x(p.s)) })
                     .padding(.leading, vx0 - scrollX)
             }
@@ -837,7 +849,7 @@ struct GuideRow: View {
                             in: RoundedRectangle(cornerRadius: 6))
                 .clipped()
                 .offset(x: x0 - scrollX)
-                .liveTap(onTune, fav: onFav, isFav: isFav)
+                .liveTap(onTune)   // ★ is on the channel cell only: a hold on a programme is never a favorite
             }
             if now >= dayStart && now < dayEnd {
                 let nx = x(now) - scrollX
@@ -855,14 +867,12 @@ struct GuideRow: View {
 
 #if os(tvOS)
 /// A focusable guide programme: highlighted while live, lifts on focus, reports focus so the
-/// shared timeline follows the remote.
+/// shared timeline follows the remote. No ★ here: favorites are set on the channel cell.
 struct GuideBlock: View {
     let prog: LiveProg
     let live: Bool
     let width: CGFloat
     let onTune: () -> Void
-    let onFav: () -> Void
-    let isFav: Bool
     let onFocus: () -> Void
     @FocusState private var focused: Bool
     var body: some View {
@@ -879,10 +889,6 @@ struct GuideBlock: View {
         }
         .buttonStyle(.plain)
         .focused($focused)
-        .ckMenu {
-            Button(isFav ? "Remove from Favorites" : "Add to Favorites",
-                   systemImage: isFav ? "star.slash" : "star") { onFav() }
-        }
         .onChange(of: focused) { f in if f { onFocus() } }
     }
 }

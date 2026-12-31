@@ -11,7 +11,8 @@ import SwiftUI
 // • On Now = AJ's stream when he is live, live game cards (logos, scores, clock, LIVE / HALFTIME
 //   / BREAK), Coming up, today's finals, favorite and recent channels, then "<Section> on now".
 // One Sports switch (Settings ▸ Live TV & Sports) hides every sports row and section.
-// No reminders on Apple TV: a hold on any guide row is the ★ favorite toggle.
+// No reminders on Apple TV. A hold on a guide row's channel name is the ★ favorite toggle; a hold
+// on a programme lists the other channels carrying that game (never a favorite).
 
 /// Where the remote is on the Live TV page.
 enum TVLiveFocus: Hashable { case tab(String), grid, jump(String), search }
@@ -106,7 +107,7 @@ extension LiveTVView {
                             onFav: { ch in if ch.real.isEmpty { toggleFav(ch) } },
                             full: true, extras: region.isEmpty ? extras : [],
                             onHeaders: { tvHeaders = $0 })
-            Text(tvFocus == .grid ? "←→↑↓ move · OK watch · hold OK or ⏯ = ★ favorite · MENU for the top row"
+            Text(tvFocus == .grid ? "←→↑↓ move · OK watch · hold OK or ⏯ on the channel name = ★ favorite · MENU for the top row"
                                   : "Press → to browse the guide")
                 .font(.system(size: TV.sp(10.5))).foregroundStyle(TV.dim.opacity(0.8))
                 .padding(.leading, TV.dp(2))
@@ -127,7 +128,7 @@ extension LiveTVView {
             }
         }
         .onTapGesture { tvProxy.view?.dpadSelect() }                               // OK = watch
-        .onLongPressGesture(minimumDuration: 0.5) { tvProxy.view?.dpadFav() }      // hold OK = ★
+        .onLongPressGesture(minimumDuration: 0.5) { tvProxy.view?.dpadFav() }      // hold OK = ★ (channel name only)
         .onPlayPauseCommand { tvProxy.view?.dpadFav() }
         .onExitCommand { tvLeaveGrid(.tab("Guide")) }                              // MENU = step out
     }
@@ -258,6 +259,7 @@ extension LiveTVView {
             CKScaled(k: 2) { OnNowGameCard(game: g, live: live, reminder: false, now: now) }
         }
         .buttonStyle(TVRingButton(radius: TV.dp(14)))
+        .ckGameFeedsMenu(g) { tune = $0 }   // hold OK: the other channels it is on
     }
 
     private func tvChannels(_ title: String, _ list: [LiveChannel]) -> some View {
@@ -270,7 +272,10 @@ extension LiveTVView {
                         CKScaled(k: 2) { OnNowChannelCard(channel: ch, now: now, fav: fav) }
                     }
                     .buttonStyle(TVRingButton(radius: TV.dp(14)))
-                    .contextMenu { Button(fav ? "Remove from favorites" : "★ Add to favorites") { toggleFav(ch) } }
+                    .contextMenu {
+                        Button(fav ? "Remove from favorites" : "★ Add to favorites") { toggleFav(ch) }
+                        alsoOnItems(ch)
+                    }
                 }
             }
         }

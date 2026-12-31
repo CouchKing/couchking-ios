@@ -298,7 +298,7 @@ struct PlayerView: View {
         })
         #endif
         #if os(tvOS)
-        // ⏯ on the open guide = ★ the cursored channel (AJ Nov 15; long-press OK does it too)
+        // ⏯ on the open guide = ★ the cursored channel, from its name cell (AJ Nov 15; long-press OK does it too)
         .onPlayPauseCommand { if showGuideOverlay { ovProxy.view?.dpadFav() } else { togglePlay() } }
         .onExitCommand { tvBack() }   // Menu peels one layer: guide → panels → next-up → controls → exit
         .onChange(of: skipKey) { k in if !k.isEmpty { pfocus = .skip } }   // skip pill takes focus

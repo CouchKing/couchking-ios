@@ -122,6 +122,14 @@ struct LiveTeam: Hashable {
     }
 }
 
+/// One of the channels carrying a game (games.json `feeds`): the network, each team's own
+/// broadcast, a backup. `label` is what the list shows ("Home · …"), `name` the channel's name.
+struct LiveFeed: Identifiable, Hashable {
+    let chid: String, name: String, label: String
+    var id: String { chid }
+    var text: String { label.isEmpty ? (name.isEmpty ? chid : name) : label }
+}
+
 struct LiveGame: Identifiable, Hashable {
     /// Both sides (empty when the server couldn't tell who's playing) and the raw status line
     /// ("7:17 - 2nd", "Halftime", "Final") — the On Now cards draw from these.
@@ -136,12 +144,19 @@ struct LiveGame: Identifiable, Hashable {
     var sit: String, pos: String, rz: Bool
     let fin: Bool
     var sport = ""
+    /// Every channel carrying this game (empty or one = nothing else to pick).
+    let feeds: [LiveFeed]
     var id: String { fin ? "fin|" + t + "|" + String(s) : chid + "|" + String(s) }
     init?(_ o: [String: Any]) {
         let done = (o["fin"] as? Bool) ?? ((o["fin"] as? Int ?? 0) == 1)
         guard let chid = (o["chid"] as? String) ?? (done ? "" : nil) else { return nil }
         self.chid = chid
         fin = done
+        var fseen = Set<String>()
+        feeds = (o["feeds"] as? [[String: Any]] ?? []).compactMap { f -> LiveFeed? in
+            guard let c = f["chid"] as? String, !c.isEmpty, fseen.insert(c).inserted else { return nil }
+            return LiveFeed(chid: c, name: f["name"] as? String ?? "", label: f["label"] as? String ?? "")
+        }
         sit = (o["sit"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         pos = o["pos"] as? String ?? ""
         rz = (o["rz"] as? Bool) ?? ((o["rz"] as? Int ?? 0) == 1)
@@ -186,6 +201,15 @@ struct LiveGame: Identifiable, Hashable {
         m.description = ch
         return m
     }
+    /// The same game on another of its channels.
+    func meta(_ f: LiveFeed) -> Meta {
+        var m = Meta(id: f.chid.hasPrefix("cklive:") ? f.chid : "cklive:" + f.chid, type: "tv",
+                     name: t.isEmpty ? f.text : t, poster: logo.isEmpty ? nil : logo)
+        m.description = f.name.isEmpty ? f.label : f.name
+        return m
+    }
+    /// The heading over the list of its channels.
+    var alsoOnTitle: String { t.isEmpty ? "Also on" : t + " is also on" }
 }
 
 /// An upcoming game with its sport's emoji (the merged "📅 Upcoming games" strip).
@@ -389,6 +413,18 @@ enum LiveTV {
             g.sit = h.sit; g.pos = h.pos; g.rz = h.rz
         }
         return g
+    }
+
+    /// The game on this channel right now (or about to start) that other channels carry too —
+    /// what a hold on the channel's programme lists. `cid` is the channel id without "cklive:".
+    static func alsoOn(_ sports: [LiveSport], channel cid: String) -> LiveGame? {
+        for sp in sports {
+            for g in sp.live + sp.soon where g.feeds.count > 1
+                && g.feeds.contains(where: { $0.chid.replacingOccurrences(of: "cklive:", with: "") == cid }) {
+                return g
+            }
+        }
+        return nil
     }
 
     /// GET /live/{KEY}/games.json — cached 60s (25s while any game is live, so the 30-second

@@ -191,17 +191,20 @@ fileprivate func ckBlend(_ a0: UIColor, _ b0: UIColor, _ t: CGFloat) -> UIColor 
 /// channel column (logo + ★ name), program cells (live = accent tint, live-in-red-section =
 /// red tint, past dimmed, label PINS to the viewport edge while a long cell scrolls past),
 /// red now-line. Gestures: pan (both axes, the canvas owns the drag so the page scroller
-/// can't steal it), tap = cursor + tune, long-press = ★ toggle.
+/// can't steal it), tap = cursor + tune, long-press on the channel's own cell = ★ toggle.
 final class GuideCanvasUIView: UIView {
     // callbacks (host wiring — resubmit after a fav patch keeps the star + row order honest)
     var onTune: ((LiveChannel) -> Void)?
     var onFav: ((LiveChannel, Bool) -> Void)?          // desired new state
     var onCursor: ((LiveChannel, LiveProg?) -> Void)?
     // 🔔 REMINDERS (Dec 26, Android GuideCanvas.onProgHold): a hold on a programme that hasn't
-    // started asks the host first (true = it set/cleared a reminder, so no ★ toggle).
+    // started asks the host first (true = it set/cleared a reminder).
     // `reminders` holds the ids ("cklive:<channel>:<startMs>") that draw a bell.
     var onProgHold: ((LiveChannel, LiveProg) -> Bool)?
     var reminders: Set<String> = [] { didSet { if reminders != oldValue { setNeedsDisplay() } } }
+    // a hold on what is playing (never a ★): the host lists the other channels carrying that
+    // game, or says where the favorite hold is
+    var onPlayingHold: ((LiveChannel) -> Void)?
     // live score + team logos for the 🔴 rows, by channel id
     var liveCells: [String: CKLiveCell] = [:] { didSet { if liveCells != oldValue { setNeedsDisplay() } } }
 
@@ -285,6 +288,11 @@ final class GuideCanvasUIView: UIView {
         let long = UILongPressGestureRecognizer(target: self, action: #selector(onLong(_:)))
         long.minimumPressDuration = 0.45
         addGestureRecognizer(long)
+        // iPad with a mouse / trackpad: a right-click does what a hold does
+        let right = UITapGestureRecognizer(target: self, action: #selector(onRight(_:)))
+        right.buttonMaskRequired = .secondary
+        right.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        addGestureRecognizer(right)
         #endif
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -503,6 +511,12 @@ final class GuideCanvasUIView: UIView {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         hold(c)
     }
+    @objc private func onRight(_ g: UITapGestureRecognizer) {
+        let p = g.location(in: self)
+        guard tapAt(p.x, p.y, tune: false),
+              rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
+        hold(c)
+    }
     #endif
     #if os(iOS) || os(macOS)
 
@@ -529,7 +543,7 @@ final class GuideCanvasUIView: UIView {
 
     // ── Mac pointer: the wheel / trackpad pans both axes (shift + wheel = sideways), the cell
     // under the pointer becomes the cursor so the detail card follows it, click = watch,
-    // right-click = ★ favorite ──
+    // right-click on the channel's own cell = ★ favorite ──
     #if os(macOS)
     override var isFlipped: Bool { true }            // top-left origin, same as the phone canvas
     override var acceptsFirstResponder: Bool { true }
@@ -632,20 +646,26 @@ final class GuideCanvasUIView: UIView {
         guard rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
         onTune?(c)
     }
-    /// Long-press OK / ⏯: ★ toggle — the resubmit keeps the ROW, not the channel (AJ Nov 15).
+    /// Long-press OK / ⏯: ★ toggle on the channel column — the resubmit keeps the ROW, not the
+    /// channel (AJ Nov 15). On a programme it is never a ★ (see hold).
     func dpadFav() {
         guard rows.indices.contains(curRow), let c = rows[curRow].channel else { return }
         hold(c)
     }
 
-    /// A hold (touch long-press / long OK): on a programme that hasn't started — or anywhere on
-    /// an Upcoming game row — it is a 🔔 reminder toggle; everywhere else (the channel column,
-    /// what's on now, the past) it stays the ★ favorite toggle.
+    /// A hold (touch long-press / right-click / long OK): on a programme that hasn't started —
+    /// or anywhere on an Upcoming game row — it is a 🔔 reminder toggle where the host has
+    /// reminders. ★ ONLY ON THE CHANNEL (AJ Dec 30: "so i dont accidentally add a channel to
+    /// favorites when i hold down on a game trying to see the other channels games are on"):
+    /// the channel's own cell = ★ favorite; what is playing = the host's list of the other
+    /// channels carrying that game, never a favorite.
     private func hold(_ c: LiveChannel) {
         let now = LiveTV.nowMs()
-        let tgt: LiveProg? = c.section == "Upcoming" ? c.progs.last
+        let up = c.section == "Upcoming"
+        let tgt: LiveProg? = up ? c.progs.last
             : (!inChannelCol && c.progs.indices.contains(curEntry) ? c.progs[curEntry] : nil)
         if let tgt, tgt.s > now, onProgHold?(c, tgt) == true { setNeedsDisplay(); return }
+        guard inChannelCol && !up else { onPlayingHold?(c); return }
         keepRowOnSubmit = true   // the ★ resubmit keeps the ROW, not the channel (AJ Nov 15)
         onFav?(c, !favs.contains(c.id))
     }
@@ -945,6 +965,7 @@ struct GuideCanvasRep: UIViewRepresentable {
     var reminders: Set<String> = []
     var liveCells: [String: CKLiveCell] = [:]
     var onProgHold: ((LiveChannel, LiveProg) -> Bool)? = nil
+    var onPlayingHold: ((LiveChannel) -> Void)? = nil
     let onTune: (LiveChannel) -> Void
     let onFav: (LiveChannel, Bool) -> Void
     let onCursor: (LiveChannel, LiveProg?) -> Void
@@ -969,6 +990,7 @@ struct GuideCanvasRep: UIViewRepresentable {
         v.onFav = onFav
         v.onCursor = onCursor
         v.onProgHold = onProgHold
+        v.onPlayingHold = onPlayingHold
         v.reminders = reminders
         v.liveCells = liveCells
     }
@@ -1013,13 +1035,15 @@ struct GuideCanvasView: View {
     @ObservedObject private var rem = LiveReminderStore.shared
     @State private var flash = ""
     @State private var flashGen = 0
+    // the game whose other channels are being listed (a hold on what is playing)
+    @State private var feedGame: LiveGame?
     // detail-card cursor + lazy description (epgdesc.json, 250ms debounce, per-channel cache)
     @State private var selCh: LiveChannel?
     @State private var selProg: LiveProg?
     @State private var selDesc = ""
 
     private var model: CKGuideModel { built }
-    /// Reminders are a phone thing: on Apple TV and Mac a hold is always the ★ favorite toggle.
+    /// Reminders are a phone thing: on Apple TV and Mac a hold on a programme never sets one.
     private var holdHandler: ((LiveChannel, LiveProg) -> Bool)? {
         #if os(iOS)
         return { ch, p in holdProg(ch, p); return true }
@@ -1056,6 +1080,7 @@ struct GuideCanvasView: View {
             GuideCanvasRep(model: model, now: now, proxy: proxy,
                            reminders: rem.ids, liveCells: liveCells,
                            onProgHold: holdHandler,
+                           onPlayingHold: { ch in holdPlaying(ch) },
                            onTune: { ch in onTune(ch) },
                            onFav: { ch, _ in onFav(ch) },
                            onCursor: { ch, p in
@@ -1073,6 +1098,11 @@ struct GuideCanvasView: View {
                             .allowsHitTesting(false)
                     }
                 }
+        }
+        .confirmationDialog(feedGame?.alsoOnTitle ?? "",
+                            isPresented: Binding(get: { feedGame != nil }, set: { if !$0 { feedGame = nil } }),
+                            titleVisibility: .visible, presenting: feedGame) { g in
+            ForEach(g.feeds) { f in Button(f.text) { tuneFeed(f) } }
         }
         // restart the 🔴 loop whenever a fresh guide lands (its `at` stamp moves) so the loop
         // never maps games onto a stale channel list
@@ -1141,12 +1171,42 @@ struct GuideCanvasView: View {
         Task { @MainActor in
             guard let msg = await rem.toggle(session, id: LiveTV.progRemID(c, p), title: ttl, startMs: p.s,
                                              kind: game ? "game" : "show", ch: ckCleanChannelName(c.name)) else { return }
-            flashGen += 1
-            let gen = flashGen
-            flash = msg
-            try? await Task.sleep(for: .seconds(3.5))
-            if gen == flashGen { flash = "" }
+            await say(msg)
         }
+    }
+    @MainActor private func say(_ msg: String) async {
+        flashGen += 1
+        let gen = flashGen
+        flash = msg
+        try? await Task.sleep(for: .seconds(3.5))
+        if gen == flashGen { flash = "" }
+    }
+
+    /// Hold on what is playing: never a favorite. A game that other channels carry too (home,
+    /// away, backups) lists them; anything else says where the favorite hold is.
+    private func holdPlaying(_ c: LiveChannel) {
+        let cid = (c.real.isEmpty ? c.id : c.real).replacingOccurrences(of: "cklive:", with: "")
+        Task { @MainActor in
+            let sports = await LiveTV.games(session)
+            if let g = LiveTV.alsoOn(sports, channel: cid) { feedGame = g }
+            else { await say(Self.favHint) }
+        }
+    }
+    /// Where the favorite hold is, in the words of each device.
+    private static var favHint: String {
+        #if os(tvOS)
+        return "Go left to the channel name and hold OK to add it to Favorites"
+        #elseif os(macOS)
+        return "Right-click the channel name to add it to Favorites"
+        #else
+        return "Hold the channel name to add it to Favorites"
+        #endif
+    }
+    /// A channel picked from that list: the guide's own row when it has one, so it tunes like a tap on it.
+    private func tuneFeed(_ f: LiveFeed) {
+        let id = f.chid.replacingOccurrences(of: "cklive:", with: "")
+        onTune((guide.channels + guide.favChannels + extras).first { $0.id == id }
+               ?? LiveChannel(id: id, name: f.name.isEmpty ? f.text : f.name, logo: "", section: "", progs: []))
     }
 
     /// Android refreshTopSections: only games CURRENTLY live, one row per channel, under a red
