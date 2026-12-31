@@ -491,40 +491,61 @@ struct TVEpisodePage: View {
         self.meta = meta; self.episodes = episodes; self.autoplay = autoplay
         self.fromZero = fromZero; self.forceList = forceList; _ep = State(initialValue: ep)
     }
+    /// Settings → Play buttons (this profile): Play / Resume stand in the row of buttons — and when "Stream list"
+    /// is picked the strip takes their place, nothing else on the page moving. With the setting off the header
+    /// has Mark watched alone and the stream strip runs under it.
+    private var buttonsPage: Bool { session.canStream && session.pref("playButtons", false) }
+
+    // The website's episode page at TV size: the episode's picture on the right (never in focus), its
+    // name large on the left, one row of buttons. The cursor starts on Play, or on the first stream.
     var body: some View {
+        let buttons = buttonsPage
         ZStack(alignment: .topLeading) {
             TVPageShell(backdrop: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster)
             VStack(alignment: .leading, spacing: TV.dp(6)) {
-                Text(ep.name).font(.system(size: TV.sp(30), weight: .bold)).foregroundStyle(.white).lineLimit(2)
-                Text([meta.releaseInfo.map { String($0.prefix(4)) }, String(format: "S%02dE%02d", ep.season, ep.episode),
-                      ep.dayText, ep.name].compactMap { $0 }.joined(separator: "  ·  "))
-                    .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
-                if let d = ep.overview, !d.isEmpty {
-                    Text(d).font(.system(size: TV.sp(13))).foregroundStyle(TV.detailDesc).lineLimit(8)
-                        .frame(width: TV.dp(480), alignment: .leading)
-                }
-                if let pct = resumePct {
-                    Text("Resume from \(pct)%").font(.system(size: TV.sp(12.5))).foregroundStyle(TV.accent)
-                }
-                if session.canStream {
-                    StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
-                               fromZero: fromZero, forceList: forceList, onLeft: { s, e in
-                        if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
-                    })
+                HStack(alignment: .top, spacing: TV.dp(30)) {
+                    VStack(alignment: .leading, spacing: TV.dp(6)) {
+                        if let logo = meta.logo, let u = URL(string: logo) {
+                            AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fit) }
+                                placeholder: { Text(meta.name).font(.system(size: TV.sp(16), weight: .bold)).foregroundStyle(.white) }
+                                .frame(maxWidth: TV.dp(220), maxHeight: TV.dp(44), alignment: .leading)
+                        } else {
+                            Text(meta.name).font(.system(size: TV.sp(16), weight: .bold)).foregroundStyle(TV.detailDesc).lineLimit(1)
+                        }
+                        Text(ep.name).font(.system(size: TV.sp(30), weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                        Text([meta.releaseInfo.map { String($0.prefix(4)) }, "S\(ep.season) E\(ep.episode)", ep.dayText]
+                                .compactMap { $0 }.joined(separator: "  ·  "))
+                            .font(.system(size: TV.sp(13.5))).foregroundStyle(.white)
+                        if let d = ep.overview, !d.isEmpty {
+                            Text(d).font(.system(size: TV.sp(15.5))).foregroundStyle(TV.detailDesc).lineSpacing(TV.dp(3))
+                                .lineLimit(buttons ? 6 : 4)
+                                .frame(width: TV.dp(520), alignment: .leading).padding(.top, TV.dp(4))
+                        }
+                        if buttons {
+                            streams(extra: AnyView(WatchedPill(id: ep.id)), first: forceList).padding(.top, TV.dp(14))
+                        } else {
+                            WatchedPill(id: ep.id).padding(.top, TV.dp(8)).focusSection()
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    // a little smaller over the stream strip
+                    EpisodeStillCard(ep: ep, width: TV.dp(buttons ? 300 : 230), corner: TV.dp(12), back: TV.card)
                         .id(ep.id)
-                        .padding(.top, TV.dp(16))
+                }
+                if !buttons && session.canStream {
+                    streams(extra: nil, first: true).padding(.top, TV.dp(6))
                 }
             }
-            .padding(.leading, TV.dp(30)).padding(.top, TV.dp(32)).padding(.trailing, TV.dp(16))
+            .padding(.leading, TV.dp(30)).padding(.top, TV.dp(buttons ? 64 : 34)).padding(.trailing, TV.dp(40))
         }
         .ignoresSafeArea()
     }
-    private var resumePct: Int? {
-        guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return nil }
-        let p = s.split(separator: "|")
-        // shown only when the player will go on from that spot (the Play / Resume buttons' rule)
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, session.resumeAt(ep.id) > 0 else { return nil }
-        return Int(pos / dur * 100)
+    private func streams(extra: AnyView?, first: Bool) -> some View {
+        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
+                   fromZero: fromZero, forceList: forceList, onLeft: { s, e in
+            if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
+        }, rowExtra: extra, focusFirst: first)
+            .id(ep.id)
     }
 }
 #endif

@@ -392,49 +392,76 @@ struct MacEpisodePage: View {
         self.forceList = forceList; self.onClosed = onClosed; _ep = State(initialValue: ep)
     }
 
-    private var resumePct: Int? {
-        guard let s = (session.pstate()["positions"] as? [String: Any])?[ep.id] as? String else { return nil }
-        let p = s.split(separator: "|")
-        // shown only when the player will go on from that spot (the Play / Resume buttons' rule)
-        guard p.count >= 2, let pos = Double(p[0]), let dur = Double(p[1]), dur > 0, session.resumeAt(ep.id) > 0 else { return nil }
-        return Int(pos / dur * 100)
-    }
-
-    /// Settings → Play buttons (this profile): the page is the episode's picture beside its name and one row of buttons.
+    /// Settings → Play buttons (this profile): Play / Resume stand in the row of buttons — and when "Stream list"
+    /// is picked the list takes their place, nothing else on the page moving. With the setting off the same
+    /// header has Mark watched alone and the list runs under it.
     private var buttonsPage: Bool { session.canStream && session.pref("playButtons", false) }
-    @State private var noStill = false  // the episode's picture did not load: the page goes without it
 
+    // The website's episode page: the episode's picture on the right, its name large on the left,
+    // one row of buttons; the stream list, when that is what this profile uses, under the whole header.
     var body: some View {
-        if buttonsPage { playPage } else { listPage }
-    }
-
-    // MARK: Play buttons on (the website's episode page)
-    private var playPage: some View {
+        let buttons = buttonsPage
         GeometryReader { geo in
             ScrollView {
                 ZStack(alignment: .top) {
-                    DeskBackdrop(url: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster, height: 380, opacity: 0.35)
                     VStack(alignment: .leading, spacing: 0) {
                         DeskBack()
                         HStack(alignment: .top, spacing: 40) {
-                            playLeft.frame(maxWidth: 760, alignment: .leading)
-                            Spacer(minLength: 0)
-                            if let t = ep.thumb, !t.isEmpty, !noStill {
-                                still(t, width: min(440, max(280, geo.size.width * 0.34)))
+                            VStack(alignment: .leading, spacing: 0) {
+                                headText
+                                if buttons { streams(extra: AnyView(watchedPill)).padding(.top, 22) }
+                                else { watchedPill.padding(.top, 18) }
                             }
+                            .frame(maxWidth: 760, alignment: .leading)
+                            Spacer(minLength: 0)
+                            // a little smaller over a list, so the list starts higher
+                            EpisodeStillCard(ep: ep, width: buttons ? min(440, max(280, geo.size.width * 0.34))
+                                                                    : min(360, max(240, geo.size.width * 0.28)),
+                                             back: Desk.card)
+                                .id(ep.id)
                         }
-                        .padding(.top, geo.size.height * 0.11)     // a little down from the top, not hugging it
+                        .padding(.top, geo.size.height * (buttons ? 0.11 : 0.04))   // a little down from the top
+                        if !buttons && session.canStream {
+                            // Play buttons on: the list brings its own heading
+                            if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams").padding(.top, 8) }
+                            streams(extra: nil)
+                        }
                     }
                     .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
                 }
             }
+            // the show's picture behind the whole page (the TV apps' look), dimmed so the words stay readable:
+            // darkest on the left where they are, and into the page colour at the bottom
+            .background {
+                ZStack {
+                    Desk.bg
+                    AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster ?? "")) { img in
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: { Color.clear }
+                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+                    .opacity(0.5)
+                    LinearGradient(colors: [Desk.bg.opacity(0.92), Desk.bg.opacity(0.72), Desk.bg.opacity(0.35)],
+                                   startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [Desk.bg.opacity(0), Desk.bg.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
         }
         .background(Desk.bg)
         .navigationBarBackButtonHidden(true)
-        .onChange(of: ep.id) { _ in noStill = false }
     }
 
-    private var playLeft: some View {
+    private func streams(extra: AnyView?) -> some View {
+        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
+                   fromZero: fromZero, forceList: forceList,
+                   onLeft: { s, e in
+                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
+                   }, onClosed: onClosed, rowExtra: extra)
+            .id(ep.id)
+    }
+
+    /// Logo (or the show's name), the episode's name, the facts, the description.
+    private var headText: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let logo = meta.logo, let u = URL(string: logo) {
                 AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fit) }
@@ -447,21 +474,13 @@ struct MacEpisodePage: View {
                 .shadow(color: .black.opacity(0.53), radius: 5, y: 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
-            Text(playFacts).font(.system(size: 14.7, weight: .bold)).foregroundStyle(Desk.muted)
+            Text(facts).font(.system(size: 14.7, weight: .bold)).foregroundStyle(Desk.muted)
                 .padding(.top, 6)
             if let d = ep.overview, !d.isEmpty {
-                Text(d).font(.system(size: 16)).foregroundStyle(Desk.text2).lineSpacing(8.8)
+                Text(d).font(.system(size: 18.5)).foregroundStyle(Desk.text2).lineSpacing(9.5)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 660, alignment: .leading).padding(.top, 12)
+                    .frame(maxWidth: 700, alignment: .leading).padding(.top, 14)
             }
-            // one row: Play / Resume, Start from beginning, Mark watched
-            StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
-                       fromZero: fromZero, forceList: forceList,
-                       onLeft: { s, e in
-                           if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
-                       }, onClosed: onClosed, rowExtra: AnyView(watchedPill))
-                .id(ep.id)
-                .padding(.top, 22)
         }
     }
 
@@ -479,84 +498,11 @@ struct MacEpisodePage: View {
         .buttonStyle(PlayPill(primary: false))
     }
 
-    /// The episode's own picture: a rounded 16:9 card, blurred like the list's while the episode is unwatched
-    /// and "Blur unwatched episode images" is on.
-    private func still(_ url: String, width: CGFloat) -> some View {
-        let blur = !session.isWatched(ep.id) && session.pref("blurUnwatched", false)
-        let h = (width * 9 / 16).rounded()
-        return EpisodeStill(url: url, back: Desk.card, onGone: { noStill = true })
-            .id(ep.id)
-            .frame(width: width, height: h)
-            .scaleEffect(blur ? 1.15 : 1)                       // no see-through rim where the blur thins out
-            .blur(radius: blur ? 26 : 0).saturation(blur ? 0.85 : 1)
-            .frame(width: width, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: 16))      // the blur stays inside the card
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
-            .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
-            .animation(.easeOut(duration: 0.25), value: blur)
-    }
-
-    private var playFacts: String {
+    private var facts: String {
         var parts: [String] = []
         if let y = meta.releaseInfo { parts.append(String(y.prefix(4))) }
         parts.append("S\(ep.season) E\(ep.episode)")
         if let d = ep.dayText { parts.append(d) }
-        return parts.joined(separator: "  ·  ")
-    }
-
-    // MARK: stream list (the setting off)
-    private var listPage: some View {
-        ScrollView {
-            ZStack(alignment: .top) {
-                DeskBackdrop(url: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster, height: 380, opacity: 0.35)
-                VStack(alignment: .leading, spacing: 0) {
-                    DeskBack()
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let logo = meta.logo, let u = URL(string: logo) {
-                            AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fit) }
-                                placeholder: { Text(meta.name).font(.system(size: 32, weight: .bold)) }
-                                .frame(maxWidth: 380, maxHeight: 72, alignment: .leading)
-                        } else {
-                            Text(meta.name).font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
-                        }
-                        Text(facts).font(.system(size: 14.7, weight: .bold)).foregroundStyle(Desk.muted)
-                            .padding(.vertical, 4.8)
-                        if let pct = resumePct {
-                            Text("Resume from \(pct)%").font(.system(size: 14.4, weight: .bold)).foregroundStyle(Desk.accent)
-                        }
-                        if let d = ep.overview, !d.isEmpty {
-                            Text(d).font(.system(size: 16)).foregroundStyle(Desk.text2).lineSpacing(8.8)
-                                .frame(maxWidth: 660, alignment: .leading).padding(.vertical, 8)
-                        }
-                        Button(session.isWatched(ep.id) ? "Watched" : "Mark watched") { session.toggleEpisodeWatched(ep.id) }
-                            .buttonStyle(DeskButton(kind: .ghost, small: true))
-                        if session.canStream {
-                            if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams") }
-                            StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, autoplay: autoplay && !moved,
-                                       fromZero: fromZero, forceList: forceList,
-                                       onLeft: { s, e in
-                                           if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { moved = true; ep = now }
-                                       }, onClosed: onClosed)
-                                .id(ep.id)
-                                .frame(maxWidth: 760)
-                        }
-                    }
-                    .padding(.top, 12.8)
-                    .frame(maxWidth: 900, alignment: .leading)
-                }
-                .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
-            }
-        }
-        .background(Desk.bg)
-        .navigationBarBackButtonHidden(true)
-    }
-
-    private var facts: String {
-        var parts: [String] = []
-        if let y = meta.releaseInfo { parts.append(String(y.prefix(4))) }
-        parts.append(String(format: "S%02dE%02d", ep.season, ep.episode))
-        if let d = ep.dayText { parts.append(d) }
-        parts.append(ep.name)
         return parts.joined(separator: "  ·  ")
     }
 }

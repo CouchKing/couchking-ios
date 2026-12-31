@@ -345,48 +345,102 @@ struct EpisodeDetailView: View {
         _ep = State(initialValue: ep)
     }
     private var watched: Bool { session.isWatched(ep.id) }
+    /// Settings → Play buttons (this profile): Play / Resume lead the buttons; otherwise the stream list follows them.
+    /// "Stream list" picked there puts the list where the buttons were; nothing else on the page moves.
+    private var buttonsPage: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
+    /// iPad with the room: the picture beside the words, like the Mac. Settled once, when the page
+    /// opens, so turning the iPad never rebuilds the page under a playing episode.
+    @State private var wide: Bool?
+
+    /// Logo (or the show's name), the episode's name, the facts, the description.
+    private var headText: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let logo = meta.logo, let u = URL(string: logo) {
+                AsyncImage(url: u) { img in img.resizable().aspectRatio(contentMode: .fit) }
+                    placeholder: { Text(meta.name).font(.subheadline.bold()).foregroundStyle(.secondary) }
+                    .frame(maxWidth: 200, maxHeight: 40, alignment: .leading)
+            } else {
+                Text(meta.name).font(.subheadline.bold()).foregroundStyle(.secondary)
+            }
+            Text(ep.name).font(.title.bold()).fixedSize(horizontal: false, vertical: true)
+            Text(([meta.releaseInfo.map { String($0.prefix(4)) }, "S\(ep.season) E\(ep.episode)"].compactMap { $0 }
+                  + (ep.airDate.isEmpty ? [] : [(ep.noDate ? "" : ep.unaired ? "Airs " : "Aired ") + ep.airDate]))
+                    .joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary)
+            if let o = ep.overview, !o.isEmpty {
+                Text(o).font(.body).foregroundStyle(.secondary).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(Platform.isPad ? 5 : nil)   // the buttons and streams have to be in sight on an iPad's pop-up
+                    .padding(.top, 4)
+            }
+        }
+    }
+    /// Mark watched and ⬇ on one row (the stream list's page).
+    private var actionRow: some View {
+        HStack(spacing: 14) {
+            Button { session.toggleEpisodeWatched(ep.id) } label: {
+                Label(watched ? "Watched" : "Mark watched", systemImage: watched ? "eye.fill" : "eye")
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Theme.card, in: Capsule())
+                    .foregroundStyle(watched ? Theme.accent : .primary)
+            }
+            download
+        }
+    }
+    // ⬇ next to Mark watched (Android epCard ⬇, iPhone only): save this
+    // episode onto the phone — plays with no internet from the Downloads tab
+    @ViewBuilder private var download: some View {
+        #if os(iOS)
+        if session.canStream && !ep.unaired {
+            DownloadButton(meta: meta, season: ep.season, episode: ep.episode, epName: ep.name)
+        }
+        #endif
+    }
+    /// The streams: Play / Resume full width with Start from beginning, Mark watched and ⬇ under it, or the list.
+    private var streams: some View {
+        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, forceList: forceList,
+                   onLeft: { s, e in
+                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
+                   },
+                   rowExtra: buttonsPage ? AnyView(HStack(spacing: 10) { WatchedPill(id: ep.id); download }) : nil)
+            .id(ep.id)
+    }
+    /// Under the words: the buttons (Play buttons on) or Mark watched and ⬇ alone.
+    @ViewBuilder private var underText: some View {
+        if buttonsPage { streams.padding(.top, 6) } else { actionRow.padding(.top, 4) }
+    }
+
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    EpisodeStill(url: ep.thumb ?? "", back: Theme.card).id(ep.id)
-                    .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
-                    .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    Text(ep.name).font(.title3.bold())
-                    Text("\(meta.name) · S\(ep.season) E\(ep.episode)" + (ep.airDate.isEmpty ? "" : " · " + (ep.noDate ? "" : ep.unaired ? "Airs " : "Aired ") + ep.airDate))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let o = ep.overview, !o.isEmpty {
-                        Text(o).font(.callout).foregroundStyle(.secondary)
-                            .lineLimit(Platform.isPad ? 3 : nil)   // the streams have to be in sight on an iPad's pop-up
-                    }
-                    HStack(spacing: 14) {
-                        Button { session.toggleEpisodeWatched(ep.id) } label: {
-                            Label(watched ? "Watched" : "Mark watched", systemImage: watched ? "eye.fill" : "eye")
-                                .padding(.horizontal, 14).padding(.vertical, 10)
-                                .background(Theme.card, in: Capsule())
-                                .foregroundStyle(watched ? Theme.accent : .primary)
+                    if wide == true {
+                        HStack(alignment: .top, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 12) { headText; underText }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            EpisodeStillCard(ep: ep, width: min(420, (geo.size.width - 52) * (buttonsPage ? 0.45 : 0.38)),
+                                             corner: 14, back: Theme.card)
+                                .id(ep.id)
                         }
-                        // ⬇ next to Mark watched (Android epCard ⬇, iPhone only): save this
-                        // episode onto the phone — plays with no internet from the Downloads tab
-                        #if os(iOS)
-                        if session.canStream && !ep.unaired {
-                            DownloadButton(meta: meta, season: ep.season, episode: ep.episode, epName: ep.name)
-                        }
-                        #endif
+                        .padding(.top, buttonsPage ? 14 : 4)
+                    } else {
+                        EpisodeStill(url: ep.thumb ?? "", back: Theme.card).id(ep.id)
+                        .frame(height: Platform.isTV ? 420 : (Platform.isPad ? 210 : 190)).frame(maxWidth: .infinity).clipped()
+                        .blur(radius: (!watched && session.pref("blurUnwatched", false)) ? 10 : 0)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        headText
+                        underText
                     }
                     // STREAMS RIGHT HERE (AJ: "when I click an episode it should pop up the
                     // streams and description on one page") — no extra Play step; they load
                     // as soon as the page opens, Stremio-style.
-                    if session.canStream && !ep.unaired {
+                    if buttonsPage {
+                        // the buttons are up with the words
+                    } else if session.canStream && !ep.unaired {
                         // Play buttons on: the list brings its own heading when it is asked for
                         if !session.pref("playButtons", false) { Text("Streams").font(.headline).padding(.top, 4) }
-                        StreamList(meta: meta, season: ep.season, episode: ep.episode, episodes: episodes, forceList: forceList,
-                                   onLeft: { s, e in
-                                       if let now = episodes.first(where: { $0.season == s && $0.episode == e }) { ep = now }
-                                   })
-                            .id(ep.id)
+                        streams
                     } else if ep.unaired {   // a real card, not just the small date line
                         VStack(alignment: .leading, spacing: 4) {
                             Text("This episode hasn't aired yet").font(.headline)
@@ -399,9 +453,23 @@ struct EpisodeDetailView: View {
                 .padding(16)
                 .frame(width: geo.size.width, alignment: .leading)
             }
-            .background(Theme.bg)
+            // the show's picture behind the whole page, dimmed so the words stay readable
+            .background {
+                ZStack {
+                    Theme.bg
+                    AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? meta.poster ?? "")) { img in
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: { Color.clear }
+                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+                    .opacity(0.3)
+                    LinearGradient(colors: [Theme.bg.opacity(0.35), Theme.bg.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
             .navigationTitle("Episode \(ep.episode)")
             .ckInlineTitle()
+            .onAppear { if wide == nil { wide = Platform.isPad && geo.size.width >= 680 } }
             }
         }
     }
@@ -418,11 +486,7 @@ struct EpisodeStill: View {
 
     /// The same picture at full size, where the address says which size it is.
     static func large(_ url: String) -> String {
-        #if os(tvOS)
-        return url
-        #else
-        return url.replacingOccurrences(of: "/medium_landscape/", with: "/original_untouched/")
-        #endif
+        url.replacingOccurrences(of: "/medium_landscape/", with: "/original_untouched/")
     }
 
     var body: some View {
@@ -435,6 +499,53 @@ struct EpisodeStill: View {
             default: back
             }
         }
+    }
+}
+
+/// The episode's own picture as a card on its page: 16:9, rounded, a soft shadow. Blurred, inside the
+/// card, while the episode is unwatched and "Blur unwatched episode images" is on. Never takes focus.
+/// No picture (or none that loads) = nothing at all.
+struct EpisodeStillCard: View {
+    @EnvironmentObject var session: Session
+    let ep: Episode
+    let width: CGFloat
+    var corner: CGFloat = 16
+    var back: Color = .black
+    @State private var gone = false
+
+    var body: some View {
+        if let t = ep.thumb, !t.isEmpty, !gone {
+            let blur = !session.isWatched(ep.id) && session.pref("blurUnwatched", false)
+            let h = (width * 9 / 16).rounded()
+            EpisodeStill(url: t, back: back, onGone: { gone = true })
+                .frame(width: width, height: h)
+                .scaleEffect(blur ? 1.15 : 1)                       // no see-through rim where the blur thins out
+                .blur(radius: blur ? width / 17 : 0).saturation(blur ? 0.85 : 1)
+                .frame(width: width, height: h)
+                .clipShape(RoundedRectangle(cornerRadius: corner))  // the blur stays inside the card
+                .overlay(RoundedRectangle(cornerRadius: corner).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .shadow(color: .black.opacity(0.55), radius: width / 20, y: width / 36)
+                .animation(.easeOut(duration: 0.25), value: blur)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Mark watched as a pill the height of the Play buttons, for the row they stand in.
+struct WatchedPill: View {
+    @EnvironmentObject var session: Session
+    let id: String
+    var body: some View {
+        let seen = session.isWatched(id)
+        Button { session.toggleEpisodeWatched(id) } label: {
+            HStack(spacing: PlayPill.u(8)) {
+                Image(systemName: seen ? "eye.fill" : "eye").font(.system(size: PlayPill.u(14), weight: .semibold))
+                    .foregroundStyle(seen ? Theme.accent : .white)
+                Text(seen ? "Watched" : "Mark watched").font(.system(size: PlayPill.u(15), weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, PlayPill.u(20))
+        }
+        .buttonStyle(PlayPill(primary: false))
     }
 }
 
@@ -462,24 +573,46 @@ struct PlayButtons: View {
 
     var body: some View {
         #if os(iOS)
-        // side by side where they fit, one under the other on a narrow phone
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { primary; second }
-            VStack(alignment: .leading, spacing: 10) { primary; second }
+        if let extra {
+            // an episode page: Play / Resume the full width, the others sharing the row under it;
+            // an iPad with the room has all of them on one row
+            if Platform.isPad {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { primary(); second; extra }
+                    stacked(extra)
+                }
+            } else { stacked(extra) }
+        } else {
+            // side by side where they fit, one under the other on a narrow phone
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { primary(); second }
+                VStack(alignment: .leading, spacing: 10) { primary(); second }
+            }
         }
         #elseif os(tvOS)
-        HStack(spacing: TV.dp(12)) { primary; second }
+        HStack(spacing: TV.dp(12)) { primary(); second; if let extra { extra } }
             .fixedSize()
             .focusSection()
         #else
-        HStack(spacing: 10) { primary; second; if let extra { extra } }
+        HStack(spacing: 10) { primary(); second; if let extra { extra } }
         #endif
     }
+    #if os(iOS)
+    private func stacked(_ extra: AnyView) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            primary(wide: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { second; extra }
+                VStack(alignment: .leading, spacing: 10) { second; extra }
+            }
+        }
+    }
+    #endif
 
     private var listItem: some View {
         Button(action: list) { Label("Stream list", systemImage: "list.bullet") }
     }
-    private var primary: some View {
+    private func primary(wide: Bool = false) -> some View {
         Button(action: play) {
             HStack(spacing: PlayPill.u(10)) {
                 Image(systemName: "play.fill")
@@ -498,6 +631,7 @@ struct PlayButtons: View {
                 .lineLimit(1)
             }
             .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(24))
+            .frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(PlayPill(primary: true))
         .opacity(pending == false ? 0.6 : 1)
@@ -619,6 +753,7 @@ struct StreamList: View {
     var onLeft: ((Int, Int) -> Void)? = nil   // the player closed on ANOTHER episode (season, episode)
     var onClosed: (() -> Void)? = nil         // the player closed, whatever it was on
     var rowExtra: AnyView? = nil              // one more button beside Play (or above the list when there is no Play)
+    var focusFirst = false                    // Apple TV: the cursor goes to the first stream when the list arrives
     @State private var showList = false       // "Stream list" picked from a Play button's hold menu
     @State private var streams: [[String: Any]] = []
     @State private var loading = true
@@ -635,6 +770,7 @@ struct StreamList: View {
     @State private var wantZero = false       // …and it was Start from beginning
     #if os(tvOS)
     @Namespace private var streamNS
+    @FocusState private var streamFocus: Int?
     #endif
 
     var body: some View {
@@ -675,7 +811,7 @@ struct StreamList: View {
             if buttonsOn && !forceList && !showList, early || playable != nil {
                 PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
                             play: { press(zero: false) }, fromStart: { press(zero: true) },
-                            list: { wantPlay = false; showList = true }, extra: rowExtra)
+                            list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra)
             } else {
                 if let rowExtra { rowExtra }
                 if buttonsOn && !streams.isEmpty { listHeader }
@@ -730,6 +866,12 @@ struct StreamList: View {
     private var playable: [String: Any]? {
         streams.first { !(($0["ckNotice"] as? Bool) ?? false) && URL(string: $0["url"] as? String ?? "") != nil }
     }
+    /// Apple TV: the Play button just went and the strip stands in its place; the cursor goes to its first stream.
+    private func focusList() {
+        #if os(tvOS)
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(200)); streamFocus = 0 }
+        #endif
+    }
     /// "Streams" over the list when a Play button was traded for it (the pages leave theirs out then).
     @ViewBuilder private var listHeader: some View {
         #if os(macOS)
@@ -773,12 +915,18 @@ struct StreamList: View {
                     }
                     .buttonStyle(TVRingButton(radius: 20))
                     .prefersDefaultFocus(i == 0, in: streamNS)
+                    .focused($streamFocus, equals: i)
                     .ckMenu { reportMenu(s) }
                 }
             }
             .padding(.vertical, 20).padding(.horizontal, 8)
         }
         .focusScope(streamNS)
+        // the page has a button above the list that is there first: the cursor still starts on the first stream
+        .onChange(of: shown.isEmpty) { none in
+            guard focusFirst, !none else { return }
+            Task { @MainActor in try? await Task.sleep(for: .milliseconds(150)); streamFocus = 0 }
+        }
         #elseif os(macOS)
         ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
             DeskStreamRow(stream: s) { start(s) }
