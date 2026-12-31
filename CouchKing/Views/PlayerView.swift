@@ -138,6 +138,7 @@ struct PlayerView: View {
     @State var liveNow = ""                          // what is on this channel right now
     @State var phPct = -1                            // download percent behind phStat (-1 = none)
     @State var phStat = ""                           // live "Caching — 43% · 2.1 MB/s · ~90s" line
+    @State var ph4kFail = false                      // the 4K copy can't be had: say so once when the 1080p copy starts
     @State var phReady = false                       // tbstat says ready → list poll goes fast
     @State var swapped: [String: Any]?   // the real stream once it lands
     // ---- notice clips: short server MESSAGE videos 302-served on the episode's own url ----
@@ -2316,6 +2317,8 @@ struct PlayerView: View {
 
     // MARK: placeholder hot-swap (IOS_CONTRACTS §5)
 
+    static let uhdFailText = "4K isn’t working. Playing the 1080p copy."
+
     /// Re-request the stream list every ~18s while the clip loops; the first non-placeholder
     /// stream is hot-swapped in and the normal UI comes back.
     /// Live caching numbers while the waiting clip loops (Dec 7, AJ "a real caching time,
@@ -2340,7 +2343,16 @@ struct PlayerView: View {
                     let spdTxt = spd >= 50_000 ? String(format: " · %.1f Mbps", Double(spd) * 8 / 1_000_000) : ""
                     let etaTxt = (1...89).contains(eta) ? " · about \(eta)s left"
                                : (90...1800).contains(eta) ? " · about \((eta + 30) / 60) min left" : ""
+                    // 4K RULE (AJ Dec 30, same as the website): a 4K copy that is still coming is
+                    // waited for, and the screen says so instead of "finding a faster copy". When it
+                    // can't be had the screen says that too, then the 1080p copy plays.
+                    let uhd = j["uhd"] as? Bool == true, uhdFail = j["uhdFail"] as? Bool == true
                     let line: String
+                    if uhd, ["caching", "stalled", "starting", "rescuing"].contains(st) {
+                        line = "4K is still getting ready" + (pct > 0 ? " · \(pct)%" : "") + spdTxt + etaTxt
+                    } else if uhdFail, st != "ready", st != "finishing" {
+                        line = Self.uhdFailText
+                    } else {
                     switch st {
                     case "ready":    line = "Starting"
                     case "rescuing": line = "Trying a better copy"
@@ -2352,7 +2364,9 @@ struct PlayerView: View {
                     case "starting": line = "Starting"
                     default:         line = ""
                     }
+                    }
                     await MainActor.run {
+                        if uhdFail { ph4kFail = true }
                         phStat = line
                         phPct = st == "ready" || st == "finishing" ? 100 : (st == "caching" || st == "stalled") ? pct : -1
                         if st == "ready" && !phReady {
@@ -2406,7 +2420,8 @@ struct PlayerView: View {
         let w = PlayerWindows(stream: s)
         if w.hasWindows { windows.adopt(w) }
         subTracks = rankSubtitles(s["subtitles"] as? [[String: Any]] ?? [])
-        flashLabel("Here we go — starting from the beginning")
+        flashLabel(ph4kFail ? Self.uhdFailText : "Here we go — starting from the beginning")
+        ph4kFail = false
         nativeFailed = false; cutReopens = 0
         if url.path.lowercased().hasSuffix(".mkv") || (nativeAllowed && Self.nonAVContainer(url)) {
             // known-bad container: straight to where it can play at 0 (same shortcut the open
