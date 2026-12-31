@@ -479,9 +479,9 @@ struct EpisodeDetailView: View {
             .background {
                 ZStack {
                     Theme.bg
-                    AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? meta.poster ?? "")) { img in
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Color.clear }
+                    // the SHOW's wide picture (its own, else the one kept under its id), never the episode's:
+                    // that one is the card above
+                    FadeArt(urls: FadeArt.show(meta))
                     .frame(width: geo.size.width, height: geo.size.height).clipped()
                     .opacity(0.3)
                     LinearGradient(colors: [Theme.bg.opacity(0.35), Theme.bg.opacity(0.9)], startPoint: .top, endPoint: .bottom)
@@ -492,6 +492,32 @@ struct EpisodeDetailView: View {
             .navigationTitle("Episode \(ep.episode)")
             .ckInlineTitle()
             .onAppear { if wide == nil { wide = Platform.isPad && geo.size.width >= 680 } }
+            }
+        }
+    }
+}
+
+/// A title's wide picture behind a page. It fades in once it has loaded and, once up, is never swapped
+/// for another: `urls` are tried in order, the next one only when the one before it does not load.
+/// (A page used to start on the poster, then drop it for the real picture when that was known: a blink.)
+struct FadeArt: View {
+    let urls: [String]
+    @State private var dead: Set<String> = []
+    /// The show's own wide picture, else the one kept under its id, else its poster.
+    static func show(_ m: Meta, also: String? = nil) -> [String] {
+        var out: [String] = []
+        for u in [SmallArt.wide(m), SmallArt.bg(also), m.poster] {
+            if let u, !u.isEmpty, !out.contains(u) { out.append(u) }
+        }
+        return out
+    }
+    var body: some View {
+        let url = urls.first { !dead.contains($0) } ?? ""
+        AsyncImage(url: URL(string: url), transaction: Transaction(animation: .easeOut(duration: 0.3))) { phase in
+            switch phase {
+            case .success(let img): img.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+            case .failure: Color.clear.onAppear { if !url.isEmpty { dead.insert(url) } }
+            default: Color.clear
             }
         }
     }

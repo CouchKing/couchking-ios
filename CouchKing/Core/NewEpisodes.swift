@@ -46,6 +46,18 @@ final class MetaCache {
     }
     func put(_ id: String, videos v: [[String: Any]]) { videos[id] = v; at[id] = Date() }
     func cached(_ id: String) -> [[String: Any]]? { videos[id] }
+
+    // A title's whole page (description, cast, episodes) as it was last opened in this run of the app:
+    // opening it again draws at once from this, and the fresh copy replaces it when it lands. 40 at most.
+    private var pages: [String: [String: Any]] = [:]
+    private var pageOrder: [String] = []
+    func page(_ id: String) -> [String: Any]? { pages[id] }
+    func putPage(_ id: String, _ m: [String: Any]) {
+        guard !m.isEmpty else { return }
+        if pages[id] == nil { pageOrder.append(id) }
+        pages[id] = m
+        while pageOrder.count > 40 { pages[pageOrder.removeFirst()] = nil }
+    }
 }
 
 extension Session {

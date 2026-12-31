@@ -25,13 +25,19 @@ struct SettingsHub: View {
     // Home · Live TV & Sports · Playback · Look · Help & About, with real switches. No
     // Notifications here — reminders and new-episode alerts are for phones only.
     var body: some View {
-        HubPage(title: "Settings", root: true, onBack: ckClose) {
-            accountRows
-            homeRows
-            liveRows
-            playbackRows
-            lookRows
-            helpRows
+        Group {
+            #if os(macOS)
+            macPanes
+            #else
+            HubPage(title: "Settings", root: true, onBack: ckClose) {
+                accountRows
+                homeRows
+                liveRows
+                playbackRows
+                lookRows
+                helpRows
+            }
+            #endif
         }
         .navigationDestination(for: HubRoute.self) { r in
             switch r {
@@ -136,6 +142,174 @@ struct SettingsHub: View {
         #endif
         HubLink(label: "Legal & About", route: .about)
     }
+
+    #if os(macOS)
+    // THE NEW LAYOUT (the website's and the TV app's since Dec 26; the Mac still had the one long list —
+    // AJ Dec 31): the categories down the left, Account first, and the picked one's options beside them.
+    // Same categories, order and wording as the website; Playback is right on the page, not a page further in.
+    private static var lastCat = "Account"            // the one that was open, for the next visit in this run
+    @State private var cat = SettingsHub.lastCat
+    private var cats: [String] {
+        var out = ["Account", "Home"]
+        if session.liveTvOn && session.canStream { out.append("Live TV & Sports") }
+        if session.hasAddon { out.append("Playback") }
+        out += ["Look", "Notifications", "Help & About"]
+        return out
+    }
+    private static let catIcon: [String: String] = [
+        "Account": "person.crop.circle", "Home": "house",
+        "Live TV & Sports": "dot.radiowaves.left.and.right", "Playback": "play.circle",
+        "Look": "paintbrush", "Notifications": "bell", "Help & About": "questionmark.circle"]
+
+    private var macPanes: some View {
+        let open = cats.contains(cat) ? cat : "Account"
+        return HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Settings").font(.system(size: 24, weight: .bold)).foregroundStyle(Desk.fg)
+                    .padding(.top, 6.4).padding(.bottom, 12).padding(.leading, 12)
+                ForEach(cats, id: \.self) { c in
+                    Hovering { hover in
+                        Button { cat = c; SettingsHub.lastCat = c } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: SettingsHub.catIcon[c] ?? "circle").font(.system(size: 15)).frame(width: 22)
+                                Text(c).font(.system(size: 15.2, weight: .bold)).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(c == open || hover ? Desk.fg : Desk.muted)
+                            .padding(.horizontal, 12).padding(.vertical, 10.4)
+                            .background(c == open ? Desk.card2 : (hover ? Desk.card : Color.clear),
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(width: 236, alignment: .leading)
+            .padding(.top, Desk.pageTop).padding(.leading, Desk.pageSide - 12).padding(.trailing, 22)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(open).font(.system(size: 19.2, weight: .heavy)).foregroundStyle(Desk.fg)
+                        .padding(.top, 10).padding(.bottom, 6)
+                    pane(open)
+                }
+                .padding(.top, Desk.pageTop).padding(.trailing, Desk.pageSide).padding(.bottom, Desk.pageBottom)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Desk.bg.ignoresSafeArea())
+    }
+
+    @ViewBuilder private func pane(_ c: String) -> some View {
+        switch c {
+        case "Home": homePane
+        case "Live TV & Sports": livePane
+        case "Playback": playbackPane
+        case "Look": lookPane
+        case "Notifications": notifyPane
+        case "Help & About": helpPane
+        default: accountPane
+        }
+    }
+
+    @ViewBuilder private var accountPane: some View {
+        HubUserCard(accessLine: accessLine)
+        if session.signedIn {
+            HubRow(label: "Sync library now", value: syncMsg) {
+                syncMsg = "Syncing…"
+                Task {
+                    await session.pull(); await session.checkAccess(); await session.detectLiveTv()
+                    syncMsg = "Library synced"
+                    try? await Task.sleep(for: .seconds(2))
+                    syncMsg = ""
+                }
+            }
+            HubRow(label: "Sign out") { confirmOut = true }
+            HubRow(label: "Delete account") { confirmDelete = true }
+            if !err.isEmpty { HubDim(text: err) }
+        }
+    }
+
+    @ViewBuilder private var homePane: some View {
+        HubLink(label: "Shelves", value: "\(session.enabledShelves().count) shelves", route: .shelves)
+        HubLink(label: "Shelf order", value: "", route: .reorder)
+        if session.hasAddon { HubSwitch(label: "Top 10 Today on Home", key: "top10Row", def: true) }
+        HubChoice(label: "Open app on", options: landingOptions.map { ($0, $0) }, value: landingValue) {
+            session.setPref("landingTab", $0)
+        }
+        HubSwitch(label: "Hide watched titles", key: "hideWatched", def: false)
+    }
+
+    @ViewBuilder private var livePane: some View {
+        HubSwitch(label: "Live scores on games", key: "liveScores", def: true)
+        HubSwitch(label: "Sports (games, scores, sports channels)", key: "guideSports", def: true)
+    }
+
+    /// The website's Playback page, row for row: how episodes start, then subtitles with the live sample.
+    /// The Mac's own extras (subtitle background / outline / position, audio language, the player engine)
+    /// follow in the same groups.
+    @ViewBuilder private var playbackPane: some View {
+        let ask: Int = min(10, max(0, session.pref("stillEps", 3)))
+        let seek: Int = session.pref("seekStep", 10)
+        HubSwitch(label: "Autoplay next episode", key: "autoplayNext", def: true)
+        HubChoice(label: "Ask \"Are you still watching?\"", options: (0...10).map { ($0, PlayerSettingsView.askName($0)) },
+                  value: ask) { session.setPref("stillEps", $0) }
+        HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: false)
+        HubChoice(label: "Continue Watching opens", options: [(false, "Play"), (true, "Episode list")],
+                  value: session.pref("cwTitlePage", false)) { session.setPref("cwTitlePage", $0) }
+        HubChoice(label: "Seek step", options: [5, 10, 15, 30].map { ($0, "\($0) seconds") },
+                  value: [5, 10, 15, 30].contains(seek) ? seek : 10) { session.setPref("seekStep", $0) }
+        if NativeEngine.available {
+            let eng: Bool = session.pref("nativePlayer", true)
+            HubToggle(label: "New player engine", on: eng) {
+                session.setPref("nativePlayer", $0)
+                if $0 { NativeEngine.resetTrip() }
+            }
+        }
+        subtitleRows
+        HubSection(text: "AUDIO")
+        let audio: String = session.pref("audioLang", "en")
+        HubChoice(label: "Audio language",
+                  options: PlayerSettingsView.audioCodes.map { ($0, PlayerSettingsView.audioName($0)) },
+                  value: PlayerSettingsView.audioCodes.contains(audio) ? audio : "en") { session.setPref("audioLang", $0) }
+    }
+
+    @ViewBuilder private var subtitleRows: some View {
+        let sizes: [(Double, String)] = [(0.8, "Small"), (1.0, "Normal"), (1.3, "Large"), (1.6, "Huge")]
+        let scale: Double = session.pref("subScale", 1.0)
+        let size: Double = sizes.first { abs($0.0 - scale) < 0.01 }?.0 ?? 1.0
+        let subLang: String = session.pref("subLang", "off")
+        let pos: Int = min(2, max(0, session.pref("subPos", 0)))
+        HubSection(text: "SUBTITLES")
+        HubToggle(label: "Subtitles (English)", on: subLang != "off") { session.setPref("subLang", $0 ? "en" : "off") }
+        HubChoice(label: "Subtitle size", options: sizes, value: size) { session.setPref("subScale", $0) }
+        HubSwitch(label: "Background", key: "subBg", def: false)
+        HubSwitch(label: "Outline", key: "subOutline", def: true)
+        HubChoice(label: "Position", options: [(0, "Normal"), (1, "Raised"), (2, "High")], value: pos) {
+            session.setPref("subPos", $0)
+        }
+        HubSubSample()
+    }
+
+    @ViewBuilder private var lookPane: some View {
+        HubLink(label: "Accent color", value: session.pref("accentName", "Royal (default)"), route: .accent)
+        HubSwitch(label: "Show titles under posters", key: "showTitles", def: true)
+        HubSwitch(label: "Blur unwatched episode images", key: "blurUnwatched", def: false)
+    }
+
+    /// The same synced switch as the website's: the alerts themselves arrive on the phone.
+    @ViewBuilder private var notifyPane: some View {
+        HubSwitch(label: "New episode notifications", key: "notifNewEps", def: false)
+        HubDim(text: "Alerts for new episodes arrive on your phone.")
+    }
+
+    @ViewBuilder private var helpPane: some View {
+        HubRow(label: "Report a problem", value: "Type what's wrong") { showReport = true }
+        HubLink(label: "Addons", value: session.signedIn ? "\(session.addons.count) added" : "sign in to add", route: .addons)
+        HubLink(label: "Legal & About", route: .about)
+    }
+    #endif
 
     private var landingOptions: [String] {
         (session.liveTvOn && session.canStream) ? ["Home", "Live TV", "Library"] : ["Home", "Library"]
@@ -344,6 +518,39 @@ struct HubToggle: View {
     }
 }
 
+#if os(macOS)
+/// A setting picked from a list (the website's select): the choices drop down from the value.
+struct HubChoice<T: Hashable>: View {
+    let label: String
+    let options: [(T, String)]
+    let value: T
+    let set: (T) -> Void
+    var body: some View {
+        HStack(spacing: 12.8) {
+            Text(label).font(.system(size: 16, weight: .bold)).foregroundStyle(Desk.fg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                ForEach(options, id: \.0) { v, name in
+                    Button { set(v) } label: {
+                        if v == value { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+            } label: {
+                Text(options.first { $0.0 == value }?.1 ?? "")
+                    .font(.system(size: 14.4, weight: .bold)).foregroundStyle(Desk.fg)
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Desk.card2, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9.6)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Desk.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, HubRowGap.v)
+    }
+}
+#endif
+
 /// A switch bound to a per-profile synced pref (same keys and defaults as the iPhone's
 /// SettingSwitch — writes the profile state and pushes right away).
 struct HubSwitch: View {
@@ -512,7 +719,7 @@ struct HubPlayer: View {
         HubPage(title: "Player") {
             HubSection(text: "SUBTITLES")
             Group {
-                sample(scale)
+                HubSubSample()
                 HubRow(label: "Subtitle size", value: sizes[cur].0) {
                     session.setPref("subScale", sizes[(cur + 1) % sizes.count].1)
                 }
@@ -555,18 +762,22 @@ struct HubPlayer: View {
         }
     }
 
-    /// The live sample: black r10, 110 tall, "This is what subtitles will look like" at 15 × scale.
-    private func sample(_ scale: Double) -> some View {
+}
+
+/// The live subtitle sample: black r10, 110 tall, "This is what subtitles will look like" at 15 × scale.
+struct HubSubSample: View {
+    @EnvironmentObject var session: Session
+    var body: some View {
+        let scale: Double = session.pref("subScale", 1.0)
         let outline: Bool = session.pref("subOutline", true)
         let pos: Int = session.pref("subPos", 0)
         let boxed: Bool = session.pref("subBg", false)
         let unit: CGFloat = Platform.isTV ? 2 : 1
         let size: CGFloat = 15 * unit * CGFloat(scale)
-        var lift: CGFloat = 10
-        if pos == 1 { lift = 26 } else if pos == 2 { lift = 46 }
+        let lift: CGFloat = pos == 1 ? 26 : (pos == 2 ? 46 : 10)
         let maxW: CGFloat = Platform.isMac ? 560 : .infinity
         let shade: Double = outline ? 1 : 0
-        return ZStack(alignment: .bottom) {
+        ZStack(alignment: .bottom) {
             Color.black
             Text("This is what subtitles will look like")
                 .font(.system(size: size)).foregroundStyle(.white)

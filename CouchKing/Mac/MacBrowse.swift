@@ -2,17 +2,25 @@
 import SwiftUI
 
 /// Rows of 15 poster strips (Discover / Library): label only on the first row.
+/// Each row is ONE view with its own name ("Shows#2"). Before, the first row of a section was two views
+/// (label + strip) and the rest one, and every section numbered its rows 0, 1, 2…: inside a lazy stack
+/// that is how the Shows rows came up blank or showing the Movies rows (AJ Dec 31).
 struct DeskChunkedRows: View {
     let label: String
     let metas: [Meta]
     var newEps: [String: NewEpsInfo] = [:]
+    private struct Row: Identifiable { let id: String; let first: Bool; let metas: [Meta] }
     var body: some View {
-        let chunks = stride(from: 0, to: metas.count, by: 15).map { Array(metas[$0..<min($0 + 15, metas.count)]) }
-        ForEach(Array(chunks.enumerated()), id: \.offset) { i, chunk in
-            if i == 0 { DeskRowLabel(text: label) }
-            DeskStrip {
-                ForEach(chunk) { m in
-                    NavigationLink(value: m) { DeskPoster(meta: m, newEps: newEps[m.id]?.count ?? 0) }.buttonStyle(.plain)
+        let rows = stride(from: 0, to: metas.count, by: 15).map { at in
+            Row(id: "\(label)#\(at / 15)", first: at == 0, metas: Array(metas[at..<min(at + 15, metas.count)]))
+        }
+        ForEach(rows) { row in
+            VStack(alignment: .leading, spacing: 0) {
+                if row.first { DeskRowLabel(text: label) }
+                DeskStrip {
+                    ForEach(row.metas) { m in
+                        NavigationLink(value: m) { DeskPoster(meta: m, newEps: newEps[m.id]?.count ?? 0) }.buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -142,9 +150,15 @@ struct MacDiscover: View {
     @State private var year = 0
     @State private var metas: [Meta] = []
     @State private var loading = false
+    @State private var shownFor = ""     // the pick the rows on screen answer
+    @State private var nothing = false   // that pick came back with no titles
+    @State private var again = 0         // "Try again"
 
+    /// The account's own catalogs, once its list is in. Until then (and for an account without a
+    /// service) the two open ones, so the page is never an empty box waiting on that list.
+    private var viaAddon: Bool { session.canStream && session.catalogs.contains { $0.type == type && !$0.isLive && !$0.searchOnly } }
     private var catalogs: [AddonCatalog] {
-        if session.canStream { return session.catalogs.filter { $0.type == type && !$0.isLive && !$0.searchOnly } }
+        if viaAddon { return session.catalogs.filter { $0.type == type && !$0.isLive && !$0.searchOnly } }
         return [AddonCatalog(["type": type, "id": "top", "name": "Popular"]),
                 AddonCatalog(["type": type, "id": "year", "name": "New"])].compactMap { $0 }
     }
@@ -153,10 +167,13 @@ struct MacDiscover: View {
         let g = current?.genres ?? []
         return g.isEmpty ? (type == "series" ? TMDB.tvGenres : TMDB.movieGenres).map { $0.0 } : g
     }
+    /// What is being asked for; the rows are loaded once per answer to this.
+    private var pick: String { "\(type)|\(current?.cid ?? "")|\(genre)|\(year)|\(viaAddon)" }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // not a lazy stack: its rows are few (27 at most) and each strip is lazy inside
+            VStack(alignment: .leading, spacing: 0) {
                 if pushed { DeskBack().padding(.bottom, 8) }
                 HStack(spacing: 11.2) {
                     picker("Type", selection: $type, options: [("movie", "Movies"), ("series", "TV Series")])
@@ -168,14 +185,25 @@ struct MacDiscover: View {
                 .padding(.top, 4.8).padding(.bottom, 9.6)
                 if !metas.isEmpty {
                     DeskChunkedRows(label: resultLabel, metas: Array(metas.prefix(400)))
+                        .opacity(loading ? 0.45 : 1)      // the last answer stays, dimmed, while the next one loads
                 }
-                if loading { ProgressView().padding(24) }
+                if loading && metas.isEmpty { ProgressView().padding(24) }
+                if nothing && !loading {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Nothing here.").font(.system(size: 16, weight: .bold)).foregroundStyle(Desk.fg)
+                        Text("Nothing came back for this pick. Try another catalog, genre or year, or try again.")
+                            .font(.system(size: 14.4)).foregroundStyle(Desk.muted)
+                        Button("Try again") { again += 1 }.buttonStyle(DeskButton(kind: .ghost, small: true))
+                    }
+                    .padding(.top, 16)
+                }
             }
             .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Desk.bg)
         .navigationBarBackButtonHidden(pushed)
-        .task(id: "\(type)|\(catalog)|\(genre)|\(year)|\(session.catalogs.count)") { await load() }
+        .task(id: pick + "|\(again)") { await load() }
         .onChange(of: type) { _ in catalog = catalogs.first?.cid ?? ""; genre = "" }
     }
 
@@ -200,31 +228,52 @@ struct MacDiscover: View {
         }
     }
 
+    /// One answer per pick. Every loop here has an end of its own: the account's For You catalog answers the
+    /// SAME list whatever `skip` asks for, so "keep asking until there are 120" never ended — the page spun
+    /// for ever and nothing was shown (AJ Dec 31). Now a page that brings nothing new is the last one.
     private func load() async {
-        guard let c = current else { metas = []; return }
-        loading = true
+        let want = pick + "|\(again)"
+        if want == shownFor, !metas.isEmpty { return }      // back from a title: the rows are already these
+        guard let c = current else { metas = []; nothing = true; loading = false; return }
+        let addon = viaAddon, type = self.type, genre = self.genre, year = self.year
+        loading = true; nothing = false
         var out: [Meta] = []
+        var seen = Set<String>()
+        func add(_ batch: [Meta]) -> Int {
+            var n = 0
+            for m in batch where seen.insert(m.id).inserted { out.append(m); n += 1 }
+            return n
+        }
         if year > 0 {
             let kind = type == "series" ? "tv" : "movie"
             var q = TMDB.yearQuery(kind: kind, year: year, catalog: c.cid)
             if !genre.isEmpty, let gid = TMDB.genreId(genre, kind: kind) { q += "&with_genres=\(gid)" }
-            for page in 1...4 { out += await TMDB.discover(kind: kind, q, page: page) }
+            for page in 1...4 {
+                let batch = await TMDB.discover(kind: kind, q, page: page)
+                if Task.isCancelled { return }
+                if batch.isEmpty { break }
+                _ = add(batch)
+            }
         } else {
-            var skip = 0
-            while out.count < 120 {
+            var skip = 0, asked = 0
+            while out.count < 120 && asked < 8 {
+                asked += 1
                 var extras: [String] = []
                 if !genre.isEmpty { extras.append("genre=" + (genre.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? genre)) }
                 if skip > 0 { extras.append("skip=\(skip)") }
                 let extra = extras.joined(separator: "&")
-                let batch = session.canStream
+                let batch = addon
                     ? await Catalog.fetch(session: session, type: type, cid: c.cid, extra: extra)
                     : await Catalog.guestRow(type, extra.isEmpty ? c.cid : c.cid + "/" + extra)
-                if batch.isEmpty { break }
-                out += batch.filter { b in !out.contains { $0.id == b.id } }
+                if Task.isCancelled { return }       // a newer pick (or leaving the page) owns the screen now
+                if batch.isEmpty || add(batch) == 0 { break }
                 skip += batch.count
             }
         }
+        if Task.isCancelled { return }
         metas = out
+        shownFor = out.isEmpty ? "" : want
+        nothing = out.isEmpty
         loading = false
     }
 }
@@ -239,13 +288,18 @@ struct MacLibrary: View {
     @State private var newEps: [String: NewEpsInfo] = [:]
     private let sorts = ["Recent", "New episodes", "A–Z", "Z–A", "Watched", "Unwatched"]
 
+    /// Each title once (the website's rule): one saved twice put two posters with the same name in a row.
     private var watchlist: [Meta] {
-        (session.pstate()["watchlist"] as? [[String: Any]] ?? []).compactMap { Meta($0, type: "movie") }
+        var seen = Set<String>()
+        return (session.pstate()["watchlist"] as? [[String: Any]] ?? []).compactMap { Meta($0, type: "movie") }
+            .filter { seen.insert($0.id).inserted }
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // a plain stack, as on the iPhone: a lazy one left whole rows blank until scrolled into, and
+            // mixed the Shows rows up with the Movies rows. The posters inside each row are still lazy.
+            VStack(alignment: .leading, spacing: 0) {
                 if !session.signedIn {
                     Text("Your library lives on your account — sign in to see it.").foregroundStyle(Desk.muted).padding(.top, 16)
                 } else {
@@ -286,7 +340,8 @@ struct MacLibrary: View {
     }
 
     private func visible(_ type: String) -> [Meta] {
-        var list = watchlist.filter { $0.type == type }
+        // Shows = series; everything else is a movie (the website's split), so no title falls between the two
+        var list = watchlist.filter { ($0.type == "series") == (type == "series") }
         // "Hide watched titles" (Android Store.hideWatched) — the Watched sort still shows them.
         if session.pref("hideWatched", false) && sort != 4 { list = list.filter { !session.hiddenAsWatched($0) } }
         let text = q.trimmingCharacters(in: .whitespaces).lowercased()

@@ -26,7 +26,9 @@ struct TVDetail: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TVPageShell(backdrop: SmallArt.bg(rich.background ?? meta.background) ?? meta.poster)
+            // the wide picture known from the title's id the moment the page opens; the poster stood in until the
+            // details arrived and was then swapped out (a blink)
+            TVPageShell(backdrop: SmallArt.wide(meta) ?? SmallArt.bg(rich.background) ?? meta.poster)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -526,7 +528,8 @@ struct TVEpisodePage: View {
     var body: some View {
         let buttons = buttonsPage
         ZStack(alignment: .topLeading) {
-            TVPageShell(backdrop: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster)
+            // the SHOW's wide picture (its own, else the one kept under its id): the episode's own is the card
+            TVPageShell(backdrop: SmallArt.wide(meta) ?? meta.poster)
             VStack(alignment: .leading, spacing: TV.dp(6)) {
                 HStack(alignment: .top, spacing: TV.dp(30)) {
                     VStack(alignment: .leading, spacing: TV.dp(6)) {

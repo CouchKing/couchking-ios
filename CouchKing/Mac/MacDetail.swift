@@ -37,12 +37,26 @@ struct MacDetail: View {
 
     private var rich: Meta { Meta(full, type: meta.type) ?? meta }
     @State private var episodes: [Episode] = []     // parsed once in load(), not per row per repaint
+    @State private var seasonSet = false            // the season is picked for them once; after that it is theirs
+    /// What an episode's page is handed: this title with the wide picture and logo its full page knows.
+    /// (It used to get the bare poster-row entry, which has neither: the episode's own picture then stood
+    /// in as the page background, the same picture as the card on it. AJ Dec 31.)
+    private var pageMeta: Meta {
+        var m = meta
+        if m.background == nil { m.background = rich.background }
+        if m.logo == nil { m.logo = rich.logo }
+        if m.releaseInfo == nil { m.releaseInfo = rich.releaseInfo }
+        return m
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
             ZStack(alignment: .top) {
-                DeskBackdrop(url: SmallArt.bg(rich.background ?? meta.background) ?? meta.poster, height: 380, opacity: 0.35)
+                // ONE picture, faded in: the wide one this title has (known from its id the moment the page
+                // opens). It used to open on the poster and swap to the wide picture when the page's details
+                // arrived: up, gone, up again — the blink (AJ Dec 31).
+                DeskBackdrop(urls: FadeArt.show(meta, also: rich.background).filter { $0 != meta.poster }, height: 380, opacity: 0.35)
                 VStack(alignment: .leading, spacing: 0) {
                     DeskBack()
                     head.padding(.vertical, 16)
@@ -59,6 +73,7 @@ struct MacDetail: View {
                 }
                 .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
                 .opacity(unseen ? 0 : 1)
+                .animation(.easeOut(duration: 0.16), value: unseen)   // comes up in one soft step, already in place
             }
             .background(GeometryReader { g in
                 Color.clear.preference(key: CKScrollY.self, value: g.frame(in: .named("ckDetail")).minY)
@@ -85,7 +100,7 @@ struct MacDetail: View {
         }
         .navigationDestination(isPresented: $showPlaying) {
             if let ep = playing {
-                MacEpisodePage(meta: meta, ep: ep, episodes: episodes, autoplay: !playList, fromZero: playZero, forceList: playList)
+                MacEpisodePage(meta: pageMeta, ep: ep, episodes: episodes, autoplay: !playList, fromZero: playZero, forceList: playList)
             }
         }
         .sheet(item: $trailer) { t in TrailerView(ytId: t.id).frame(minWidth: 900, minHeight: 540) }
@@ -103,10 +118,10 @@ struct MacDetail: View {
     /// The first landing: put the list at their episode while the page is still unseen, then show it.
     private func place(_ id: String, _ proxy: ScrollViewProxy) {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(30))
             if !userMoved { proxy.scrollTo(id, anchor: .center) }
             if !placed {   // still unseen: once more after the layout has settled, then show it
-                try? await Task.sleep(for: .milliseconds(130))
+                try? await Task.sleep(for: .milliseconds(70))
                 proxy.scrollTo(id, anchor: .center)
             }
             placed = true
@@ -282,7 +297,7 @@ struct MacDetail: View {
         .padding(.top, 19.2).padding(.bottom, 11.2)
         let now = session.currentEpisode(meta.id, episodes)?.id
         ForEach(episodes.filter { $0.season == season }.sorted { $0.episode < $1.episode }) { ep in
-            MacEpisodeRow(meta: meta, ep: ep, episodes: episodes)
+            MacEpisodeRow(meta: pageMeta, ep: ep, episodes: episodes)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Desk.accent, lineWidth: ep.id == now ? 2 : 0).padding(.bottom, 8))
         }
     }
@@ -294,27 +309,45 @@ struct MacDetail: View {
 
     private func load() async {
         async let ml = MoreLike.items(session: session, titleId: meta.id)
-        full = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
-        episodes = (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
-        if meta.type == "series", let v = full["videos"] as? [[String: Any]] {
-            MetaCache.shared.put(meta.id, videos: v)
-            // open on the season of the resume pointer (cwlast)
-            if let ep = session.currentEpisode(meta.id, episodes) { season = ep.season }
-            else if let f = episodes.map(\.season).filter({ $0 > 0 }).min() { season = f }
-            // …and at that episode, before the page is seen
-            if land, !landed {
-                landed = true
-                if let ep = session.currentEpisode(meta.id, episodes) { landTo = ep.id } else { placed = true }
-            }
-            // opening the show clears its "+N" on every device (iPhone parity)
-            let key = episodes.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
-                .map { $0.season * 10000 + $0.episode }.max() ?? 0
-            session.dismissNewEpsBadge(meta.id, latestKey: key)
-        }
+        // opened before in this run of the app: the whole page at once from what was kept, and the fresh
+        // copy takes its place when it lands (the list used to wait for the network every time)
+        if full.isEmpty, let kept = MetaCache.shared.page(meta.id) { take(kept) }
+        let fresh = await Catalog.fullMeta(session: session, type: meta.type, id: meta.id)
+        if !fresh.isEmpty {
+            MetaCache.shared.putPage(meta.id, fresh)
+            take(fresh)
+        } else if full.isEmpty { placed = true }      // nothing to wait for: the page as it is
         if !session.canStream {
             providers = await TMDB.providers(imdb: meta.id, kind: meta.type == "series" ? "tv" : "movie")
         }
         moreLike = await ml
+    }
+
+    /// Put a copy of the title's page on screen: the kept one first, then the fresh one over it.
+    private func take(_ m: [String: Any]) {
+        full = m
+        episodes = (m["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
+        guard meta.type == "series", let v = m["videos"] as? [[String: Any]] else {
+            if meta.type == "series" { placed = true }
+            return
+        }
+        MetaCache.shared.put(meta.id, videos: v)
+        // open on the season of the resume pointer (cwlast) — once: coming back from an episode, or the
+        // fresh copy landing, leaves the season they picked alone
+        if !seasonSet, !episodes.isEmpty {
+            seasonSet = true
+            if let ep = session.currentEpisode(meta.id, episodes) { season = ep.season }
+            else if let f = episodes.map(\.season).filter({ $0 > 0 }).min() { season = f }
+        }
+        // …and at that episode, before the page is seen
+        if land, !landed {
+            landed = true
+            if let ep = session.currentEpisode(meta.id, episodes) { landTo = ep.id } else { placed = true }
+        }
+        // opening the show clears its "+N" on every device (iPhone parity)
+        let key = episodes.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
+            .map { $0.season * 10000 + $0.episode }.max() ?? 0
+        session.dismissNewEpsBadge(meta.id, latestKey: key)
     }
 }
 
@@ -467,9 +500,9 @@ struct MacEpisodePage: View {
             .background {
                 ZStack {
                     Desk.bg
-                    AsyncImage(url: URL(string: SmallArt.bg(meta.background) ?? ep.thumb ?? meta.poster ?? "")) { img in
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: { Color.clear }
+                    // the SHOW's wide picture (its own, else the one kept under its id), faded in. Never the
+                    // episode's: that one is the card on the page
+                    FadeArt(urls: FadeArt.show(meta))
                     .frame(width: geo.size.width, height: geo.size.height).clipped()
                     .opacity(0.5)
                     LinearGradient(colors: [Desk.bg.opacity(0.92), Desk.bg.opacity(0.72), Desk.bg.opacity(0.35)],
@@ -577,13 +610,11 @@ struct MacPerson: View {
 /// `#detail-backdrop`: absolute top band, cover at center 25%, faded opacity, masked to
 /// transparent toward the bottom.
 struct DeskBackdrop: View {
-    let url: String?
+    let urls: [String]      // tried in order; the first that loads stays (FadeArt)
     let height: CGFloat
     let opacity: Double
     var body: some View {
-        AsyncImage(url: URL(string: url ?? "")) { img in
-            img.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: { Color.clear }
+        FadeArt(urls: urls)
         .frame(maxWidth: .infinity).frame(height: height).clipped()
         .opacity(opacity)
         .mask(LinearGradient(stops: [.init(color: .black, location: 0.4), .init(color: .clear, location: 1)],

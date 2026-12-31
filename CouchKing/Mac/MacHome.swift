@@ -213,13 +213,14 @@ struct MacResume: View {
     @State private var episodes: [Episode]?
     @State private var target: Episode?   // the one they are on, or the next one out
     @State private var watched = false   // the player closed: the show's page at the episode they're on (AJ Dec 29)
+    @State private var shown: Meta?      // the title with its wide picture and logo, for the episode's page
 
     var body: some View {
         Group {
             if item.meta.type == "series" {
                 if let episodes {
                     if let ep = target, !watched {
-                        MacEpisodePage(meta: item.meta, ep: ep, episodes: episodes, autoplay: true, onClosed: { watched = true })
+                        MacEpisodePage(meta: shown ?? item.meta, ep: ep, episodes: episodes, autoplay: true, onClosed: { watched = true })
                     } else {
                         MacDetail(meta: item.meta)
                     }
@@ -233,7 +234,16 @@ struct MacResume: View {
         .task {
             guard item.meta.type == "series", episodes == nil else { return }
             let full = await Catalog.fullMeta(session: session, type: "series", id: item.meta.id)
-            if let v = full["videos"] as? [[String: Any]], !v.isEmpty { MetaCache.shared.put(item.meta.id, videos: v) }
+            if let v = full["videos"] as? [[String: Any]], !v.isEmpty {
+                MetaCache.shared.put(item.meta.id, videos: v)
+                MetaCache.shared.putPage(item.meta.id, full)     // its page, should they go there next, opens at once
+            }
+            // Continue Watching keeps only a title's name and poster: the episode's page wants the rest
+            if let r = Meta(full, type: "series") {
+                var m = item.meta
+                m.background = r.background; m.logo = r.logo; m.releaseInfo = r.releaseInfo
+                shown = m
+            }
             target = await session.resumeEpisode(item)
             episodes = (full["videos"] as? [[String: Any]] ?? []).compactMap(Episode.init)
         }

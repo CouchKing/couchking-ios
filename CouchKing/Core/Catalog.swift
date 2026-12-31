@@ -547,6 +547,8 @@ struct Catalog {
         // Series via the server's /ckmeta merge (Nov 23, 7 Little Johnstons: Cinemeta froze at
         // S5 of the show's 18 seasons with no recovery path — the server backfills episodes,
         // images and upcoming air dates from TMDB + TVMaze). Cinemeta stays as the fallback.
+        // the show's air offset is asked for at the same moment as its list, not after it: one wait, not two
+        if type == "series", id.hasPrefix("tt") { Task { _ = await airOffset(id) } }
         if type == "series", id.hasPrefix("tt"),
            let r = try? await API.json("/ckmeta/series/\(id).json", base: "https://couchking.app"),
            let m = r["meta"] as? [String: Any], m["id"] != nil { return await airShift(m, type: type, id: id) }
@@ -564,17 +566,27 @@ struct Catalog {
     /// every episode's released stamp ONCE here — fullMeta is the choke point every episode
     /// list goes through — so picker dates, unaired flags and +N badges read the real drop.
     @MainActor private static var airOffCache: [String: Double] = [:]
+    @MainActor private static var airOffAsking: [String: Task<Double, Never>] = [:]
+    /// Hours to move a show's air times by; asked once per show, however many callers are waiting.
+    @MainActor
+    static func airOffset(_ id: String) async -> Double {
+        if let h = airOffCache[id] { return h }
+        if let t = airOffAsking[id] { return await t.value }
+        let t = Task<Double, Never> {
+            let r = try? await API.json("/airoffset/\(id)", base: "https://couchking.app")
+            return (r?["h"] as? Double) ?? Double(r?["h"] as? Int ?? 0)
+        }
+        airOffAsking[id] = t
+        let h = await t.value
+        airOffCache[id] = h; airOffAsking[id] = nil
+        return h
+    }
     @MainActor
     static func airShift(_ m: [String: Any], type: String, id: String) async -> [String: Any] {
         guard type == "series", id.hasPrefix("tt"),
               var vids = m["videos"] as? [[String: Any]], !vids.isEmpty else { return m }
-        var h = airOffCache[id]
-        if h == nil {
-            let r = try? await API.json("/airoffset/\(id)", base: "https://couchking.app")
-            h = (r?["h"] as? Double) ?? Double(r?["h"] as? Int ?? 0)
-            airOffCache[id] = h
-        }
-        guard let h, h != 0 else { return m }
+        let h = await airOffset(id)
+        guard h != 0 else { return m }
         let iso = ISO8601DateFormatter()
         for i in vids.indices {
             guard let rel = vids[i]["released"] as? String else { continue }
