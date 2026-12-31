@@ -246,6 +246,49 @@ enum LiveTV {
     @MainActor
     static func profile(_ session: Session) -> String { String(session.currentProfile.prefix(24)) }
 
+    // LOOK, DON'T PLAY (AJ Dec 30, same as the website): a plan without Live TV sees the whole
+    // guide; anything that would play a channel puts the plan card up instead. The server
+    // refuses those streams whatever the app does.
+    /// The account key that may only look ("" = nobody). Kept per key, so signing into another
+    /// account never inherits it.
+    private static var lookKey = ""
+    private static var lookAt = 0
+    @MainActor
+    static func lookOnly(_ session: Session) -> Bool { !lookKey.isEmpty && lookKey == key(session) }
+    /// What every guide address needs on its end while only looking. Never added when Live TV
+    /// is in the plan.
+    @MainActor
+    static func lookQ(_ session: Session, _ sep: String) -> String { lookOnly(session) ? sep + "browse=1" : "" }
+    /// The one gate in front of every live channel: the plan card to show instead of playing,
+    /// or nil to go ahead. Someone who has just added Live TV must not be told no, so while
+    /// only looking it asks the server again first (two small requests).
+    @MainActor
+    static func noPlay(_ session: Session) async -> PlanKind? {
+        if lookOnly(session) { await checkLook(session) }
+        return lookOnly(session) ? (session.isExpired ? .over : .live) : nil
+    }
+    /// Ask the server what this plan may do: the plain catalog answers with the single
+    /// cklive:upgrade meta when Live TV is not in the plan, and the browse=1 catalog answers with
+    /// real channels when the plan is active and may look around. An ended plan stays locked.
+    @MainActor @discardableResult
+    static func checkLook(_ session: Session) async -> Bool {
+        lookAt = nowMs()
+        let k = key(session)
+        guard !k.isEmpty, !session.isExpired, let base = session.addonBase(),
+              let cat = session.catalogs.first(where: { $0.isLive }) else { lookKey = ""; return false }
+        let upgrade: ([Meta]) -> Bool = { $0.count == 1 && $0[0].id == "cklive:upgrade" }
+        // fresh: a copy kept on disk would go on saying "no Live TV" after the plan gained it.
+        // No answer = leave it as it was.
+        guard let plain = try? await API.jsonStatus("/catalog/tv/\(cat.cid).json", base: base, fresh: true),
+              plain.1 == 200 else { return lookOnly(session) }
+        if !upgrade(Catalog.metas(plain.0, type: "tv")) { lookKey = ""; return false }
+        guard let br = try? await API.jsonStatus("/catalog/tv/\(cat.cid)/browse=1.json", base: base, fresh: true),
+              br.1 == 200 else { return lookOnly(session) }
+        let list = Catalog.metas(br.0, type: "tv")
+        lookKey = !list.isEmpty && !upgrade(list) ? k : ""
+        return !lookKey.isEmpty
+    }
+
     // Keyed "profile|region" — favs/recent are PER PROFILE: a region-only key served the
     // previous profile's favorites for up to 55s after a profile switch (Android liveGuideProf
     // fix, Nov 14).
@@ -262,13 +305,22 @@ enum LiveTV {
         guard let h = host(session) else { return .failed }
         let k = key(session)
         guard !k.isEmpty else { return .failed }
+        // only looking: every 5 minutes ask whether the plan has Live TV now
+        if lookOnly(session), nowMs() - lookAt > 300_000 { await checkLook(session) }
         let ck = profile(session) + "|" + region
         if !force, let c = guideCache[ck], nowMs() - c.0 < 55_000 { return .ok(c.1) }
         let p = profile(session).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         // fresh: NEVER let URLCache serve a disk copy of guide.json — a persisted copy
         // outlives an app kill, so a fav toggle "disappeared" on cold reopen (Android
         // Http.bust fix, Nov 14). The 55s memory cache above is the only guide cache.
-        guard let r = try? await API.jsonStatus("/live/\(k)/guide.json?p=\(p)&r=\(region)", base: h, fresh: true) else { return .failed }
+        let path = "/live/\(k)/guide.json?p=\(p)&r=\(region)"
+        guard var r = try? await API.jsonStatus(path + lookQ(session, "&"), base: h, fresh: true) else { return .failed }
+        if r.1 == 403 {
+            // refused: ask what the plan allows, and when that answer is new, ask again its way
+            let was = lookOnly(session)
+            if await checkLook(session) != was,
+               let again = try? await API.jsonStatus(path + lookQ(session, "&"), base: h, fresh: true) { r = again }
+        }
         if r.1 == 403 { return .locked }
         guard r.1 == 200 else { return .failed }
         let raw = r.0
@@ -348,7 +400,7 @@ enum LiveTV {
         gamesCache = nil
         finalsCache = []
         guard let h = host(session), !key(session).isEmpty,
-              let r = try? await API.json("/live/\(key(session))/games.json", base: h) else { return [] }
+              let r = try? await API.json("/live/\(key(session))/games.json" + lookQ(session, "?"), base: h) else { return [] }
         let at = StateMerge.stamp(r["at"])
         let now = at > 0 ? at : nowMs()
         var sports = (r["sports"] as? [[String: Any]] ?? []).compactMap { LiveSport($0, now: now) }
@@ -377,7 +429,7 @@ enum LiveTV {
     static func guideX(_ session: Session) async -> [LiveChannel] {
         if let c = guideXCache, nowMs() - c.0 < 600_000 { return c.1 }
         guard let h = host(session), !key(session).isEmpty,
-              let d = try? await API.get("/live/\(key(session))/guidex.json", base: h) else { return [] }
+              let d = try? await API.get("/live/\(key(session))/guidex.json" + lookQ(session, "?"), base: h) else { return [] }
         let at = nowMs()
         let list: [LiveChannel] = await Task.detached(priority: .utility) {
             guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [] }
@@ -408,7 +460,7 @@ enum LiveTV {
         if let c = descCache[ch], nowMs() - c.0 < 300_000 { return c.1 }
         guard let h = host(session), !key(session).isEmpty else { return [] }
         let q = ch.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ch
-        guard let r = try? await API.json("/live/\(key(session))/epgdesc.json?ch=\(q)", base: h) else { return [] }
+        guard let r = try? await API.json("/live/\(key(session))/epgdesc.json?ch=\(q)" + lookQ(session, "&"), base: h) else { return [] }
         let progs = r["progs"] as? [[String: Any]] ?? []
         if descCache.count > 300 { descCache.removeAll() }   // cheap bound, same spirit as Android's logo cap
         descCache[ch] = (nowMs(), progs)
@@ -475,6 +527,8 @@ enum LiveTV {
             let g = genre == "24/7" ? "24-7" : genre
             path += "/genre=" + (g.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? g)
         }
+        // only looking: browse=1 rides in the same path piece as genre / search
+        if lookOnly(session) { path += (search.isEmpty && genre.isEmpty ? "/" : "&") + "browse=1" }
         let r = Catalog.metas(try? await API.json(path + ".json", base: base), type: "tv")
         return search.isEmpty ? r : usaFirst(r, search) { ($0.name, $0.description ?? "") }
     }

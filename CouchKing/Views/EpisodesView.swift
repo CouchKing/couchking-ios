@@ -856,7 +856,8 @@ struct StreamList: View {
             if let r {
                 let body = r.0, code = r.1
                 // refused, or the list carries a plan message: its card stands where the streams would be
-                if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body) {
+                if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body)
+                    ?? (type == "tv" ? PlanKind.liveNo(body, ended: session.isExpired) : nil) {
                     if k == .over { expired = true } else { plan = k; blocked = k == .many }
                     loading = false; warming = false; wantPlay = false; return
                 }

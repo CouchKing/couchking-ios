@@ -677,7 +677,15 @@ struct PlayerView: View {
     func switchLive(_ m: Meta) async {
         guard let base = session.addonBase() else { return }
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let r = try? await API.json("/stream/tv/\(m.id).json?u=\(u)", base: base),
+        // Live TV left the plan while this was playing: the channel hop says so, nothing is asked for
+        var no = await LiveTV.noPlay(session)
+        var r: [String: Any]?
+        if no == nil {
+            r = try? await API.json("/stream/tv/\(m.id).json?u=\(u)", base: base)
+            if let r { no = PlanKind.liveNo(r, ended: session.isExpired) }
+        }
+        if no != nil { flashLabel(PlanKind.live.words.title); player.play(); playing = true; return }
+        guard let r,
               let st = (r["streams"] as? [[String: Any]])?.first(where: { ($0["url"] as? String)?.isEmpty == false }),
               let us = st["url"] as? String, let url = URL(string: us) else {
             flashLabel("No feed for \(ckCleanChannelName(m.name))"); player.play(); playing = true; return

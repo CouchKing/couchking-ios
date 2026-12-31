@@ -224,7 +224,11 @@ struct MultiviewView: View {
         Task {
             guard let base = session.addonBase() else { return }
             let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            guard let r = try? await API.json("/stream/tv/\(chId).json?u=\(u)", base: base),
+            // only looking (Live TV isn't in the plan): the plan card, and nothing is asked for
+            if let k = await LiveTV.noPlay(session) { plan = k; return }
+            let r = try? await API.json("/stream/tv/\(chId).json?u=\(u)", base: base)
+            if let r, let k = PlanKind.liveNo(r, ended: session.isExpired) { plan = k; return }
+            guard let r,
                   let streams = r["streams"] as? [[String: Any]], !streams.isEmpty else {
                 tileError(t, "\(name.isEmpty ? "That channel" : name) is down right now"); return
             }

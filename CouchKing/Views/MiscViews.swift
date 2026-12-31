@@ -393,7 +393,11 @@ struct LiveTuneView: View {
     private func resolve() async {
         guard let base = session.addonBase() else { close(); return }
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let r = try? await API.json("/stream/tv/\(channel.id).json?u=\(u)", base: base),
+        // only looking (Live TV isn't in the plan): the plan card, and nothing is asked for
+        if let k = await LiveTV.noPlay(session) { plan = k; return }
+        let r = try? await API.json("/stream/tv/\(channel.id).json?u=\(u)", base: base)
+        if let r, let k = PlanKind.liveNo(r, ended: session.isExpired) { plan = k; return }
+        guard let r,
               let st = (r["streams"] as? [[String: Any]])?.first(where: { ($0["url"] as? String)?.isEmpty == false }),
               let us = st["url"] as? String, let url = URL(string: us) else {
             gate = "This channel has no feed right now."; return

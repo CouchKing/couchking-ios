@@ -33,6 +33,16 @@ enum PlanKind: String, Identifiable {
         if (first?["ckBlocked"] as? Bool) == true { return .many }
         return nil
     }
+    /// The server's "Live TV isn't in your plan" answer to a channel's stream list: a row with
+    /// no address to play, only a link out.
+    static func liveNo(_ body: [String: Any], ended: Bool) -> PlanKind? {
+        let no = (body["streams"] as? [[String: Any]])?.first {
+            (($0["url"] as? String) ?? "").isEmpty && !(($0["externalUrl"] as? String) ?? "").isEmpty
+                && (($0["name"] as? String) ?? "").contains("CouchKing Live")
+        }
+        guard let no else { return nil }
+        return ended || ((no["title"] as? String) ?? "").lowercased().contains("ended") ? .over : .live
+    }
     /// The message clip a stream address was sent to, if it is one of these.
     static func clip(_ chain: [String]) -> PlanKind? {
         for hop in chain.map({ $0.lowercased() }) {
