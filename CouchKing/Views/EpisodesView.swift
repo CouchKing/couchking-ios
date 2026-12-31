@@ -839,7 +839,7 @@ struct ResumeSheet: View {
     @State private var watched = false   // the player closed: the show's page at the episode they're on (AJ Dec 29)
     var body: some View {
         Group {
-            if watched || session.pref("playButtons", false) {   // Play buttons on (this profile): the title's page, where Resume is
+            if watched || session.pref("cwTitlePage", false) {   // "Continue Watching opens: Episode list" (this profile)
                 NavigationStack {
                     #if os(tvOS)
                     TVDetail(meta: item.meta).navigationDestination(for: Meta.self) { TVDetail(meta: $0) }

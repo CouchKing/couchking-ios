@@ -356,6 +356,8 @@ struct PlayerSettingsView: View {
                 PrefPicker(label: "Ask \"Are you still watching?\"", key: "stillEps", def: 3,
                            options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
                 SettingSwitch(label: "Play buttons", key: "playButtons", def: false)
+                PrefPicker(label: "Continue Watching opens", key: "cwTitlePage", def: false,
+                           options: [(false, "Play"), (true, "Episode list")])
                 SettingRow(label: "Seek step", value: "\(seek)s") {
                     let steps = [5, 10, 15, 30]
                     let i = steps.firstIndex(of: seek) ?? 1

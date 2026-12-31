@@ -17,7 +17,7 @@ struct HomeView: View {
     @State private var loading = true
     @State private var loadGen = 0
     @State private var resume: CWItem?
-    @State private var titlePage: CWItem?      // "Continue Watching opens: Title page"
+    @State private var titlePage: CWItem?      // "Continue Watching opens: Episode list"
     @State private var creator: CreatorLive?
     // Re-poll creator-live every 30s so the banner pops in for someone already sitting on
     // Home when AJ goes live (and drops when he stops) — load() only ran once per appear.
@@ -33,7 +33,8 @@ struct HomeView: View {
                     if session.canStream && !cw.isEmpty {
                         ContinueRow(items: cw) { item in
                             session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                            if session.pref("playButtons", false) { titlePage = item }   // Play buttons on: the title's page else { resume = item }
+                            // "Continue Watching opens" (this profile): Play resumes right away, Episode list opens the title's page
+                            if session.pref("cwTitlePage", false) { titlePage = item } else { resume = item }
                         }
                     }
                     // per-profile row toggle (AJ Nov 15) — gate the PAINT too so OFF bites on

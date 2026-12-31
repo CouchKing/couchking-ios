@@ -14,7 +14,7 @@ struct MacHome: View {
     @State private var loadGen = 0
     @State private var resume: CWItem?
     @State private var resuming = false
-    @State private var asPage = false      // "Continue Watching opens: Title page"
+    @State private var asPage = false      // "Continue Watching opens: Episode list"
     @State private var creator: CreatorLive?
     // same as iPhone: the live banner comes and goes while Home is open
     private let creatorTick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
@@ -32,7 +32,7 @@ struct MacHome: View {
                         ForEach(cw) { item in
                             Button {
                                 session.dismissNewEpsBadge(item.meta.id, latestKey: item.latestKey)
-                                resume = item; asPage = session.pref("playButtons", false); resuming = true
+                                resume = item; asPage = session.pref("cwTitlePage", false); resuming = true
                             } label: {
                                 DeskPoster(meta: item.meta, progress: item.progress, newEps: item.newEps,
                                            episodeChip: chip(item.resumeKey), continueTile: true,
