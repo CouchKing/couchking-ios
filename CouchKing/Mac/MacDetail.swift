@@ -128,7 +128,7 @@ struct MacDetail: View {
         if meta.type == "series", session.canStream, session.pref("playButtons", false),
            let ep = session.playEpisode(meta.id, episodes) {
             let at = session.resumeAt(ep.id)
-            PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+            PlayButtons(at: at, ep: ep,
                         play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },
                         list: { openEpisode(ep, list: true) })
                 .padding(.top, 16)

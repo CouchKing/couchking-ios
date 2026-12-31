@@ -61,7 +61,7 @@ struct TVDetail: View {
     @ViewBuilder private var playButton: some View {
         if session.canStream, session.pref("playButtons", false), let ep = session.playEpisode(meta.id, episodes) {
             let at = session.resumeAt(ep.id)
-            PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+            PlayButtons(at: at, ep: ep,
                         play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },
                         list: { openEpisode(ep, list: true) })
                 .padding(.top, TV.dp(10))

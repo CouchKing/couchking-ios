@@ -208,7 +208,7 @@ struct DetailView: View {
                 StreamList(meta: meta)
             } else if meta.type == "series", !session.isExpired, let ep = session.playEpisode(meta.id, episodes) {
                 let at = session.resumeAt(ep.id)
-                PlayButtons(title: PlayButtons.label(at: at, ep: ep), restart: at > 0,
+                PlayButtons(at: at, ep: ep,
                             play: { playZero = false; playing = ep },
                             fromStart: { playZero = true; playing = ep },
                             list: { listing = ep })

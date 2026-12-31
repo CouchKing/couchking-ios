@@ -413,80 +413,141 @@ struct EpisodeDetailView: View {
 /// beginning stand where the stream list would be, and play the first stream. Holding either one
 /// (right-click on a Mac, a long press on the Apple TV remote) offers the stream list.
 struct PlayButtons: View {
-    let title: String             // "Play", "Resume at 12:01", "Play S1 E1"
-    let restart: Bool             // there is a spot to resume from
+    let at: Int                   // where Resume goes on from, in ms; 0 = Play
+    var ep: Episode? = nil        // a show's page: the episode the button starts
     let play: () -> Void
     let fromStart: () -> Void
     let list: () -> Void
 
-    static func label(at: Int, ep: Episode? = nil) -> String {
+    private var restart: Bool { at > 0 }   // there is a spot to resume from
+    /// The small line under Play / Resume: "S5 E5 · from 15:04", "from 15:04", "S5 E5" or nothing.
+    static func detail(at: Int, ep: Episode? = nil) -> String {
         let s = at / 1000
         let clock = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
                               : String(format: "%d:%02d", s / 60, s % 60)
-        return (at > 0 ? "Resume" : "Play") + (ep.map { " S\($0.season) E\($0.episode)" } ?? "") + (at > 0 ? " at " + clock : "")
+        return [ep.map { "S\($0.season) E\($0.episode)" }, at > 0 ? "from " + clock : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
-        #if os(tvOS)
-        HStack(spacing: TV.dp(12)) {
-            Button(action: play) { tvLabel("▶ " + title, TV.accent) }
-                .buttonStyle(TVRingButton(radius: TV.dp(14)))
-                .contextMenu { listItem }
-            if restart {
-                Button(action: fromStart) { tvLabel("↺ Start from beginning", TV.chip) }
-                    .buttonStyle(TVRingButton(radius: TV.dp(14)))
-                    .contextMenu { listItem }
-            }
-        }
-        .fixedSize()
-        .focusSection()
-        #elseif os(macOS)
-        HStack(spacing: 9.6) {
-            Button("▶ " + title, action: play).buttonStyle(DeskButton(kind: .primary)).ckMenu { listItem }
-            if restart {
-                Button("↺ Start from beginning", action: fromStart).buttonStyle(DeskButton(kind: .ghost)).ckMenu { listItem }
-            }
-        }
-        #else
+        #if os(iOS)
         // side by side where they fit, one under the other on a narrow phone
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) { primary; second }
             VStack(alignment: .leading, spacing: 10) { primary; second }
         }
+        #elseif os(tvOS)
+        HStack(spacing: TV.dp(12)) { primary; second }
+            .fixedSize()
+            .focusSection()
+        #else
+        HStack(spacing: 10) { primary; second }
         #endif
     }
 
     private var listItem: some View {
         Button(action: list) { Label("Stream list", systemImage: "list.bullet") }
     }
-    #if os(tvOS)
-    private func tvLabel(_ text: String, _ fill: Color) -> some View {
-        Text(text).font(.system(size: TV.sp(14.5), weight: .bold)).foregroundStyle(.white).lineLimit(1)
-            .padding(.horizontal, TV.dp(20)).padding(.vertical, TV.dp(11))
-            .background(fill, in: RoundedRectangle(cornerRadius: TV.dp(14)))
-    }
-    #elseif os(iOS)
     private var primary: some View {
         Button(action: play) {
-            Label(title, systemImage: "play.fill").font(.headline).lineLimit(1)
-                .padding(.horizontal, 20).padding(.vertical, 11)
-                .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
+            HStack(spacing: PlayPill.u(10)) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: PlayPill.u(14), weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                    .offset(x: PlayPill.u(1))          // a triangle looks centred a touch right of centre
+                    .frame(width: PlayPill.u(36), height: PlayPill.u(36))
+                    .background(.white, in: Circle())
+                VStack(alignment: .leading, spacing: PlayPill.u(1)) {
+                    Text(restart ? "Resume" : "Play").font(.system(size: PlayPill.u(17), weight: .bold))
+                    let sub = PlayButtons.detail(at: at, ep: ep)
+                    if !sub.isEmpty {
+                        Text(sub).font(.system(size: PlayPill.u(12.5), weight: .medium)).opacity(0.85)
+                    }
+                }
+                .lineLimit(1)
+            }
+            .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(24))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlayPill(primary: true))
         .ckMenu { listItem }
     }
     @ViewBuilder private var second: some View {
         if restart {
             Button(action: fromStart) {
-                Label("Start from beginning", systemImage: "arrow.counterclockwise").font(.subheadline.weight(.semibold)).lineLimit(1)
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .background(Theme.card, in: Capsule()).foregroundStyle(.primary)
+                HStack(spacing: PlayPill.u(8)) {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: PlayPill.u(14), weight: .semibold))
+                    Text("Start from beginning").font(.system(size: PlayPill.u(15), weight: .semibold)).lineLimit(1)
+                }
+                .padding(.horizontal, PlayPill.u(20))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PlayPill(primary: false))
             .ckMenu { listItem }
         }
     }
-    #endif
+}
+
+/// The look of the two Play buttons, one for every platform: a pill in the profile's colour (lighter at
+/// the top left) for Play / Resume, a faint white one with a thin outline for Start from beginning.
+/// The Apple TV grows and brightens the one in focus; a Mac brightens the one under the pointer.
+struct PlayPill: ButtonStyle {
+    let primary: Bool
+    /// One set of sizes for all three: points on iPhone / iPad / Mac, the Apple TV's larger canvas there.
+    static func u(_ v: CGFloat) -> CGFloat {
+        #if os(tvOS)
+        return v * 1.7
+        #else
+        return v
+        #endif
+    }
+    func makeBody(configuration: Configuration) -> some View {
+        Pill(label: configuration.label, pressed: configuration.isPressed, primary: primary)
+    }
+    private struct Pill<L: View>: View {
+        let label: L
+        let pressed: Bool
+        let primary: Bool
+        #if os(tvOS)
+        @Environment(\.isFocused) private var focused
+        #else
+        @State private var focused = false     // the pointer is over it (Mac, iPad with a trackpad)
+        #endif
+        var body: some View {
+            label
+                .foregroundStyle(.white)
+                .frame(minHeight: PlayPill.u(52))
+                .background {
+                    if primary {
+                        Capsule().fill(Theme.accent)
+                        Capsule().fill(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0)],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+                    } else {
+                        Capsule().fill(.white.opacity(focused ? 0.2 : 0.08))
+                    }
+                }
+                .overlay(Capsule().strokeBorder(.white.opacity(strokeOpacity), lineWidth: strokeWidth))
+                .contentShape(Capsule())
+                .brightness(primary && focused ? 0.08 : 0)
+                .opacity(pressed ? 0.8 : 1)
+                #if os(tvOS)
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.12), value: focused)
+                #else
+                .onHover { focused = $0 }
+                #endif
+        }
+        private var strokeOpacity: Double {
+            #if os(tvOS)
+            if focused { return 1 }
+            #endif
+            return primary ? 0 : 0.22
+        }
+        private var strokeWidth: CGFloat {
+            #if os(tvOS)
+            if focused { return TV.dp(2) }
+            #endif
+            return 1
+        }
+    }
 }
 
 /// Centered CouchKing gate modal (Android showTopBanner / gate card): the reason, one button.
@@ -576,7 +637,7 @@ struct StreamList: View {
             // notices above and below say why, exactly as the list does.
             if buttonsOn && !forceList && !showList, let first = playable {
                 let at = session.resumeAt(streamId)
-                PlayButtons(title: PlayButtons.label(at: at), restart: at > 0,
+                PlayButtons(at: at,
                             play: { start(first) }, fromStart: { start(first, fromZero: true) },
                             list: { showList = true })
             } else {
