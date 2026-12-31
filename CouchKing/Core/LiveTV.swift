@@ -5,12 +5,14 @@ import Combine
 // addon authority. All times are epoch ms, displayed in America/New_York like every client.
 struct LiveProg: Hashable {
     let s: Int, e: Int, t: String
+    /// Two team logos for an Upcoming game's lead-in block (drawn before each team's name); empty otherwise.
+    var lg: [String] = []
     init?(_ o: [String: Any]) {
         let s = StateMerge.stamp(o["s"]), e = StateMerge.stamp(o["e"])
         guard e > 0 else { return nil }
         self.s = s; self.e = e; t = o["t"] as? String ?? ""
     }
-    init(s: Int, e: Int, t: String) { self.s = s; self.e = e; self.t = t }
+    init(s: Int, e: Int, t: String, lg: [String] = []) { self.s = s; self.e = e; self.t = t; self.lg = lg }
 }
 
 struct LiveChannel: Identifiable, Hashable {
@@ -112,6 +114,10 @@ struct LiveTeam: Hashable {
     var logo: String = ""
     /// Timeouts left (football, 0–3); -1 when the server didn't send any.
     var to: Int = -1
+    /// The team's full name ("Green Bay Packers"), "" when the server didn't send one.
+    var f: String = ""
+    /// Full name, else the short name, else the abbreviation.
+    var full: String { !f.isEmpty ? f : !n.isEmpty ? n : a }
     /// A small copy of the team logo (ESPN's resizer for their own art), nil when there is none.
     var logoURL: URL? {
         guard !logo.isEmpty else { return nil }
@@ -168,7 +174,7 @@ struct LiveGame: Identifiable, Hashable {
         let tm = o["tm"] as? [[String: Any]] ?? []
         teams = tm.map { LiveTeam(a: $0["a"] as? String ?? "", n: $0["n"] as? String ?? "", sc: LiveGame.text($0["sc"]),
                                      logo: $0["logo"] as? String ?? "",
-                                     to: LiveGame.count($0["to"])) }
+                                     to: LiveGame.count($0["to"]), f: $0["f"] as? String ?? "") }
         st = (o["st"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         let sc = tm.map { ($0["a"] as? String ?? "", LiveGame.text($0["sc"])) }
         if sc.count == 2, !sc[0].1.isEmpty, !sc[1].1.isEmpty {
@@ -250,6 +256,20 @@ enum LiveTV {
     }
     private static let clockF: DateFormatter = {
         let f = DateFormatter(); f.timeZone = et; f.dateFormat = "h:mm a"; return f
+    }()
+    /// When a game starts, in the viewer's own time zone: "Today 7:00 PM" / "Tomorrow 12:00 PM" / "Sat 1:00 PM".
+    static func whenTag(_ ms: Int, now: Int) -> String {
+        let cal = Calendar.current
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000), n = Date(timeIntervalSince1970: Double(now) / 1000)
+        let dd = cal.dateComponents([.day], from: cal.startOfDay(for: n), to: cal.startOfDay(for: d)).day ?? 0
+        let day = dd <= 0 ? "Today" : dd == 1 ? "Tomorrow" : ownDayF.string(from: d)
+        return day + " " + ownClockF.string(from: d)
+    }
+    private static let ownClockF: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "h:mm a"; return f
+    }()
+    private static let ownDayF: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEE"; return f
     }()
     /// "Wed" / "Sep 30" in ET.
     static func day(_ ms: Int, _ fmt: String = "EEE") -> String {

@@ -232,6 +232,8 @@ final class GuideCanvasUIView: UIView {
     private let amberCol = ckRGB(0xF5B83D)
     private let amberTxt = ckRGB(0x1B1400)
     private let finalCol = ckRGB(0x3A3557)
+    private let soonCol = ckRGB(0x2C2649)    // the time tag on a game that hasn't started
+    private let soonTxt = ckRGB(0xC9C2F2)
     var accent = ckRGB(0x7B5BF5) { didSet { setNeedsDisplay() } }
 
     private let titleFont = UIFont.boldSystemFont(ofSize: 12 * ckGk)
@@ -853,13 +855,18 @@ final class GuideCanvasUIView: UIView {
                     let liveNow = p.s <= now && p.e > now
                     var title = p.t
                     var teams: CKLiveCell? = nil
+                    var soonLogos: [String] = []
                     if p.s > now, !reminders.isEmpty, reminders.contains(LiveTV.progRemID(c, p)) {
                         title = "🔔 " + p.t   // a reminder is set on this programme
                     } else if p.t.hasPrefix("📅 ") {
-                        // Upcoming rows: the lead-in cell counts down the last hour
-                        if p.e > now && p.e - now <= 3_600_000 {
-                            title = "📅 Starts in \((p.e - now + 59_999) / 60_000) min \u{00B7} " + String(p.t.dropFirst(2))
-                        }
+                        // Upcoming rows: the lead-in cell is a time tag + the two teams. The tag is worked
+                        // out here, every frame, so "Tomorrow" turns into "Today" and the last hour counts down.
+                        let body = String(p.t.dropFirst(2))
+                        let who = body.range(of: " \u{00B7} ").map { String(body[$0.upperBound...]) } ?? body
+                        let tag = p.e > now && p.e - now <= 3_600_000
+                            ? "Starts in \((p.e - now + 59_999) / 60_000) min" : LiveTV.whenTag(p.e, now: now)
+                        title = "📅 " + tag + " \u{00B7} " + who
+                        soonLogos = p.lg
                         // …and carries the bell too — the game's own cell is usually off-screen
                         if !reminders.isEmpty, let g = c.progs.last, g.s > now, reminders.contains(LiveTV.progRemID(c, g)) {
                             title = "🔔 " + title
@@ -872,7 +879,7 @@ final class GuideCanvasUIView: UIView {
                              live: liveNow, past: p.e <= now,
                              focused: focusRow && !inChannelCol && pi == curEntry, showTime: true, red: red,
                              cellLive: cellLive, cellLiveRed: cellLiveRed, cellFocus: cellFocus, focusStroke: focusStroke,
-                             teams: teams)
+                             teams: teams, soonLogos: soonLogos)
                 }
             }
             ctx.restoreGState()
@@ -891,7 +898,7 @@ final class GuideCanvasUIView: UIView {
     private func drawCell(x0: CGFloat, x1: CGFloat, y0: CGFloat, title: String, startMs: Int,
                           live: Bool, past: Bool, focused: Bool, showTime: Bool, red: Bool,
                           cellLive: UIColor, cellLiveRed: UIColor, cellFocus: UIColor, focusStroke: UIColor,
-                          teams: CKLiveCell? = nil) {
+                          teams: CKLiveCell? = nil, soonLogos: [String] = []) {
         let l = x0 + ckGk, r = x1 - ckGk
         guard r - l >= 3 * ckGk else { return }
         let rect = CGRect(x: l, y: y0, width: r - l, height: rowH)
@@ -910,8 +917,35 @@ final class GuideCanvasUIView: UIView {
         // LIVE SCORE CELLS ("🔴 GB 13 – CHI 21 · 4th 3:45"): the dot becomes a state pill so
         // live / halftime / final read differently at a glance, and each team's logo sits right
         // before ITS OWN name + score.
-        var t = title, tL = textL, tAvail = avail
-        if title.hasPrefix("🔴 ") {
+        var t = title, tL = textL, tAvail = avail, line2 = showTime
+        if title.hasPrefix("📅 ") || title.hasPrefix("🔔 📅 ") {
+            // A GAME THAT HASN'T STARTED ("📅 Tomorrow 12:00 PM · Drexel Dragons vs William & Mary Tribe"):
+            // the time is a tag, then each team's logo before its full name. No second line.
+            let bell = title.hasPrefix("🔔 ")
+            t = String(title.dropFirst(bell ? 4 : 2))
+            line2 = false
+            if let k = t.range(of: " \u{00B7} ") {
+                let pill = (bell ? "🔔 " : "") + String(t[..<k.lowerBound])
+                t = String(t[k.upperBound...])
+                let count = pill.contains("Starts in")
+                let pw = textW(pill, pillFont) + 12 * ckGk
+                if tAvail > pw + 36 * ckGk {
+                    (count ? accent : soonCol).setFill()
+                    UIBezierPath(roundedRect: CGRect(x: tL, y: y0 + 9 * ckGk, width: pw, height: 15 * ckGk),
+                                 cornerRadius: 7.5 * ckGk).fill()
+                    drawText(pill, in: CGRect(x: tL + 6 * ckGk, y: y0 + 11 * ckGk, width: pw - 6 * ckGk, height: 12 * ckGk),
+                             font: pillFont, color: count ? fgCol : soonTxt)
+                    tL += pw + 6 * ckGk; tAvail -= pw + 6 * ckGk
+                } else if bell { t = "🔔 " + t }
+            }
+            // logos only when both names fit beside them; otherwise the plain "A vs B" text
+            if soonLogos.count == 2, let cut = t.range(of: " vs "),
+               tAvail > textW(t, titleFont) + 2 * 23 * ckGk + 12 * ckGk {
+                drawTeams([(soonLogos[0], String(t[..<cut.lowerBound]) + "  vs"), (soonLogos[1], String(t[cut.upperBound...]))],
+                          x: &tL, room: &tAvail, y0: y0, gap: 7 * ckGk, color: titleCol)
+                t = ""
+            }
+        } else if title.hasPrefix("🔴 ") {
             t = String(title.dropFirst(2))
             let low = t.lowercased()
             let pill: String, pc: UIColor, ptc: UIColor
@@ -930,28 +964,35 @@ final class GuideCanvasUIView: UIView {
             }
             if let ct = teams, !ct.logoA.isEmpty, !ct.logoB.isEmpty, let cut = t.range(of: " \u{2013} "),
                tAvail > 40 * ckGk + 120 * ckGk {
-                let ls = 18 * ckGk
-                let parts = [(ct.logoA, String(t[..<cut.lowerBound]) + " \u{2013} "), (ct.logoB, String(t[cut.upperBound...]))]
-                for (u, txt) in parts {
-                    if let bm = urlLogo(u), bm.size.width > 0, bm.size.height > 0 {
-                        let k = min(ls / bm.size.width, ls / bm.size.height)   // fit, never stretch
-                        let dw = bm.size.width * k, dh = bm.size.height * k
-                        bm.draw(in: CGRect(x: tL + (ls - dw) / 2, y: y0 + 7.5 * ckGk + (ls - dh) / 2, width: dw, height: dh))
-                        tL += ls + 5 * ckGk; tAvail -= ls + 5 * ckGk
-                    }
-                    let tw = min(textW(txt, titleFont), max(0, tAvail))
-                    drawText(txt, in: CGRect(x: tL, y: y0 + 9 * ckGk, width: tw, height: 15 * ckGk), font: titleFont, color: titleCol)
-                    tL += tw + 4 * ckGk; tAvail -= tw + 4 * ckGk
-                }
+                drawTeams([(ct.logoA, String(t[..<cut.lowerBound]) + " \u{2013} "), (ct.logoB, String(t[cut.upperBound...]))],
+                          x: &tL, room: &tAvail, y0: y0, gap: 4 * ckGk, color: titleCol)
                 t = ""
             }
         }
         if !t.isEmpty {
             drawText(t, in: CGRect(x: tL, y: y0 + 9 * ckGk, width: tAvail, height: 15 * ckGk), font: titleFont, color: titleCol)
         }
-        if showTime {
+        if line2 {
             drawText(Self.clock(startMs), in: CGRect(x: textL, y: y0 + 27 * ckGk, width: avail, height: 13 * ckGk),
                      font: timeFont, color: past ? pastTxt : timeCol)
+        }
+    }
+
+    /// Each team's logo right before its own text (the live score cells and the not-started game blocks).
+    /// A logo that hasn't loaded yet, or isn't there, just leaves the text.
+    private func drawTeams(_ parts: [(String, String)], x: inout CGFloat, room: inout CGFloat, y0: CGFloat,
+                           gap: CGFloat, color: UIColor) {
+        let ls = 18 * ckGk
+        for (u, txt) in parts {
+            if let bm = urlLogo(u), bm.size.width > 0, bm.size.height > 0 {
+                let k = min(ls / bm.size.width, ls / bm.size.height)   // fit, never stretch
+                let dw = bm.size.width * k, dh = bm.size.height * k
+                bm.draw(in: CGRect(x: x + (ls - dw) / 2, y: y0 + 7.5 * ckGk + (ls - dh) / 2, width: dw, height: dh))
+                x += ls + 5 * ckGk; room -= ls + 5 * ckGk
+            }
+            let tw = min(textW(txt, titleFont), max(0, room))
+            drawText(txt, in: CGRect(x: x, y: y0 + 9 * ckGk, width: tw, height: 15 * ckGk), font: titleFont, color: color)
+            x += tw + gap; room -= tw + gap
         }
     }
 }
@@ -1237,8 +1278,9 @@ struct GuideCanvasView: View {
         if cells != liveCells { liveCells = cells }
         if full {
             // UPCOMING as a real guide section (Android refreshTopSections): US games starting
-            // within 36h, soonest first, max 40. Each row = "📅 when · channel" up to kickoff,
-            // then the game itself; tapping it tunes the game's channel.
+            // within 36h, soonest first, max 40. Each row is the game's real channel; its block up to
+            // kickoff says when + the two teams by full name ("📅 Tomorrow 12:00 PM · A vs B"), then
+            // the game itself; tapping it tunes the game's channel.
             let nowMs = LiveTV.nowMs()
             let soon = sports.filter { $0.sport != "Fútbol" }.flatMap(\.soon)
                 .filter { $0.rg == "US" && $0.s > nowMs && $0.s - nowMs < 36 * 3_600_000 }
@@ -1247,12 +1289,18 @@ struct GuideCanvasView: View {
             let ups: [LiveChannel] = soon.compactMap { g in
                 let id = "up|" + g.chid + "|" + String(g.s)
                 guard ids.insert(id).inserted else { return nil }
-                return LiveChannel(id: id, name: g.t.isEmpty ? g.ch : g.t, logo: g.logo, section: "Upcoming",
-                                   progs: [LiveProg(s: min(dayStart, g.s - 60_000), e: g.s, t: "📅 \(g.when) · \(g.ch)"),
-                                           LiveProg(s: g.s, e: max(g.e, g.s + 1_800_000), t: g.t)],
+                let chName = ckCleanChannelName(g.ch)
+                let two = g.teams.count == 2 && !g.teams[0].full.isEmpty && !g.teams[1].full.isEmpty
+                let who = two ? g.teams[0].full + " vs " + g.teams[1].full : (g.t.isEmpty ? chName : g.t)
+                let lg = two ? g.teams.map { $0.logoURL?.absoluteString ?? "" } : []
+                return LiveChannel(id: id, name: chName.isEmpty ? g.t : g.ch, logo: g.logo, section: "Upcoming",
+                                   progs: [LiveProg(s: min(dayStart, g.s - 60_000), e: g.s,
+                                                    t: "📅 \(LiveTV.whenTag(g.s, now: nowMs)) \u{00B7} \(who)", lg: lg),
+                                           LiveProg(s: g.s, e: max(g.e, g.s + 1_800_000), t: who)],
                                    real: g.chid)
             }
-            let us = ups.map(\.id).joined(separator: "|")
+            // the titles are part of the signature: a row whose teams or day wording changed is rebuilt
+            let us = ups.map { $0.id + "~" + ($0.progs.first?.t ?? "") }.joined(separator: "|")
             if us != upSig { upSig = us; upRows = ups }
         }
         var byId: [String: LiveChannel] = [:]
