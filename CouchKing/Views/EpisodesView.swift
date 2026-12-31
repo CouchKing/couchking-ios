@@ -415,6 +415,7 @@ struct EpisodeDetailView: View {
 struct PlayButtons: View {
     let at: Int                   // where Resume goes on from, in ms; 0 = Play
     var ep: Episode? = nil        // a show's page: the episode the button starts
+    var pending: Bool? = nil      // pressed before the streams were in: false = Play / Resume, true = from the beginning
     let play: () -> Void
     let fromStart: () -> Void
     let list: () -> Void
@@ -459,7 +460,7 @@ struct PlayButtons: View {
                     .background(.white, in: Circle())
                 VStack(alignment: .leading, spacing: PlayPill.u(1)) {
                     Text(restart ? "Resume" : "Play").font(.system(size: PlayPill.u(17), weight: .bold))
-                    let sub = PlayButtons.detail(at: at, ep: ep)
+                    let sub = pending == false ? "Loading…" : PlayButtons.detail(at: at, ep: ep)
                     if !sub.isEmpty {
                         Text(sub).font(.system(size: PlayPill.u(12.5), weight: .medium)).opacity(0.85)
                     }
@@ -469,6 +470,7 @@ struct PlayButtons: View {
             .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(24))
         }
         .buttonStyle(PlayPill(primary: true))
+        .opacity(pending == false ? 0.6 : 1)
         .ckMenu { listItem }
     }
     @ViewBuilder private var second: some View {
@@ -476,11 +478,12 @@ struct PlayButtons: View {
             Button(action: fromStart) {
                 HStack(spacing: PlayPill.u(8)) {
                     Image(systemName: "arrow.counterclockwise").font(.system(size: PlayPill.u(14), weight: .semibold))
-                    Text("Start from beginning").font(.system(size: PlayPill.u(15), weight: .semibold)).lineLimit(1)
+                    Text(pending == true ? "Loading…" : "Start from beginning").font(.system(size: PlayPill.u(15), weight: .semibold)).lineLimit(1)
                 }
                 .padding(.horizontal, PlayPill.u(20))
             }
             .buttonStyle(PlayPill(primary: false))
+            .opacity(pending == true ? 0.6 : 1)
             .ckMenu { listItem }
         }
     }
@@ -598,6 +601,7 @@ struct StreamList: View {
     @State private var planOver: PlanKind?    // …or over the list (a live channel that would not open)
     @State private var play: PlayRequest?
     @State private var wantPlay = false       // Play tapped before the streams arrived
+    @State private var wantZero = false       // …and it was Start from beginning
     #if os(tvOS)
     @Namespace private var streamNS
     #endif
@@ -618,7 +622,7 @@ struct StreamList: View {
                 PlanCardView(kind: plan).frame(maxWidth: .infinity).padding(.vertical, 12)
                 if plan == .many { Button("Try again") { Task { await load() } }.font(.footnote) }
             }
-            else if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
+            else if loading { if !early { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) } }
             else if warming && streams.isEmpty {
                 HStack { ProgressView(); Text("Getting this ready… streams appear automatically.") }
                     .font(.caption).foregroundStyle(.secondary)
@@ -635,11 +639,12 @@ struct StreamList: View {
             }
             // Play buttons on: the first stream plays from a button. Nothing to play = the rows and
             // notices above and below say why, exactly as the list does.
-            if buttonsOn && !forceList && !showList, let first = playable {
-                let at = session.resumeAt(streamId)
-                PlayButtons(at: at,
-                            play: { start(first) }, fromStart: { start(first, fromZero: true) },
-                            list: { showList = true })
+            // They stand there from the moment the page opens (saved spot), before the streams are in:
+            // a press then is kept and plays as soon as there is a stream to play.
+            if buttonsOn && !forceList && !showList, early || playable != nil {
+                PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
+                            play: { press(zero: false) }, fromStart: { press(zero: true) },
+                            list: { wantPlay = false; showList = true })
             } else {
                 if buttonsOn && !streams.isEmpty { listHeader }
                 streamRows
@@ -652,6 +657,7 @@ struct StreamList: View {
             Button("OK", role: .cancel) {}
         } message: { Text(gate) }
         .task { await load() }
+        .onDisappear { wantPlay = false }     // a press only counts while its page is still up
         .planCover($planOver)
         .ckFullScreenCover(item: $play) { req in PlayerView(request: req) }
         .onChange(of: play?.id) { open in
@@ -674,6 +680,20 @@ struct StreamList: View {
 
     /// Settings → Play buttons (this profile). Never for Live TV channels.
     private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", false) }
+    /// Play buttons before the first answer: only for something that is out, on a plan that can play it.
+    /// (Arriving already playing — Continue Watching, an episode's menu — keeps its spinner.)
+    private var early: Bool {
+        guard buttonsOn, loading, !autoplay, !session.isExpired, !expired, plan == nil else { return false }
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        if let s = season, let e = episode {
+            return !(episodes.first(where: { $0.season == s && $0.episode == e })?.unaired ?? false)
+        }
+        // no date counts as out; the lists' "2099" stand-in is a date still to come
+        return !(meta.released ?? "").hasPrefix("2099") && Session.airMs(meta.released) <= now
+    }
+    private func press(zero: Bool) {
+        if let first = playable { start(first, fromZero: zero) } else { wantPlay = true; wantZero = zero }
+    }
     /// The first stream that can play (a notice row has no address).
     private var playable: [String: Any]? {
         streams.first { !(($0["ckNotice"] as? Bool) ?? false) && URL(string: $0["url"] as? String ?? "") != nil }
@@ -838,24 +858,27 @@ struct StreamList: View {
                 // refused, or the list carries a plan message: its card stands where the streams would be
                 if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body) {
                     if k == .over { expired = true } else { plan = k; blocked = k == .many }
-                    loading = false; warming = false; return
+                    loading = false; warming = false; wantPlay = false; return
                 }
                 if let reason = API.gateReason(code) {   // full right now (503)
                     gateTitle = "CouchKing"
-                    gate = reason; loading = false; warming = false; return
+                    gate = reason; loading = false; warming = false; wantPlay = false; return
                 }
                 if let n = body["ckNotice"] as? String { notice = n }
                 else if let n = body["ckNotice"] as? Bool, n { notice = "Some streams may take a moment to appear." }
                 if let s = body["streams"] as? [[String: Any]], !s.isEmpty {
                     streams = type == "tv" ? pickLive(s) : s
                     loading = false; warming = false
-                    if autoplay || wantPlay, let first = (buttonsOn ? playable : nil) ?? streams.first {
-                        wantPlay = false; start(first, fromZero: fromZero)
+                    // a press made while this was loading plays the way it was pressed
+                    let pressed = wantPlay, zero = pressed ? wantZero : fromZero
+                    wantPlay = false
+                    if autoplay || (pressed && !Task.isCancelled), let first = (buttonsOn ? playable : nil) ?? streams.first {
+                        start(first, fromZero: zero)
                     }
                     return
                 }
             }
-            loading = false
+            loading = false; wantPlay = false     // nothing to play: the notice stands there, the press is dropped
             if attempt < tries - 1 { warming = true; try? await Task.sleep(for: .seconds(12)) }
         }
         warming = false; wantPlay = false
