@@ -11,6 +11,14 @@ struct DetailView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     var land = true           // every way in opens at the episode they're on (AJ Dec 29)
+    // OPENS ALREADY THERE (AJ Dec 31): a show's page stays unseen until its list is at the episode they're
+    // on, so it never shows the top and then jumps. 0.9s at most; after that it is shown as it is, and a
+    // list that arrives later moves it once, unless they have scrolled by then.
+    @State private var placed = false
+    @State private var landedList = false
+    @State private var userMoved = false
+    @State private var y0: CGFloat?
+    private var unseen: Bool { meta.type == "series" && land && !placed }
     @State private var playing: Episode?      // ▶ on a show's page: the episode it starts
     @State private var playZero = false       // …from 0:00 (Start from beginning)
     @State private var listing: Episode?      // …or its stream list (held the button)
@@ -44,7 +52,8 @@ struct DetailView: View {
                     if !session.canStream { whereToWatch }
                     if meta.type == "series" {
                         EpisodesView(meta: meta, videos: full["videos"] as? [[String: Any]] ?? [],
-                                     land: land, scrollTo: { proxy.scrollTo($0, anchor: .center) })
+                                     land: land, scrollTo: { proxy.scrollTo($0, anchor: .center) },
+                                     steer: { !userMoved }, onPlaced: { landedList = true; placed = true })
                     }
                     // STREAMS APPEAR AUTOMATICALLY (Stremio behavior) — only with a valid key.
                     // (Play buttons on: the button stands up top instead, see playSlot)
@@ -63,7 +72,18 @@ struct DetailView: View {
                 }
             }
             .frame(width: geo.size.width, alignment: .leading)
+            .opacity(unseen ? 0 : 1)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: CKScrollY.self, value: g.frame(in: .named("ckDetail")).minY)
+            })
         }
+        .coordinateSpace(name: "ckDetail")
+        .onPreferenceChange(CKScrollY.self) { y in
+            if y0 == nil { y0 = y }
+            // on screen and not yet put anywhere: a move is theirs
+            if placed, !landedList, let y0, abs(y - y0) > 24 { userMoved = true }
+        }
+        .task { try? await Task.sleep(for: .milliseconds(900)); placed = true }
         }
         }
         .background(Theme.bg)
@@ -206,7 +226,8 @@ struct DetailView: View {
         if session.canStream && session.pref("playButtons", false) {
             if meta.type == "movie" {
                 StreamList(meta: meta)
-            } else if meta.type == "series", !session.isExpired, let ep = session.playEpisode(meta.id, episodes) {
+            } else if meta.type == "series", !session.isExpired, !PlanKind.noStreams(session),
+                      let ep = session.playEpisode(meta.id, episodes) {
                 let at = session.resumeAt(ep.id)
                 PlayButtons(at: at, ep: ep,
                             play: { playZero = false; playing = ep },

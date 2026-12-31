@@ -34,11 +34,19 @@ struct Episode: Identifiable, Hashable {
     static func == (a: Episode, b: Episode) -> Bool { a.id == b.id }
 }
 
+/// Where a page's content is inside its scroll view (its top edge), to tell when someone has scrolled.
+struct CKScrollY: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct EpisodesView: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     let land: Bool                   // opened from Continue Watching ("Title page"): scroll to their episode
     let scrollTo: (String) -> Void
+    let steer: () -> Bool            // false = they have scrolled the page themselves: leave it alone
+    let onPlaced: () -> Void         // the list is where it opens (or there is nowhere to put it): the page may be shown
     private let all: [Episode]       // parsed once per list, not on every use
     @State private var season = 1
     @State private var pick: Episode?       // "Start from beginning" in an episode's hold menu: plays from 0:00
@@ -46,8 +54,9 @@ struct EpisodesView: View {
     @State private var listFor: Episode?    // "Stream list": the episode's page with every stream
     @State private var landed = false
     @State private var landedFor = ""   // coming back to this page runs the task again: same list, same episode = leave it where it was
-    init(meta: Meta, videos: [[String: Any]], land: Bool = false, scrollTo: @escaping (String) -> Void = { _ in }) {
-        self.meta = meta; self.land = land; self.scrollTo = scrollTo
+    init(meta: Meta, videos: [[String: Any]], land: Bool = false, scrollTo: @escaping (String) -> Void = { _ in },
+         steer: @escaping () -> Bool = { true }, onPlaced: @escaping () -> Void = {}) {
+        self.meta = meta; self.land = land; self.scrollTo = scrollTo; self.steer = steer; self.onPlaced = onPlaced
         all = videos.compactMap(Episode.init)
     }
 
@@ -57,9 +66,10 @@ struct EpisodesView: View {
         guard !landed, !all.isEmpty else { return }
         if let ep = session.currentEpisode(meta.id, all), seasons.contains(ep.season) {
             season = ep.season; landed = true
-            if land { reveal(ep.id) }
+            if land { place(ep.id) } else { onPlaced() }
             return
         }
+        defer { onPlaced() }   // nowhere to scroll to: the page is shown as it is
         // parse the season straight out of the cwlast pointer ("tt…:S:E") — id-string
         // equality broke whenever the pointer and the episode list disagreed on the id
         // prefix, which is why Details kept opening on Season 1 (AJ ×3)
@@ -77,6 +87,18 @@ struct EpisodesView: View {
         }
     }
 
+    /// The first landing (AJ Dec 31): the page is still unseen, so the list is put at their episode and
+    /// only then shown — no top-then-jump. Twice: the page is still laying itself out the first time.
+    /// Shown already (it took too long): moved once, unless they have scrolled.
+    private func place(_ id: String) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            if steer() { scrollTo(id) }
+            try? await Task.sleep(for: .milliseconds(130))
+            if steer() { scrollTo(id) }
+            onPlaced()
+        }
+    }
     /// Twice: the page is still laying itself out the first time.
     private func reveal(_ id: String) {
         Task { @MainActor in
@@ -848,16 +870,27 @@ struct StreamList: View {
 
     /// Settings → Play buttons (this profile). Never for Live TV channels.
     private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", false) }
-    /// Play buttons before the first answer: only for something that is out, on a plan that can play it.
+    /// Play buttons before the first answer: ONLY for something KNOWN to be out, on a plan that can play it
+    /// (AJ Dec 31: "I see the play button then the banner pops up"). Anything else waits with the spinner for
+    /// the real answer — the not-out card, the plan card, "getting this ready" — and never shows Play first.
     /// (Arriving already playing — Continue Watching, an episode's menu — keeps its spinner.)
     private var early: Bool {
-        guard buttonsOn, loading, !autoplay, !session.isExpired, !expired, plan == nil else { return false }
+        guard buttonsOn, loading, !autoplay, !session.isExpired, !expired, plan == nil,
+              !PlanKind.noStreams(session) else { return false }
         let now = Int(Date().timeIntervalSince1970 * 1000)
         if let s = season, let e = episode {
-            return !(episodes.first(where: { $0.season == s && $0.episode == e })?.unaired ?? false)
+            // an episode: it is in the list with a real air date, and that date has passed
+            // (no date, or the lists' "2099" stand-in = not known)
+            guard let ep = episodes.first(where: { $0.season == s && $0.episode == e }) else { return false }
+            return ep.airMs > 0 && !ep.unaired
         }
-        // no date counts as out; the lists' "2099" stand-in is a date still to come
-        return !(meta.released ?? "").hasPrefix("2099") && Session.airMs(meta.released) <= now
+        // a movie: a release date that has passed…
+        let day = Session.airMs(meta.released)
+        if day > 0 { return day <= now }
+        if (meta.released ?? "").hasPrefix("2099") { return false }
+        // …or no date at all and a year that is not still to come
+        guard let year = Int((meta.releaseInfo ?? "").prefix(4)) else { return false }
+        return year <= Calendar.current.component(.year, from: Date())
     }
     private func press(zero: Bool) {
         if let first = playable { start(first, fromZero: zero) } else { wantPlay = true; wantZero = zero }
@@ -1039,6 +1072,7 @@ struct StreamList: View {
                 if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body)
                     ?? (type == "tv" ? PlanKind.liveNo(body, ended: session.isExpired) : nil) {
                     if k == .over { expired = true } else { plan = k; blocked = k == .many }
+                    if type != "tv", k == .stream { PlanKind.noteStreams(session, out: true) }
                     loading = false; warming = false; wantPlay = false; return
                 }
                 if let reason = API.gateReason(code) {   // full right now (503)
@@ -1048,6 +1082,7 @@ struct StreamList: View {
                 if let n = body["ckNotice"] as? String { notice = n }
                 else if let n = body["ckNotice"] as? Bool, n { notice = "Some streams may take a moment to appear." }
                 if let s = body["streams"] as? [[String: Any]], !s.isEmpty {
+                    if type != "tv" { PlanKind.noteStreams(session, out: false) }
                     streams = type == "tv" ? pickLive(s) : s
                     loading = false; warming = false
                     // a press made while this was loading plays the way it was pressed

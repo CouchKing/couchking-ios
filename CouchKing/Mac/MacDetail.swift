@@ -11,6 +11,14 @@ struct MacDetail: View {
     let meta: Meta
     var land = true                 // every way in opens at the episode they're on (AJ Dec 29)
     @State private var landed = false   // once: coming back leaves the page where it was
+    // OPENS ALREADY THERE (AJ Dec 31): a show's page stays unseen until its list is at the episode they're
+    // on, so it never shows the top and then jumps. 0.9s at most; after that it is shown as it is, and a
+    // list that arrives later moves it once, unless they have scrolled by then.
+    @State private var placed = false
+    @State private var landTo: String?
+    @State private var userMoved = false
+    @State private var y0: CGFloat?
+    private var unseen: Bool { meta.type == "series" && land && !placed }
     @State private var leftAt: String?     // the episode they were on when an episode page covered this one
     @State private var away = false
     @State private var playing: Episode?       // ▶ on a show's page: the episode it starts
@@ -50,8 +58,20 @@ struct MacDetail: View {
                     }
                 }
                 .padding(.top, Desk.pageTop).padding(.horizontal, Desk.pageSide).padding(.bottom, Desk.pageBottom)
+                .opacity(unseen ? 0 : 1)
             }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: CKScrollY.self, value: g.frame(in: .named("ckDetail")).minY)
+            })
         }
+        .coordinateSpace(name: "ckDetail")
+        .onPreferenceChange(CKScrollY.self) { y in
+            if y0 == nil { y0 = y }
+            // on screen and not yet put anywhere: a move is theirs
+            if placed, landTo == nil, let y0, abs(y - y0) > 24 { userMoved = true }
+        }
+        .onChange(of: landTo) { id in if let id { place(id, proxy) } }
+        .task { try? await Task.sleep(for: .milliseconds(900)); placed = true }
         .background(Desk.bg)
         .navigationBarBackButtonHidden(true)
         .onDisappear { away = true; leftAt = session.currentEpisode(meta.id, episodes)?.id }
@@ -61,7 +81,7 @@ struct MacDetail: View {
             // watched on meanwhile: the list opens at the episode they're on now
             if let ep = session.currentEpisode(meta.id, episodes), ep.id != leftAt { season = ep.season; reveal(ep.id, proxy) }
         }
-        .task { await load(); if land, !landed, let ep = session.currentEpisode(meta.id, episodes) { landed = true; reveal(ep.id, proxy) } }
+        .task { await load() }
         }
         .navigationDestination(isPresented: $showPlaying) {
             if let ep = playing {
@@ -80,6 +100,18 @@ struct MacDetail: View {
         }
     }
 
+    /// The first landing: put the list at their episode while the page is still unseen, then show it.
+    private func place(_ id: String, _ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            if !userMoved { proxy.scrollTo(id, anchor: .center) }
+            if !placed {   // still unseen: once more after the layout has settled, then show it
+                try? await Task.sleep(for: .milliseconds(130))
+                proxy.scrollTo(id, anchor: .center)
+            }
+            placed = true
+        }
+    }
     private func reveal(_ id: String, _ proxy: ScrollViewProxy) {
         Task { @MainActor in for ms in [80, 450] { try? await Task.sleep(for: .milliseconds(ms)); proxy.scrollTo(id, anchor: .center) } }
     }
@@ -126,6 +158,7 @@ struct MacDetail: View {
     /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
     @ViewBuilder private var playButton: some View {
         if meta.type == "series", session.canStream, session.pref("playButtons", false),
+           !session.isExpired, !PlanKind.noStreams(session),   // never Play ahead of a plan card
            let ep = session.playEpisode(meta.id, episodes) {
             let at = session.resumeAt(ep.id)
             PlayButtons(at: at, ep: ep,
@@ -269,6 +302,11 @@ struct MacDetail: View {
             // open on the season of the resume pointer (cwlast)
             if let ep = session.currentEpisode(meta.id, episodes) { season = ep.season }
             else if let f = episodes.map(\.season).filter({ $0 > 0 }).min() { season = f }
+            // …and at that episode, before the page is seen
+            if land, !landed {
+                landed = true
+                if let ep = session.currentEpisode(meta.id, episodes) { landTo = ep.id } else { placed = true }
+            }
             // opening the show clears its "+N" on every device (iPhone parity)
             let key = episodes.filter { $0.season > 0 && $0.airMs > 0 && !$0.unaired }
                 .map { $0.season * 10000 + $0.episode }.max() ?? 0
