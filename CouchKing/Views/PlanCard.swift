@@ -10,8 +10,8 @@ enum PlanKind: String, Identifiable {
     var words: (title: String, what: String, at: String, go: String) {
         switch self {
         case .over: return ("Your subscription ended", "Subscribe to keep watching.", "Subscribe at", "Subscribe")
-        case .live: return ("Live TV isn't part of your plan", "Add it any time and it shows up here.", "Add it at", "Add to my plan")
-        case .stream: return ("Movies and shows aren't part of your plan", "Add them any time and they show up here.", "Add them at", "Add to my plan")
+        case .live: return ("Live TV isn't part of your plan", "Add it any time and it shows up here.", "Manage your plan at", "Manage my plan")
+        case .stream: return ("Movies and shows aren't part of your plan", "Add them any time and they show up here.", "Manage your plan at", "Manage my plan")
         case .many: return ("Too many devices", "Every device on your plan is in use. Stop one, then press play again.", "Need more? Add devices at", "Add devices")
         }
     }
