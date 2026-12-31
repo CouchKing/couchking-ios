@@ -309,6 +309,13 @@ struct MacDetail: View {
 
     private func load() async {
         async let ml = MoreLike.items(session: session, titleId: meta.id)
+        // a show they have never started has no episode to open at: nothing to wait for, the page is up at once
+        if meta.type == "series", !placed {
+            let ps = session.pstate(), mine = meta.id + ":"
+            let started = (ps["cwlast"] as? [String: Any])?[meta.id] != nil
+                || (ps["watchedIds"] as? [String] ?? []).contains { $0.hasPrefix(mine) }
+            if !started { placed = true }
+        }
         // opened before in this run of the app: the whole page at once from what was kept, and the fresh
         // copy takes its place when it lands (the list used to wait for the network every time)
         if full.isEmpty, let kept = MetaCache.shared.page(meta.id) { take(kept) }

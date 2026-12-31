@@ -22,8 +22,8 @@ struct SettingsHub: View {
     @State private var showReport = false
 
     // Same organisation as the iPhone settings (SettingsView.sec): Account first, then
-    // Home · Live TV & Sports · Playback · Look · Help & About, with real switches. No
-    // Notifications here — reminders and new-episode alerts are for phones only.
+    // Home · Live TV & Sports · Playback · Look · Help & About, with real switches. Apple TV has no
+    // Notifications (alerts are for phones); the Mac has the website's switch for them, in its two panes.
     var body: some View {
         Group {
             #if os(macOS)
