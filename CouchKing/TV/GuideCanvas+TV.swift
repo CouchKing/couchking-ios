@@ -90,9 +90,13 @@ struct CKGuideModel {
                           "Weather", "Shopping"]
     static let secLast = ["General", "More Channels", "Local", "24/7"]
     static let watchingNow = "Watching now"
+    static let recentSec = "Recently Watched"
+    /// `recent` (iPhone / iPad Live TV page, Android GuideGrid.withRecent): the last channels watched become the
+    /// Recently Watched section, right under Upcoming, in place of the strip that sat above the guide. Up to 8,
+    /// never a favorite (those are already on top), and each one keeps its usual place further down too.
     static func build(guide: LiveGuide, top: [CKGuideRow], dayStart: Int, winEnd: Int,
                       grouped: Bool = false, upcoming: [LiveChannel] = [], extras: [LiveChannel] = [],
-                      playing: LiveChannel? = nil) -> CKGuideModel {
+                      playing: LiveChannel? = nil, recent: [String]? = nil) -> CKGuideModel {
         let favs = Set(guide.favs)
         var rows: [CKGuideRow] = []
         // the guide inside the player: what you are watching is always the first line (Dec 29). It also
@@ -124,7 +128,18 @@ struct CKGuideModel {
                 by[sec, default: []].append(c)
             }
             for c in upcoming { add(c) }
-            for c in all where !favs.contains(c.id) { add(c) }
+            if let recent {
+                var byId: [String: LiveChannel] = [:]
+                for c in all + extras where byId[c.id] == nil { byId[c.id] = c }
+                var ids = recent.map { $0.replacingOccurrences(of: "cklive:", with: "") }
+                ids += all.filter { $0.section == recentSec }.map(\.id)      // the server's own
+                var got = Set<String>()
+                for id in ids where !favs.contains(id) && got.count < 8 {
+                    guard let c = byId[id], got.insert(id).inserted else { continue }
+                    add(LiveChannel(id: c.id, name: c.name, logo: c.logo, section: recentSec, progs: c.progs))
+                }
+            }
+            for c in all where !favs.contains(c.id) && !(recent != nil && c.section == recentSec) { add(c) }
             for c in extras where !favs.contains(c.id) && !seen.contains(c.id) { add(c) }
             let mid = order.filter { !secWant.contains($0) && !secLast.contains($0) }
             for sec in secWant.filter({ by[$0] != nil }) + mid + secLast.filter({ by[$0] != nil }) {
@@ -212,8 +227,17 @@ final class GuideCanvasUIView: UIView {
     let pxPerMin: CGFloat = 4 * ckGk
     let rowH: CGFloat = 56 * ckGk
     let hdrRowH: CGFloat = 26 * ckGk
+    #if os(iOS)
+    // iPhone / iPad = the Android phone guide, dp for pt (GuideCanvas.kt): 150 channel column with a 34 x 24
+    // logo and the name beside it, 28 time strip. A narrow phone gives the column 42% so the lane keeps an hour.
+    var chColW: CGFloat { bounds.width >= 358 ? 150 : max(112, floor(bounds.width * 0.42)) }
+    let rulerH: CGFloat = 28
+    private let logoW: CGFloat = 34, logoH: CGFloat = 24
+    #else
     let chColW: CGFloat = 104 * ckGk
     let rulerH: CGFloat = 26 * ckGk
+    private let logoW: CGFloat = 24 * ckGk, logoH: CGFloat = 24 * ckGk
+    #endif
 
     // palette = Android GuideCanvas.kt
     private let bgCol = ckRGB(0x0C0B14)
@@ -242,6 +266,9 @@ final class GuideCanvasUIView: UIView {
     private let secFont = UIFont.boldSystemFont(ofSize: 10 * ckGk)
     private let rulerFont = UIFont.systemFont(ofSize: 11 * ckGk)
     private let pillFont = UIFont.systemFont(ofSize: 9 * ckGk, weight: .heavy)
+    private let letterFont = UIFont.boldSystemFont(ofSize: 12 * ckGk)
+    private let letterBg = ckRGB(0x2C2649)
+    private let letterCol = ckRGB(0xCFC8F0)
 
     private static let clockFmt: DateFormatter = {
         let f = DateFormatter(); f.timeZone = LiveTV.et; f.dateFormat = "h:mm a"; return f
@@ -285,6 +312,7 @@ final class GuideCanvasUIView: UIView {
         // touch is iPhone-only — tvOS feeds the dpad* funcs instead (AJ Nov 15)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
         pan.maximumNumberOfTouches = 1
+        pan.allowedScrollTypesMask = .all   // iPad trackpad / mouse wheel scrolls the guide too
         addGestureRecognizer(pan)
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(onTap(_:))))
         let long = UILongPressGestureRecognizer(target: self, action: #selector(onLong(_:)))
@@ -399,6 +427,17 @@ final class GuideCanvasUIView: UIView {
         scrollYpx = min(max(0, scrollYpx), maxScrollY)
     }
 
+    /// The row whose band holds content-y `y` (rows.count when past the end). rowY only ever grows, so this
+    /// is a halving search: with Local and 24/7 the guide is ~8,000 rows and this runs on every frame.
+    private func rowAt(_ y: CGFloat) -> Int {
+        var lo = 0, hi = rows.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if rowY[mid + 1] > y { hi = mid } else { lo = mid + 1 }
+        }
+        return lo
+    }
+
     private func entryAtTime(_ c: LiveChannel, _ t: Int) -> Int {
         guard !c.progs.isEmpty else { return 0 }
         for (i, p) in c.progs.enumerated() where p.e > t { return i }
@@ -431,12 +470,25 @@ final class GuideCanvasUIView: UIView {
     // Android's requestDisallowInterceptTouchEvent — the page scroller can't steal vertical
     // drags), tap = cursor + tune, long-press = ★ toggle ──
     #if os(iOS)
+    /// ONE DIRECTION PER DRAG (Dec 31, "scrolling is odd"): the drag used to move both ways at once, so going
+    /// down the channels also slid the times away from now, and a flick drifted sideways. The way the finger
+    /// first moves picks the direction (0 = not picked yet, 1 = through time, 2 = through channels) and the
+    /// drag and its glide stay on it until the finger lifts.
+    private var panAxis = 0
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
+        if g.state == .began { stopFling(); stoppedFling = false; panAxis = 0 }
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        pan(t.x, t.y)
-        if g.state == .began { stopFling(); stoppedFling = false }
-        if g.state == .ended { startFling(g.velocity(in: self)) }
+        if panAxis == 0 {
+            let v = g.velocity(in: self)
+            let ax = abs(v.x) + abs(v.y) > 0 ? v : t
+            if abs(ax.x) + abs(ax.y) > 0 { panAxis = abs(ax.x) > abs(ax.y) ? 1 : 2 }
+        }
+        if panAxis == 1 { pan(t.x, 0) } else if panAxis == 2 { pan(0, t.y) }
+        if g.state == .ended {
+            let v = g.velocity(in: self)
+            startFling(CGPoint(x: panAxis == 1 ? v.x : 0, y: panAxis == 2 ? v.y : 0))
+        }
     }
     private func pan(_ dx: CGFloat, _ dy: CGFloat) {
         shiftPx = min(max(0, shiftPx - dx), maxShift)
@@ -451,8 +503,7 @@ final class GuideCanvasUIView: UIView {
     private var stoppedFling = false
     private func startFling(_ v: CGPoint) {
         stopFling()
-        // a mostly-vertical flick stays vertical (and the other way round): no sideways drift
-        flingV = CGPoint(x: abs(v.x) * 2 < abs(v.y) ? 0 : v.x, y: abs(v.y) * 2 < abs(v.x) ? 0 : v.y)
+        flingV = v
         guard max(abs(flingV.x), abs(flingV.y)) > 120 else { return }
         let l = CADisplayLink(target: self, selector: #selector(flingStep(_:)))
         l.add(to: .main, forMode: .common)
@@ -487,9 +538,11 @@ final class GuideCanvasUIView: UIView {
     /// and notify only when it actually moved. tvOS is untouched by construction: this lives
     /// inside `#if os(iOS)` and the pan recognizer is never installed on tvOS.
     private func syncCursorToCamera() {
-        let topEdge = scrollYpx + 1
-        guard let found = rows.indices.first(where: { rows[$0].channel != nil && rowY[$0 + 1] > topEdge }),
-              let c = rows[found].channel else { return }
+        // the first channel row that is WHOLLY in view (Android Nov 27): a row cut off by the top edge used to
+        // take the highlight, so it sat half off the screen while scrolling
+        var found = rowAt(scrollYpx)
+        while found < rows.count, rows[found].channel == nil || rowY[found] < scrollYpx { found += 1 }
+        guard found < rows.count, let c = rows[found].channel else { return }
         let entry = entryAtTime(c, viewLeftMs() + 60_000)
         if found == curRow && !inChannelCol && entry == curEntry { return }
         curRow = found; cursorChannel = c.id
@@ -527,8 +580,8 @@ final class GuideCanvasUIView: UIView {
     private func tapAt(_ x: CGFloat, _ y: CGFloat, tune: Bool) -> Bool {
         guard y >= rulerH, !rows.isEmpty else { return false }
         let cy = y - rulerH + scrollYpx
-        guard let found = rows.indices.first(where: { cy >= rowY[$0] && cy < rowY[$0 + 1] }),
-              let c = rows[found].channel else { return false }
+        let found = rowAt(cy)
+        guard cy >= 0, found < rows.count, let c = rows[found].channel else { return false }
         curRow = found; cursorChannel = c.id
         inChannelCol = x < chColW
         if !inChannelCol {
@@ -715,19 +768,28 @@ final class GuideCanvasUIView: UIView {
         return min(c.progs[min(max(i, 0), c.progs.count - 1)].e, winEnd)
     }
 
+    /// The look that follows the Android phone guide; Apple TV and Mac keep their own.
+    #if os(iOS)
+    private let touchLook = true
+    #else
+    private let touchLook = false
+    #endif
+
     // ── logos: async decode → cache → setNeedsDisplay (Android logoFor) ──
     private var logos: [String: UIImage] = [:]
     private var logoPending = Set<String>()
+    private var noLogo = Set<String>()      // the logo didn't load: the channel gets its letter
     private func logoFor(_ c: LiveChannel) -> UIImage? {
         if let img = logos[c.id] { return img }
         guard !logoPending.contains(c.id), !c.logo.isEmpty, let u = URL(string: c.logo) else { return nil }
         logoPending.insert(c.id)
         if logos.count > 400 { logos.removeAll(); logoPending = [c.id] }
+        let id = c.id
         Task { [weak self] in
-            guard let d = try? await URLSession.shared.data(from: u).0, let img = ckSmallLogo(d) else { return }
+            let img = (try? await URLSession.shared.data(from: u).0).flatMap { ckSmallLogo($0) }
             await MainActor.run {
                 guard let self else { return }
-                self.logos[c.id] = img
+                if let img { self.logos[id] = img } else { self.noLogo.insert(id) }
                 self.setNeedsDisplay()
             }
         }
@@ -774,6 +836,12 @@ final class GuideCanvasUIView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext(), !rows.isEmpty else { return }
         let now = LiveTV.nowMs()
         let w = bounds.width, h = bounds.height
+        #if os(iOS)
+        // paint on whole screen pixels: a glide leaves the camera between two, which made the words shimmer
+        let rawX = shiftPx, rawY = scrollYpx, px = max(1, contentScaleFactor)
+        shiftPx = (rawX * px).rounded() / px; scrollYpx = (rawY * px).rounded() / px
+        defer { shiftPx = rawX; scrollYpx = rawY }
+        #endif
         let cellLive = ckBlend(cellBase, accent, 0.20)
         // 🔴 live-sports rows read RED, not accent — "so they know this is live now" (AJ Nov 7)
         let cellLiveRed = ckBlend(cellBase, redCol, 0.30)
@@ -786,7 +854,7 @@ final class GuideCanvasUIView: UIView {
         ctx.fill(CGRect(x: 0, y: 0, width: chColW, height: rulerH))
         let leftMs = viewLeftMs()
         drawText(Self.dayFmt.string(from: Date(timeIntervalSince1970: Double(leftMs) / 1000)),
-                 in: CGRect(x: 8 * ckGk, y: 6 * ckGk, width: chColW - 12 * ckGk, height: 14 * ckGk),
+                 in: CGRect(x: 8 * ckGk, y: (rulerH - 14 * ckGk) / 2, width: chColW - 12 * ckGk, height: 14 * ckGk),
                  font: rulerFont, color: fgCol)
         ctx.saveGState()
         ctx.clip(to: CGRect(x: chColW, y: 0, width: w - chColW, height: rulerH))
@@ -795,7 +863,7 @@ final class GuideCanvasUIView: UIView {
             let x = xOfTime(tick)
             if x > w { break }
             if x + 80 * ckGk > chColW {
-                drawText(Self.clock(tick), in: CGRect(x: x + 4 * ckGk, y: 7 * ckGk, width: 76 * ckGk, height: 13 * ckGk),
+                drawText(Self.clock(tick), in: CGRect(x: x + 4 * ckGk, y: (rulerH - 13 * ckGk) / 2 + 0.5 * ckGk, width: 76 * ckGk, height: 13 * ckGk),
                          font: rulerFont, color: dimCol)
             }
             tick += 1_800_000
@@ -804,7 +872,7 @@ final class GuideCanvasUIView: UIView {
 
         // ── rows (visible window only) ──
         let viewTop = scrollYpx, viewBot = scrollYpx + (h - rulerH)
-        var i = rows.indices.first(where: { rowY[$0 + 1] > viewTop }) ?? 0
+        var i = rowAt(viewTop)
         ctx.saveGState()
         ctx.clip(to: CGRect(x: 0, y: rulerH, width: w, height: h - rulerH))
         while i < rows.count && rowY[i] < viewBot {
@@ -828,10 +896,24 @@ final class GuideCanvasUIView: UIView {
                 focusStroke.setStroke(); chPath.lineWidth = 2 * ckGk; chPath.stroke()
             }
             var tx: CGFloat = 7 * ckGk
-            if let bm = logoFor(c) {
-                bm.draw(in: CGRect(x: tx, y: y0 + (rowH - 24 * ckGk) / 2, width: 24 * ckGk, height: 24 * ckGk))
+            let box = CGRect(x: tx, y: y0 + (rowH - logoH) / 2, width: logoW, height: logoH)
+            if let bm = logoFor(c), bm.size.width > 0, bm.size.height > 0 {
+                // keep the logo's shape (Android): wide ones (MSNBC, ESPN) were squeezed into a square
+                let k = min(box.width / bm.size.width, box.height / bm.size.height)
+                let dw = bm.size.width * k, dh = bm.size.height * k
+                bm.draw(in: CGRect(x: box.midX - dw / 2, y: box.midY - dh / 2, width: dw, height: dh))
+            } else if touchLook, c.logo.isEmpty || noLogo.contains(c.id) {
+                // no logo: its first letter on a tile, not a hole (Android)
+                let tile = CGRect(x: box.midX - logoH / 2, y: box.minY, width: logoH, height: logoH)
+                letterBg.setFill()
+                UIBezierPath(roundedRect: tile, cornerRadius: 6 * ckGk).fill()
+                let ch = row.display.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "\u{2022}"
+                let lw = textW(ch, letterFont)
+                drawText(ch, in: CGRect(x: tile.midX - lw / 2, y: tile.midY - 8 * ckGk, width: lw + 2, height: 16 * ckGk),
+                         font: letterFont, color: letterCol)
             }
-            if !c.logo.isEmpty { tx += 30 * ckGk }
+            // iPhone / iPad: every name starts at the same place, logo or not (Android)
+            if touchLook { tx += logoW + 5 } else if !c.logo.isEmpty { tx += 30 * ckGk }
             let nm = (favs.contains(c.id) ? "★ " : "") + row.display
             drawText(nm, in: CGRect(x: tx, y: y0 + rowH / 2 - 8 * ckGk, width: chColW - tx - 6 * ckGk, height: 16 * ckGk),
                      font: chFont, color: fgCol)
@@ -890,8 +972,16 @@ final class GuideCanvasUIView: UIView {
         // ── now line across the grid ──
         let nowX = xOfTime(now)
         if nowX >= chColW && nowX <= w {
-            ctx.setFillColor(nowLineCol.cgColor)
-            ctx.fill(CGRect(x: nowX, y: rulerH, width: 2 * ckGk, height: h - rulerH))
+            if touchLook {
+                // Android: solid in the time strip, see-through over the rows (it ran straight through names and scores)
+                ctx.setFillColor(nowLineCol.cgColor)
+                ctx.fill(CGRect(x: nowX, y: rulerH - 8, width: 2, height: 8))
+                ctx.setFillColor(nowLineCol.withAlphaComponent(1.0 / 3).cgColor)
+                ctx.fill(CGRect(x: nowX, y: rulerH, width: 2, height: h - rulerH))
+            } else {
+                ctx.setFillColor(nowLineCol.cgColor)
+                ctx.fill(CGRect(x: nowX, y: rulerH, width: 2 * ckGk, height: h - rulerH))
+            }
         }
     }
 
@@ -917,7 +1007,8 @@ final class GuideCanvasUIView: UIView {
         // LIVE SCORE CELLS ("🔴 GB 13 – CHI 21 · 4th 3:45"): the dot becomes a state pill so
         // live / halftime / final read differently at a glance, and each team's logo sits right
         // before ITS OWN name + score.
-        var t = title, tL = textL, tAvail = avail, line2 = showTime
+        var t = title, tL = textL, tAvail = avail, line2 = showTime && title != "On all day"
+        var clockLine: String? = nil
         if title.hasPrefix("📅 ") || title.hasPrefix("🔔 📅 ") {
             // A GAME THAT HASN'T STARTED ("📅 Tomorrow 12:00 PM · Drexel Dragons vs William & Mary Tribe"):
             // the time is a tag, then each team's logo before its full name. No second line.
@@ -954,7 +1045,16 @@ final class GuideCanvasUIView: UIView {
             else if low.contains("final") { pill = "FINAL"; pc = finalCol; ptc = fgCol }
             else { pill = "LIVE"; pc = redCol; ptc = fgCol }
             let pw = textW(pill, pillFont) + 12 * ckGk
-            if tAvail > pw + 40 * ckGk {
+            // a short block (Android): both teams' numbers matter more than the clock, so the clock moves to
+            // the second line; with no room for the tag either, the red block says it is live
+            var noPill = false
+            if let dot = t.range(of: " \u{00B7} "), textW(t, titleFont) > tAvail - pw - 6 * ckGk {
+                let tail = String(t[dot.upperBound...]), tl = tail.lowercased()
+                if tl != "final" && tl != "halftime" { clockLine = tail }
+                t = String(t[..<dot.lowerBound])
+                noPill = textW(t, titleFont) > tAvail - pw - 6 * ckGk
+            }
+            if !noPill && tAvail > pw + 40 * ckGk {
                 pc.setFill()
                 UIBezierPath(roundedRect: CGRect(x: tL, y: y0 + 9 * ckGk, width: pw, height: 15 * ckGk),
                              cornerRadius: 7.5 * ckGk).fill()
@@ -973,7 +1073,7 @@ final class GuideCanvasUIView: UIView {
             drawText(t, in: CGRect(x: tL, y: y0 + 9 * ckGk, width: tAvail, height: 15 * ckGk), font: titleFont, color: titleCol)
         }
         if line2 {
-            drawText(Self.clock(startMs), in: CGRect(x: textL, y: y0 + 27 * ckGk, width: avail, height: 13 * ckGk),
+            drawText(clockLine ?? Self.clock(startMs), in: CGRect(x: textL, y: y0 + 27 * ckGk, width: avail, height: 13 * ckGk),
                      font: timeFont, color: past ? pastTxt : timeCol)
         }
     }
@@ -1057,6 +1157,8 @@ struct GuideCanvasView: View {
     var extras: [LiveChannel] = []
     var onHeaders: (([String]) -> Void)? = nil
     var playing: LiveChannel? = nil       // the guide inside the player: "Watching now" on top
+    var recentSection = false             // iPhone / iPad page: Recently Watched is a section of the guide
+    var card = true                       // false = no detail card (a phone on its side: the rows get its height)
 
     @State private var upRows: [LiveChannel] = []
     @State private var upSig = ""
@@ -1064,7 +1166,7 @@ struct GuideCanvasView: View {
     /// rows, far too much to rebuild on every cursor move (each one re-evaluates this body).
     @State private var built = CKGuideModel()
     private var buildKey: String {
-        "\(guide.at)|\(guide.channels.count)|\(guide.channels.first?.id ?? "")|\(guide.favs.joined(separator: ","))|\(guide.favChannels.count)|\(dayStart)|\(winEnd)|\(topSig)|\(upSig)|\(extras.count)|\(full)|\(playing?.id ?? "")"
+        "\(guide.at)|\(guide.channels.count)|\(guide.channels.first?.id ?? "")|\(guide.favs.joined(separator: ","))|\(guide.favChannels.count)|\(dayStart)|\(winEnd)|\(topSig)|\(upSig)|\(extras.count)|\(full)|\(playing?.id ?? "")|\(recentSection ? guide.recent.joined(separator: ",") : "-")"
     }
 
     // 🔴 per-sport LIVE sections (games.json, 60s refresh, sig-gated — finished games fall off)
@@ -1094,8 +1196,9 @@ struct GuideCanvasView: View {
     }
     private func rebuild() async {
         let g = guide, top = topRows, ds = dayStart, we = winEnd, f = full, up = upRows, ex = extras, pl = playing
+        let rc: [String]? = recentSection ? guide.recent : nil
         let m = await Task.detached(priority: .userInitiated) {
-            CKGuideModel.build(guide: g, top: top, dayStart: ds, winEnd: we, grouped: f, upcoming: up, extras: ex, playing: pl)
+            CKGuideModel.build(guide: g, top: top, dayStart: ds, winEnd: we, grouped: f, upcoming: up, extras: ex, playing: pl, recent: rc)
         }.value
         guard !Task.isCancelled else { return }
         built = m
@@ -1109,7 +1212,7 @@ struct GuideCanvasView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if cornerReserve == .zero {
-                detailCard
+                if card { detailCard }
             } else {
                 // corner-player overlay: detail card left, the punched video hole right
                 HStack(alignment: .top, spacing: 12) {
@@ -1165,7 +1268,11 @@ struct GuideCanvasView: View {
     /// gk: phone-scale × 2 on the 10-foot screen (the TV.dp convention, Nov 15).
     private var gk: CGFloat { Platform.isTV ? 2 : 1 }
     private var detailCard: some View {
-        let live = selProg.map { $0.s <= now && now < $0.e } ?? false
+        // a game that hasn't started (Android): its own time and teams, not that channel's current show
+        let wait = selProg?.t.hasPrefix("📅") ?? false
+        let allDay = selProg.map { $0.e - $0.s >= 20 * 3_600_000 } ?? false    // 24/7 rows: no times, no bar
+        let live = !wait && !allDay && (selProg.map { $0.s <= now && now < $0.e } ?? false)
+        let barW: CGFloat = Platform.isPhone ? 70 : 120 * gk                   // Android: 70dp on a phone
         let frac: Double = {
             guard let p = selProg, live, p.e > p.s else { return 0 }
             return min(1, max(0, Double(now - p.s) / Double(p.e - p.s)))
@@ -1181,15 +1288,15 @@ struct GuideCanvasView: View {
                 if live {   // accent progress through the airing programme
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.card2)
-                        Capsule().fill(Theme.accent).frame(width: 120 * gk * frac)
+                        Capsule().fill(Theme.accent).frame(width: barW * frac)
                     }
-                    .frame(width: 120 * gk, height: 3 * gk)
+                    .frame(width: barW, height: 3 * gk)
                 }
                 Spacer(minLength: 0)
             }
-            Text(selProg?.t ?? (selCh == nil ? " " : "Live programming"))
+            Text(wait ? (selCh.map { ckCleanChannelName($0.name) } ?? " ") : (selProg?.t ?? (selCh == nil ? " " : "Live programming")))
                 .font(.system(size: 16.5 * gk, weight: .bold)).foregroundStyle(.white).lineLimit(1)
-            Text(selDesc).font(.system(size: 11.5 * gk)).foregroundStyle(Theme.dim).lineLimit(2)
+            Text(wait ? "Not started yet. It's on this channel when it does." : selDesc).font(.system(size: 11.5 * gk)).foregroundStyle(Theme.dim).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12 * gk).padding(.vertical, 8 * gk)
@@ -1201,6 +1308,8 @@ struct GuideCanvasView: View {
     private var chanLine: String {
         let name = selCh.map { ckCleanChannelName($0.name) } ?? ""
         guard let p = selProg else { return name }
+        if p.t.hasPrefix("📅") { return String(p.t.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        if p.e - p.s >= 20 * 3_600_000 { return name }
         return name + "   \(LiveTV.clock(p.s)) – \(LiveTV.clock(p.e))"
     }
 
@@ -1325,7 +1434,7 @@ struct GuideCanvasView: View {
 
     /// 250ms debounce (task(id:) cancellation is the debounce), per-channel cache in LiveTV.
     private func loadDesc() async {
-        guard let ch = selCh, let p = selProg else { return }
+        guard let ch = selCh, let p = selProg, !p.t.hasPrefix("📅") else { return }   // a game that hasn't started has its own line
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
         let progs = await LiveTV.epgDesc(session, ch: ch.id)
@@ -1361,6 +1470,9 @@ struct GuideV3Panel: View {
     // a menu on iPhone, a side list on iPad (no Search in it: the page's search box is at the top).
     var full = false
     var extras: [LiveChannel] = []
+    /// iPhone / iPad Live TV page (Android sizeToViewport): the panel is handed the rest of the screen and the
+    /// drawn guide takes all of it, to the last point. Off = the canvas height worked out from the page height.
+    var fill = false
     @Environment(\.ckGuideHeight) private var pageH
     @State private var proxy = GuideCanvasProxy()
     @State private var headers: [String] = []
@@ -1383,7 +1495,7 @@ struct GuideV3Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if full && !wide { topBar }
-            if !recent.isEmpty && day == 0 { recentStrip }
+            if !fill && !recent.isEmpty && day == 0 { recentStrip }   // fill: it is a section of the guide instead
             if guide.channels.isEmpty {
                 Text("No guide right now — pull to refresh.").foregroundStyle(.secondary).padding(24)
             } else {
@@ -1394,12 +1506,16 @@ struct GuideV3Panel: View {
                                     // an Upcoming row stands in for a channel: never ★ it
                                     onTune: onTune, onFav: { ch in if ch.real.isEmpty { onFav(ch) } },
                                     full: full, extras: extras,
-                                    onHeaders: { headers = $0 })
+                                    onHeaders: { headers = $0 },
+                                    recentSection: fill,
+                                    // a phone on its side is short: the card gives its height to the channels (Android, under 420)
+                                    card: !fill || pageH >= 420)
                         .overlay(alignment: .topTrailing) { if Platform.isMac { timeButtons } }
                 }
                 // the canvas owns vertical scrolling inside this slot; day tabs + detail
                 // card + banner chrome above eat the rest of the page
-                .frame(height: max(380, pageH - 230))
+                .frame(height: fill ? nil : max(380, pageH - 230))
+                .frame(maxHeight: fill ? .infinity : nil)
             }
         }
         .padding(.horizontal, Platform.gutter)

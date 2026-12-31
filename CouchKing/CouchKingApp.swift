@@ -341,17 +341,18 @@ extension Color {
     }
 }
 
-/// The title-bar brand: logo + "CouchKing" (Android brandSpan: "Couch" purple, "King" white).
+/// The title-bar brand: logo + "CouchKing TV" (Android mobileHeader, brandSpan("  CouchKing TV"): "Couch" purple
+/// #A855F7, "King TV" white #F0F0F5). One Text, so it stays on one line and shrinks as one piece if it has to.
 struct BrandTitle: View {
     var body: some View {
         HStack(spacing: 6) {
             Image("Logo").resizable().aspectRatio(contentMode: .fit)
                 .frame(width: 22, height: 22)
-            HStack(spacing: 0) {
-                Text("Couch").foregroundStyle(Theme.couch)
-                Text("King").foregroundStyle(Theme.king)
-            }
-            .font(.headline.bold())
+            (Text("Couch").foregroundColor(Theme.couch) + Text("King TV").foregroundColor(Theme.king))
+                .font(.headline.bold())
+                .lineLimit(1).minimumScaleFactor(0.8)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("CouchKing TV")
     }
 }

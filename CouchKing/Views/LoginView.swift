@@ -198,7 +198,8 @@ struct LoginView: View {
 /// Logo + "CouchKing" wordmark (Android brandSpan: "Couch" purple, "King" white).
 struct BrandLockup: View {
     var size: CGFloat = 96
-    /// Profile picker shows "CouchKing TV"; everywhere else the wordmark is "CouchKing" (AJ).
+    /// Profile picker shows "CouchKing TV" (so do the title bar, the Apple TV rail and the Mac sidebar, Dec 31);
+    /// the sign-in page keeps "CouchKing" over its one-line pitch.
     var tv = false
     var body: some View {
         VStack(spacing: 10) {

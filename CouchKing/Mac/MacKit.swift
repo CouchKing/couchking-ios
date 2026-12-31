@@ -330,15 +330,14 @@ struct DeskTop10Tile: View {
     }
 }
 
-/// Wordmark: 30px crown + "Couch" (#a855f7) "King" (#f0f0f5), 900.
+/// Wordmark: 30px crown + "Couch" (#a855f7) "King TV" (#f0f0f5), 900 — the name every other screen of ours
+/// shows (Android brandSpan("CouchKing TV")). One Text, so it can only ever be one line.
 struct DeskWordmark: View {
     var size: CGFloat = 18.4
     var body: some View {
-        HStack(spacing: 0) {
-            Text("Couch").foregroundStyle(Desk.couch)
-            Text("King").foregroundStyle(Desk.king)
-        }
-        .font(.system(size: size, weight: .black))
+        (Text("Couch").foregroundColor(Desk.couch) + Text("King TV").foregroundColor(Desk.king))
+            .font(.system(size: size, weight: .black))
+            .lineLimit(1)
     }
 }
 

@@ -76,7 +76,7 @@ struct MacShell: View {
             // `.rail-brand`
             HStack(spacing: 9.6) {
                 Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30)
-                DeskWordmark().lineLimit(1).fixedSize().opacity(open ? 1 : 0).offset(x: open ? 0 : -6)
+                DeskWordmark().lineLimit(1).minimumScaleFactor(0.7).opacity(open ? 1 : 0).offset(x: open ? 0 : -6)
             }
             .padding(.horizontal, 8).padding(.top, 6.4).padding(.bottom, 16)
             // profile item: avatar circle in the profile colour (opens the "Who's watching?" gate)
