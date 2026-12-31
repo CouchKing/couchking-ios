@@ -60,8 +60,7 @@ struct TVDetail: View {
     /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
     @ViewBuilder private var playButton: some View {
         if session.canStream, session.pref("playButtons", false),
-           !session.isExpired, !PlanKind.noStreams(session),   // never Play ahead of a plan card
-           let ep = session.playEpisode(meta.id, episodes) {
+           let ep = session.playEpisode(meta.id, episodes), ep.airMs > 0 {   // known to be out: a real air date
             let at = session.resumeAt(ep.id)
             PlayButtons(at: at, ep: ep,
                         play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },
@@ -313,6 +312,9 @@ struct TVEpisodeStrip: View {
     @State private var leftAt: String?      // the episode they were on when an episode page covered this one
     @Environment(\.resetFocus) private var resetFocus
     @State private var opened: String?      // where the strip opened: marking a season must not move it
+    /// THE CURSOR STARTS ON THEIR EPISODE (AJ Dec 31): which card has the remote. Set once when the page
+    /// opens on a show they are part-way through, and once more a moment later if the header took it first.
+    @FocusState private var epFocus: String?
 
     private var seasons: [Int] { Array(Set(episodes.map(\.season))).sorted() }
     private var startId: String {
@@ -364,7 +366,7 @@ struct TVEpisodeStrip: View {
                                 Rectangle().fill(TV.rgb(0x4A4470)).frame(width: TV.dp(2), height: TV.dp(104))
                                     .padding(.leading, TV.dp(10)).padding(.top, TV.dp(6)).padding(.trailing, TV.dp(12))
                             }
-                            TVEpisodeCard(meta: meta, ep: ep, episodes: episodes) { focused = ep }
+                            TVEpisodeCard(meta: meta, ep: ep, episodes: episodes, cursor: $epFocus) { focused = ep }
                                 .prefersDefaultFocus(ep.id == startId, in: ns)
                                 .id(ep.id)
                         }
@@ -375,7 +377,12 @@ struct TVEpisodeStrip: View {
                 .onChange(of: jump) { id in if let id { withAnimation { proxy.scrollTo(id, anchor: .leading) }; jump = nil } }
                 .onAppear {
                     let now = session.currentEpisode(meta.id, episodes)?.id
-                    if opened == nil { opened = startId; proxy.scrollTo(startId, anchor: .leading) }
+                    if opened == nil {
+                        opened = startId; proxy.scrollTo(startId, anchor: .leading)
+                        // a show they're on (in progress, or next up): the cursor goes to that card. Never
+                        // watched = it stays where the page starts today (Play / the header).
+                        if let on = session.currentEpisode(meta.id, episodes)?.id, on == startId { startCursor(on) }
+                    }
                     else if let now, now != leftAt {   // watched on meanwhile: the cursor goes to the one they're on now
                         opened = now; focused = episodes.first { $0.id == now }
                         proxy.scrollTo(now, anchor: .leading)
@@ -389,11 +396,26 @@ struct TVEpisodeStrip: View {
     }
 }
 
+extension TVEpisodeStrip {
+    /// Twice at most: once the strip is laid out, and once more if the header had taken the cursor first.
+    /// A cursor already on another episode is theirs and is left alone. If neither takes, the cursor is
+    /// simply where it was — the page as it opened before.
+    fileprivate func startCursor(_ id: String) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            epFocus = id
+            try? await Task.sleep(for: .milliseconds(250))
+            if epFocus == nil { epFocus = id }
+        }
+    }
+}
+
 struct TVEpisodeCard: View {
     @EnvironmentObject var session: Session
     let meta: Meta
     let ep: Episode
     let episodes: [Episode]
+    let cursor: FocusState<String?>.Binding     // the strip's: lets it put the remote on this card
     let onFocus: () -> Void
     @FocusState private var isFocused: Bool
     @State private var open = false
@@ -463,6 +485,7 @@ struct TVEpisodeCard: View {
         .buttonStyle(TVScaleButton(scale: 1.06, duration: 0.11))
         .padding(.horizontal, TV.dp(5)).padding(.vertical, TV.dp(2))
         .focused($isFocused)
+        .focused(cursor, equals: ep.id)
         .onChange(of: isFocused) { f in if f { onFocus() } }
         .contextMenu {
             if plays {

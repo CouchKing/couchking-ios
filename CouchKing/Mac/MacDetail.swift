@@ -158,8 +158,7 @@ struct MacDetail: View {
     /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
     @ViewBuilder private var playButton: some View {
         if meta.type == "series", session.canStream, session.pref("playButtons", false),
-           !session.isExpired, !PlanKind.noStreams(session),   // never Play ahead of a plan card
-           let ep = session.playEpisode(meta.id, episodes) {
+           let ep = session.playEpisode(meta.id, episodes), ep.airMs > 0 {   // known to be out: a real air date
             let at = session.resumeAt(ep.id)
             PlayButtons(at: at, ep: ep,
                         play: { openEpisode(ep) }, fromStart: { openEpisode(ep, zero: true) },

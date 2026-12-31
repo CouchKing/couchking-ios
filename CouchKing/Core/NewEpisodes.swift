@@ -228,12 +228,25 @@ extension Session {
         return after.first { !$0.unaired }
     }
 
+    /// HAS THIS PROFILE STARTED THE SHOW (AJ Dec 31: a show he never watched opened on the episode his
+    /// partner was on)? Profiles carry "last episode" pointers left over from an old mix-up between
+    /// profiles, so a pointer by itself means nothing: the show has to be in this profile's Continue
+    /// Watching, or have an episode this profile marked watched. Otherwise it is a new show — its page
+    /// opens at the top, on the first season.
+    func startedShow(_ id: String, _ eps: [Episode]) -> Bool {
+        let ps = pstate()
+        if (ps["continue"] as? [[String: Any]] ?? []).contains(where: { $0["id"] as? String == id }) { return true }
+        let seen = watchedSet()
+        return eps.contains { seen.contains($0.id) }
+    }
+
     /// Where a show's page opens: the episode they're on, or the next one out when that one is finished. Nothing new =
     /// the last one they were on. No pointer (seen elsewhere, cleared) = after the last one with a mark. nil = not started.
     func currentEpisode(_ id: String, _ eps: [Episode]) -> Episode? {
         let list = eps.filter { $0.season > 0 }
             .sorted { $0.season != $1.season ? $0.season < $1.season : $0.episode < $1.episode }
-        let key = ((pstate()["cwlast"] as? [String: Any])?[id] as? String) ?? ""
+        // a pointer alone is not proof (see startedShow): without it, only their own marks count
+        let key = startedShow(id, eps) ? ((pstate()["cwlast"] as? [String: Any])?[id] as? String) ?? "" : ""
         let p = key.split(separator: ":")
         if p.count >= 3, let s = Int(p[p.count - 2]), let e = Int(p[p.count - 1]),
            let i = list.firstIndex(where: { $0.season == s && $0.episode == e }) { return goOn(id, list, i) ?? list[i] }

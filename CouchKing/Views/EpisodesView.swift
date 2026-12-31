@@ -115,7 +115,9 @@ struct EpisodesView: View {
     }
     /// The episode the show resumes at (cwlast) — highlighted as "current".
     private var currentId: String {
-        ((session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String) ?? ""
+        // only for a show this profile has started: a left-over pointer is not theirs
+        guard session.startedShow(meta.id, all) else { return "" }
+        return ((session.pstate()["cwlast"] as? [String: Any])?[meta.id] as? String) ?? ""
     }
 
     var body: some View {
@@ -582,8 +584,11 @@ struct PlayButtons: View {
     let fromStart: () -> Void
     let list: () -> Void
     var extra: AnyView? = nil     // one more button on the same row (a Mac episode page's Mark watched)
+    /// Nothing to play after all: the button stays where it was, grey, saying why ("Not out yet",
+    /// "Getting this ready"). It does nothing, but the Apple TV remote can still rest on it.
+    var off: String? = nil
 
-    private var restart: Bool { at > 0 }   // there is a spot to resume from
+    private var restart: Bool { at > 0 && off == nil }   // there is a spot to resume from
     /// The small line under Play / Resume: "S5 E5 · from 15:04", "from 15:04", "S5 E5" or nothing.
     static func detail(at: Int, ep: Episode? = nil) -> String {
         let s = at / 1000
@@ -634,7 +639,23 @@ struct PlayButtons: View {
     private var listItem: some View {
         Button(action: list) { Label("Stream list", systemImage: "list.bullet") }
     }
-    private func primary(wide: Bool = false) -> some View {
+    @ViewBuilder private func primary(wide: Bool = false) -> some View {
+        if let off { offPill(off, wide: wide) } else { playPill(wide: wide) }
+    }
+    private func offPill(_ why: String, wide: Bool) -> some View {
+        Button(action: {}) {
+            HStack(spacing: PlayPill.u(10)) {
+                Image(systemName: "hourglass").font(.system(size: PlayPill.u(14), weight: .semibold))
+                Text(why).font(.system(size: PlayPill.u(16), weight: .semibold)).lineLimit(1)
+            }
+            .opacity(0.6)
+            .padding(.horizontal, PlayPill.u(22))
+            .frame(maxWidth: wide ? .infinity : nil)
+        }
+        .buttonStyle(PlayPill(primary: false))
+        .accessibilityHint("Nothing to play yet")
+    }
+    private func playPill(wide: Bool) -> some View {
         Button(action: play) {
             HStack(spacing: PlayPill.u(10)) {
                 Image(systemName: "play.fill")
@@ -802,43 +823,7 @@ struct StreamList: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // expiry banner WHERE the streams would be (Android expiryBanner, driven by the
-            // /tvapp/access expires/daysLeft) — browsing never blocks, play time says so
-            if session.isExpired || expired {
-                PlanCardView(kind: .over).frame(maxWidth: .infinity).padding(.vertical, 12)
-            }
-            else if let plan {   // every device in use, or not in the plan
-                PlanCardView(kind: plan).frame(maxWidth: .infinity).padding(.vertical, 12)
-                if plan == .many { Button("Try again") { Task { await load() } }.font(.footnote) }
-            }
-            else if loading { if !early { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) } }
-            else if warming && streams.isEmpty {
-                HStack { ProgressView(); Text("Getting this ready… streams appear automatically.") }
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            else if streams.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("No streams right now.")
-                        .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    Button("Try again") { Task { await load() } }.font(.footnote)
-                }
-            }
-            if !notice.isEmpty {
-                Text(notice).font(.caption).foregroundStyle(.secondary)
-            }
-            // Play buttons on: the first stream plays from a button. Nothing to play = the rows and
-            // notices above and below say why, exactly as the list does.
-            // They stand there from the moment the page opens (saved spot), before the streams are in:
-            // a press then is kept and plays as soon as there is a stream to play.
-            if buttonsOn && !forceList && !showList, early || playable != nil {
-                PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
-                            play: { press(zero: false) }, fromStart: { press(zero: true) },
-                            list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra)
-            } else {
-                if let rowExtra { rowExtra }
-                if buttonsOn && !streams.isEmpty { listHeader }
-                streamRows
-            }
+            if buttonsPage { buttonsBody } else { listBody }
         }
         // native alert, NOT an .overlay — StreamList embeds INLINE on the Details page, so an
         // overlay is clipped to the (nearly empty) list frame and the modal rendered pinched
@@ -868,15 +853,112 @@ struct StreamList: View {
         }
     }
 
+    // MARK: the list (Play buttons off, or "Stream list" picked)
+    @ViewBuilder private var listBody: some View {
+        // expiry banner WHERE the streams would be (Android expiryBanner, driven by the
+        // /tvapp/access expires/daysLeft) — browsing never blocks, play time says so
+        if session.isExpired || expired {
+            PlanCardView(kind: .over).frame(maxWidth: .infinity).padding(.vertical, 12)
+        }
+        else if let plan {   // every device in use, or not in the plan
+            PlanCardView(kind: plan).frame(maxWidth: .infinity).padding(.vertical, 12)
+            if plan == .many { Button("Try again") { Task { await load() } }.font(.footnote) }
+        }
+        else if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
+        else { emptyNote }
+        if !notice.isEmpty {
+            Text(notice).font(.caption).foregroundStyle(.secondary)
+        }
+        if let rowExtra { rowExtra }
+        if buttonsOn && !streams.isEmpty { listHeader }
+        streamRows
+    }
+
+    // MARK: Play buttons on (AJ Dec 31, the rules for Play against the banners)
+    //  1. a date still to come: no Play — the "Not out yet" card at once, nothing waited for
+    //  2. no date known: the spinner, then whatever the answer is
+    //  3. known to be out: Play / Resume at once
+    //  4. a plan that can't play it (ended, or no movies and shows): Play stays a plain Play and puts
+    //     the plan card up when pressed — nothing appears by itself
+    //  5. out, but nothing to play: Play stays live while copies are still looked for; when that
+    //     stops it is the grey "Getting this ready", and "Not out yet" when the server says so
+    //  6. every device in use: its card, as before
+    @ViewBuilder private var buttonsBody: some View {
+        if let when = comingText {
+            VStack(alignment: .leading, spacing: PlayPill.u(4)) {
+                Text("Not out yet").font(.system(size: PlayPill.u(17), weight: .bold)).foregroundStyle(.white)
+                Text(when).font(.system(size: PlayPill.u(14.5))).foregroundStyle(Theme.gold)
+            }
+            .padding(PlayPill.u(16)).frame(maxWidth: PlayPill.u(460), alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: PlayPill.u(12)))
+            if let rowExtra { rowExtra }
+        } else if plan == .many {
+            PlanCardView(kind: .many).frame(maxWidth: .infinity).padding(.vertical, 12)
+            Button("Try again") { Task { await load() } }.font(.footnote)
+            if let rowExtra { rowExtra }
+        } else if loading && !early {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
+            if let rowExtra { rowExtra }
+        } else {
+            // one button through all of it, so it never moves and the Apple TV cursor stays on it
+            PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
+                        play: { press(zero: false) }, fromStart: { press(zero: true) },
+                        list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra, off: offWhy)
+            if planBlock == nil && !loading { emptyNote }
+            if !notice.isEmpty {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+            }
+            if offWhy != nil { streamRows }     // a notice row, if that is what came
+        }
+    }
+    /// Play buttons stand here (the setting on, and the list not asked for).
+    private var buttonsPage: Bool { buttonsOn && !forceList && !showList }
+    /// The plan can't play this: the card Play puts up when pressed.
+    private var planBlock: PlanKind? {
+        if session.isExpired || expired || plan == .over { return .over }
+        return plan == .stream ? .stream : nil
+    }
+    /// The grey button's words once there is nothing to play and nothing more is being looked for; nil = Play.
+    /// Rows that only say something (no address) = the server says it is not out; no rows = no copy yet.
+    private var offWhy: String? {
+        guard !loading, !warming, playable == nil, planBlock == nil else { return nil }
+        return streams.isEmpty ? "Getting this ready" : "Not out yet"
+    }
+    /// "It airs Friday, January 8, 2027." when the date is known and still to come; nil otherwise.
+    private var comingText: String? {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        var ms = 0, show = false
+        if let s = season, let e = episode {
+            guard let ep = episodes.first(where: { $0.season == s && $0.episode == e }), !ep.noDate else { return nil }
+            ms = ep.airMs; show = true
+        } else if meta.type != "tv" {
+            ms = Session.airMs(meta.released)
+        }
+        guard ms > now else { return nil }
+        let f = DateFormatter(); f.dateFormat = "EEEE, MMMM d, yyyy"
+        return (show ? "It airs " : "It comes out ") + f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)) + "."
+    }
+    /// "Getting this ready…" / "No streams right now." — what stands there when the list is empty.
+    @ViewBuilder private var emptyNote: some View {
+        if warming && streams.isEmpty {
+            HStack { ProgressView(); Text("Getting this ready… streams appear automatically.") }
+                .font(.caption).foregroundStyle(.secondary)
+        } else if streams.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("No streams right now.")
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { Task { await load() } }.font(.footnote)
+            }
+        }
+    }
     /// Settings → Play buttons (this profile). Never for Live TV channels.
     private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", false) }
-    /// Play buttons before the first answer: ONLY for something KNOWN to be out, on a plan that can play it
-    /// (AJ Dec 31: "I see the play button then the banner pops up"). Anything else waits with the spinner for
-    /// the real answer — the not-out card, the plan card, "getting this ready" — and never shows Play first.
-    /// (Arriving already playing — Continue Watching, an episode's menu — keeps its spinner.)
-    private var early: Bool {
-        guard buttonsOn, loading, !autoplay, !session.isExpired, !expired, plan == nil,
-              !PlanKind.noStreams(session) else { return false }
+    /// Play / Resume before the first answer: ONLY for something KNOWN to be out (AJ Dec 31: "I see the play
+    /// button then the banner pops up"). (Arriving already playing — Continue Watching, an episode's menu —
+    /// keeps its spinner.)
+    private var early: Bool { loading && !autoplay && knownOut }
+    /// Known to be out: a real date, and it has passed.
+    private var knownOut: Bool {
         let now = Int(Date().timeIntervalSince1970 * 1000)
         if let s = season, let e = episode {
             // an episode: it is in the list with a real air date, and that date has passed
@@ -893,6 +975,7 @@ struct StreamList: View {
         return year <= Calendar.current.component(.year, from: Date())
     }
     private func press(zero: Bool) {
+        if let k = planBlock { planOver = k; return }     // the plan can't play it: its card, now that they asked
         if let first = playable { start(first, fromZero: zero) } else { wantPlay = true; wantZero = zero }
     }
     /// The first stream that can play (a notice row has no address).
@@ -1047,6 +1130,8 @@ struct StreamList: View {
     }
 
     private func load() async {
+        // arrived already playing on a plan that has ended: that was the press, so its card
+        if session.canStream, session.isExpired, buttonsPage, autoplay { planOver = .over }
         guard session.canStream, !session.isExpired, let base = session.addonBase() else { loading = false; return }
         loading = true; gate = ""; blocked = false; plan = nil
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
@@ -1072,7 +1157,8 @@ struct StreamList: View {
                 if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body)
                     ?? (type == "tv" ? PlanKind.liveNo(body, ended: session.isExpired) : nil) {
                     if k == .over { expired = true } else { plan = k; blocked = k == .many }
-                    if type != "tv", k == .stream { PlanKind.noteStreams(session, out: true) }
+                    // Play buttons: the card comes up only because Play was pressed (or they arrived playing)
+                    if buttonsPage, k != .many, wantPlay || autoplay { planOver = k }
                     loading = false; warming = false; wantPlay = false; return
                 }
                 if let reason = API.gateReason(code) {   // full right now (503)
@@ -1082,7 +1168,6 @@ struct StreamList: View {
                 if let n = body["ckNotice"] as? String { notice = n }
                 else if let n = body["ckNotice"] as? Bool, n { notice = "Some streams may take a moment to appear." }
                 if let s = body["streams"] as? [[String: Any]], !s.isEmpty {
-                    if type != "tv" { PlanKind.noteStreams(session, out: false) }
                     streams = type == "tv" ? pickLive(s) : s
                     loading = false; warming = false
                     // a press made while this was loading plays the way it was pressed
@@ -1094,7 +1179,9 @@ struct StreamList: View {
                     return
                 }
             }
-            loading = false; wantPlay = false     // nothing to play: the notice stands there, the press is dropped
+            loading = false
+            // nothing to play yet: with Play buttons the press is kept while copies are still looked for
+            if !buttonsPage || attempt >= tries - 1 { wantPlay = false }
             if attempt < tries - 1 { warming = true; try? await Task.sleep(for: .seconds(12)) }
         }
         warming = false; wantPlay = false

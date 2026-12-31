@@ -16,15 +16,6 @@ enum PlanKind: String, Identifiable {
         }
     }
 
-    // NO PLAY BUTTON AHEAD OF A PLAN CARD (AJ Dec 31): the app only learns that movies and shows are not
-    // in the plan from a stream answer, so the account that got that answer is remembered (while the app
-    // runs) and gets no stand-in Play until an answer says otherwise.
-    private static var streamNo = ""
-    @MainActor static func noStreams(_ session: Session) -> Bool { !streamNo.isEmpty && streamNo == session.email }
-    @MainActor static func noteStreams(_ session: Session, out: Bool) {
-        if out { streamNo = session.email } else if streamNo == session.email { streamNo = "" }
-    }
-
     /// What a refused stream address means: 429 = every device in use, 403 = not in the plan (or the plan ended).
     static func gate(_ code: Int, live: Bool, ended: Bool) -> PlanKind? {
         switch code {

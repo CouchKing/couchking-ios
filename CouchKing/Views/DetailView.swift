@@ -226,8 +226,8 @@ struct DetailView: View {
         if session.canStream && session.pref("playButtons", false) {
             if meta.type == "movie" {
                 StreamList(meta: meta)
-            } else if meta.type == "series", !session.isExpired, !PlanKind.noStreams(session),
-                      let ep = session.playEpisode(meta.id, episodes) {
+            } else if meta.type == "series",   // a plan that can't play it: Play stays, and says so when pressed
+                      let ep = session.playEpisode(meta.id, episodes), ep.airMs > 0 {   // known to be out: a real air date
                 let at = session.resumeAt(ep.id)
                 PlayButtons(at: at, ep: ep,
                             play: { playZero = false; playing = ep },
