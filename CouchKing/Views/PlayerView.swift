@@ -210,6 +210,18 @@ struct PlayerView: View {
     @State var stopped = false
     @State var afterOpenFlash = ""         // said once the picture of the copy that took over is up
     @State var lastSeekAt: Date?
+    // ---- the once-a-second clock (PlayerView+Anime.swift): slot beat, real pause state, stall watchdog ----
+    @State var beatTicks = 0
+    @State var secTimer: Timer?
+    @State var secCount = 0
+    @State var stallSecs = 0
+    @State var clipAsking = false          // asking what a 30 s / 5 min clip really is before treating it as "getting ready"
+    @State var nextBlock: PlanKind?        // why the next episode can't start (plan ended, every device in use)
+    // ---- a live channel that fails ----
+    @State var liveRetries = 0
+    @State var liveFailAt: Date?
+    @State var liveTried: Set<String> = []
+    @State var liveFixing = false
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
     enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide, caption(Int) }
     @FocusState var pfocus: PFocus?
@@ -344,9 +356,16 @@ struct PlayerView: View {
         #endif
         .task(id: request.meta.id) { await liveNowLoop() }   // what's on this channel, under its name
         .onDisappear { PlayerView.openCount = max(0, PlayerView.openCount - 1); stop() }
+        // the app is leaving the screen (or quitting): the spot is saved now, not at the next half-minute
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in saveSpotNow() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in saveSpotNow(push: false) }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in saveSpotNow() }
+        #endif
         // device limit took the slot mid-play (another device started) — stop and say so,
         // the VOD version of Live TV's mid-stream cutoff (AJ Oct 16 "playing on both")
-        .planCover(Binding(get: { vodKicked ? PlanKind.many : nil }, set: { if $0 == nil { vodKicked = false } }),
+        .planCover(Binding(get: { vodKicked ? (session.beatWhy == "device" ? PlanKind.device : PlanKind.many) : nil }, set: { if $0 == nil { vodKicked = false } }),
                    onClose: { close() })
         .planCover($planNote, onClose: { close() })
         // subtitles: Mac and Apple TV draw their own panel in the overlay. A second one used to open as a
@@ -1357,8 +1376,8 @@ struct PlayerView: View {
     var errorCard: some View {
         VStack(spacing: 14) {
             Text("⚠️").font(.system(size: 36))
-            Text("Playback failed").font(.title3.bold())
-            Text(remuxed || request.offline ? "The stream stopped and couldn't be recovered." : "Trying another route…")
+            Text(isLive ? "This channel isn't playing right now" : "This one won't play right now").font(.title3.bold())
+            Text(isLive ? "Try another one from the guide, or give it a minute." : "Press Retry to try again.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 12) {
                 Button("Retry") { retryPressed() }
@@ -1425,6 +1444,7 @@ struct PlayerView: View {
         #endif
         PlaybackAudio.activate()   // .playback: sound on silent, in background, in the PiP window
         _ = NetPath.shared         // knows by the first hiccup whether there is a connection at all
+        startClock()
         animeBegin(request.anime, keep: request.resumeAtMs != nil)
         startLiveScore()           // iPhone, Live TV only: the game on this channel → the Lock Screen
         scaleMode = session.pref("scaleMode", "fit")
@@ -1513,7 +1533,8 @@ struct PlayerView: View {
         Task { @MainActor in
             for _ in 0..<120 {                       // up to ~12s
                 if item.status == .readyToPlay {
-                    if (r0 > 120_000 || (request.resumeAtMs != nil && r0 > 0)) && !remuxed {
+                    // the same 15 s the Resume label uses (it was 2 minutes here: "Resume · from 1:10" began at 0:00)
+                    if (r0 > 15_000 || (request.resumeAtMs != nil && r0 > 0)) && !remuxed {
                         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                             player.seek(to: CMTime(seconds: Double(r0) / 1000, preferredTimescale: 1000),
                                         toleranceBefore: .zero, toleranceAfter: .zero) { _ in c.resume() }
@@ -1524,11 +1545,12 @@ struct PlayerView: View {
                     return
                 }
                 if nativeOn || player.currentItem !== item { return }   // something else took over meanwhile
-                if item.status == .failed { if !remuxed { openBest(fromMs: r0) }; return }
+                if item.status == .failed { if isLive { liveFailed() } else if !remuxed { openBest(fromMs: r0) }; return }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if nativeOn || player.currentItem !== item { return }
-            if !remuxed { openBest(fromMs: r0) }    // never became ready → last resort
+            if isLive { liveFailed() }              // a channel is never sent down the film conversion route
+            else if !remuxed { openBest(fromMs: r0) }    // never became ready → last resort
         }
         // position ticker drives skip buttons + subtitle cues + the account heartbeat
         ensureAVTicker()
@@ -1616,6 +1638,7 @@ struct PlayerView: View {
     func onError() {
         if nativeOn { return }   // a late AVPlayer notification after the engine took over
         if failingOver || netWaiting || stopped { return }
+        if isLive { liveFailed(); return }   // retune / the next feed / the plan card — never the film route
         if !remuxed { openBest(fromMs: posMs); return }
         // the server's conversion of this copy failed: the same copy once more, then another copy
         // (not the failure a quick second jump causes by itself — that one is the reopen just below)
@@ -1700,7 +1723,9 @@ struct PlayerView: View {
         // on +10 used to start from there
         let ms = !nativeOn && pendingSeeks > 0 ? posMs : ms
         // a seek requested while the item was loading — apply it now that frames flow
-        if !nativeOn, pendingSeekMs >= 0, !remuxed, let it = player.currentItem, it.status == .readyToPlay {
+        if !nativeOn, pendingSeekMs >= 0, !remuxed {
+            // (until it is ready the clock reads 0: the spot being gone to stays the spot)
+            guard let it = player.currentItem, it.status == .readyToPlay else { return }
             let t = pendingSeekMs; pendingSeekMs = -1
             player.seek(to: CMTime(seconds: Double(t) / 1000, preferredTimescale: 1000),
                         toleranceBefore: .zero, toleranceAfter: .zero)
@@ -1807,7 +1832,7 @@ struct PlayerView: View {
                   : (remuxed ? probedDurMs : Self.safeMs(player.currentItem?.duration.seconds ?? .nan))
             if d > 0 { noticeCheck(d) }
         }
-        if notice { return }
+        if notice || clipAsking || placeholder { return }
         heartbeat()
         stingerNudge()
         nextUpTick()
@@ -1860,29 +1885,14 @@ struct PlayerView: View {
         if let n = native { let d = n.snapshot().durMs; if d > 0 { durMs = d } }
         else if remuxed { if probedDurMs > 0 { durMs = probedDurMs } }
         else if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { durMs = Int(d * 1000) }
+        // this runs on every tick, four a second: everything below counts SECONDS (it used to count ticks, so
+        // progress went up every 7 s, the account every 22 s — four times what was meant)
+        beatTicks += 1
+        guard beatTicks % 4 == 0 else { return }
         beatCount += 1
         // never track progress on the "getting this ready" loop — its clock was being saved
         // as the EPISODE's position (local + server), so the real file resumed minutes in
         // (AJ Oct 5 "3 minutes into the getting-ready screen = show starts at 3 minutes")
-        // STREAMING-SLOT BEAT (AJ Oct 16 Live TV parity; Dec 13 "paused still counts, sync all platforms"):
-        // hold this device's VOD slot every 15s while the player is open — PLAYING *or PAUSED* — so a
-        // paused stream still counts toward the device limit (parity with TV 2.0.342 + web). A stream
-        // paused >30 min = walked away → stop holding (resuming reclaims). Live has its own slot system;
-        // real exit sends stop=release. 3 "no slot" answers (~45s) mid-play = another device took over → kick.
-        if beatCount % 15 == 0 && !isLive && !request.offline && !placeholder && !notice && durMs > 0 && !finishedHandled {
-            if engRunning { pauseStart = 0 }
-            else if pauseStart == 0 { pauseStart = Date().timeIntervalSinceReferenceDate }
-            let pausedTooLong = pauseStart != 0 && (Date().timeIntervalSinceReferenceDate - pauseStart) > 1800
-            if !pausedTooLong {
-                Task {
-                    let ok = await session.beat()
-                    await MainActor.run {
-                        if ok { vodMiss = 0 }
-                        else { vodMiss += 1; if vodMiss >= 3 { vodMiss = 0; vodKicked = true; engPause() } }
-                    }
-                }
-            }
-        }
         // progress/position tracking only while actually PLAYING — the "getting this ready" loop's
         // clock must never save as the episode's position (AJ Oct 5 "3 min into ready = starts at 3 min")
         guard !placeholder, !notice, engRunning, durMs > 0, !finishedHandled else { return }
@@ -2531,9 +2541,26 @@ struct PlayerView: View {
         // (banner + stream-list poll + plays-from-0 hot-swap) instead of waiting for
         // onEnded's fallback to catch the first loop
         if (29_000...31_000).contains(d) || (295_000...305_000).contains(d) {
-            placeholder = true
-            startPlaceholderPoll()
-            startPlaceholderStat()
+            // …unless it is a PLAN clip of the same length (the 5-minute "subscription ended" one sat on
+            // "Getting this ready" for good): where the address really leads says which, before the length does
+            guard !clipAsking else { return }
+            clipAsking = true
+            let id = request.id
+            Task { @MainActor in
+                let chain = await API.redirectChain(playURL)
+                clipAsking = false
+                guard !stopped, request.id == id, !placeholder, !notice else { return }
+                if let chain, let card = PlanKind.clip(chain) {
+                    notice = true; noticeConfirmed = true
+                    subCues = []; currentCue = ""; showNextUp = false; controlsVisible = true
+                    if !vodKicked { planNote = card }
+                    startNoticePoll()
+                    return
+                }
+                placeholder = true
+                startPlaceholderPoll()
+                startPlaceholderStat()
+            }
             return
         }
         guard (3_000...90_000).contains(d) else { return }
@@ -2588,9 +2615,10 @@ struct PlayerView: View {
     func noticeSwap() {
         noticePoll?.cancel(); noticePoll = nil
         notice = false; noticeConfirmed = false
+        planNote = nil      // the episode never starts under the "Too many devices" card
         firstFrame = false
-        // same >2min bar the open uses: trivial resumes restart from the top
-        let target = openResumeMs > 120_000 ? openResumeMs : 0
+        // the same 15 s bar the open and the Resume label use: trivial resumes restart from the top
+        let target = openResumeMs > 15_000 ? openResumeMs : 0
         posMs = target; lastTickPos = target; sessionStartMs = target
         remuxed = false; remuxBaseMs = 0; durMs = 0; probedDurMs = 0
         startStamped = false; firstReported = false; lastBeatPos = -1
@@ -2633,9 +2661,12 @@ struct PlayerView: View {
         guard let base = session.addonBase() else { return nil }
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         guard let r = try? await API.json("/stream/series/\(ep.id).json?u=\(u)", base: base),
-              let all = r["streams"] as? [[String: Any]],
-              // skip the device-limit card — a blocked next-episode just ends the binge cleanly
-              let first = all.first(where: { $0["ckBlocked"] as? Bool != true }) else { return nil }
+              let all = r["streams"] as? [[String: Any]] else { return nil }
+        // the plan ended, every device is in use, this device was signed out: said, not a silent close
+        let block = PlanKind.of(r)
+        nextBlock = block
+        if block != nil { return nil }
+        guard let first = all.first(where: { $0["ckBlocked"] as? Bool != true }) else { return nil }
         // anime: the copy of the kind this profile watches (ready copies first). Never among the server's
         // notices — with one of those in the list it is the first row, as before.
         var st = first
@@ -2669,7 +2700,10 @@ struct PlayerView: View {
     func playEpisode(_ ep: Episode, idle: Int) async {
         var req = (nextReq?.episode == ep.episode && nextReq?.season == ep.season) ? nextReq : nil
         if req == nil { req = await resolveStream(ep) }
-        guard var r = req else { close(); return }
+        guard var r = req else {
+            if let why = nextBlock { nextBlock = nil; engPause(); planNote = why } else { close() }
+            return
+        }
         r.idleEps = idle
         await reloadInPlace(r)
     }
@@ -2690,6 +2724,7 @@ struct PlayerView: View {
         swapped = nil
         placeholderPoll?.cancel(); placeholderPoll = nil
         placeholderStat?.cancel(); placeholderStat = nil; phStat = ""; phPct = -1; phReady = false
+        liveRetries = 0; liveTried = []; liveFailAt = nil; stallSecs = 0; clipAsking = false
         deadErrs = 0; deadKey = ""; lastSameRetry = nil; netRetried = false; netWaits = 0; retriedKey = ""
         errorRetried = false; resumedAt = nil
         shuttleTimer?.invalidate(); shuttleTimer = nil; shuttleLevel = 0
@@ -2807,6 +2842,7 @@ struct PlayerView: View {
 
     func stop() {
         stopped = true
+        secTimer?.invalidate(); secTimer = nil
         Platform.keepAwake(false)
         Platform.lockLandscape(false)
         let ns = native?.snapshot()

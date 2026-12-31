@@ -547,6 +547,8 @@ final class Session: ObservableObject {
         Task { _ = try? await API.postJSON("/player/progress", body: body) }
     }
 
+    /// What the last slot answer said about a "no" ("device" = signed out by the account holder).
+    var beatWhy = ""
     /// Streaming-slot heartbeat (AJ Oct 16, Live TV parity): tiny GET every ~15s while the
     /// player is actually playing claims/refreshes this device's slot; stop=true frees it
     /// the instant the player closes. Returns false when another IP holds the slot — the
@@ -558,6 +560,7 @@ final class Session: ObservableObject {
         guard !k.isEmpty else { return true }
         let u = profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         guard let r = try? await API.json("/player/beat?k=\(k)&u=\(u)&d=\(API.deviceId)\(stop ? "&stop=1" : "")") else { return true }
+        beatWhy = r["ckWhy"] as? String ?? ""   // "device" = this device was signed out by the account holder
         return !(r["ok"] as? Bool == false)
     }
 

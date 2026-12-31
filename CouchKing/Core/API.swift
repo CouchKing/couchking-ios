@@ -123,9 +123,11 @@ struct API {
     /// Access-gate probe on a stream URL (Android liveTune gate): a HEAD that surfaces
     /// 429 (device cap) / 503 (capacity) / 403 (not on plan) BEFORE the player spins.
     static func probe(_ url: URL, timeout: TimeInterval = 8) async -> Int {
-        var req = URLRequest(url: url)
+        // the answer is per device (is THIS one let in?): say which, the way the player's own address does
+        var req = URLRequest(url: withDevice(url))
         req.timeoutInterval = timeout
         req.httpMethod = "HEAD"
+        stampDevice(&req)
         guard let r = try? await URLSession.shared.data(for: req) else { return 0 }
         return (r.1 as? HTTPURLResponse)?.statusCode ?? 0
     }

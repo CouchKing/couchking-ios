@@ -618,6 +618,8 @@ struct PlayButtons: View {
     /// and Mac — one press right of them, never where the cursor starts; on a line of its own under them on
     /// iPhone / iPad.
     var after: AnyView? = nil
+    /// The streams are on their way: keep the quality tag's room on Play / Resume before it is known.
+    var reserveTag = false
 
     /// The tag for a stream: what follows "CouchKing |" in its name ("⚡ CouchKing | 1080p" → "1080p"),
     /// the parts joined by " · ". nil when the name says nothing of the kind.
@@ -728,16 +730,21 @@ struct PlayButtons: View {
                 .lineLimit(1)
                 .fixedSize()                 // "Resume" / "from 15:00" is never cut short for the tag
                 .layoutPriority(1)
-                if let q = quality, pending != false {
+                // the tag's room is kept from the start, so nothing moves when the copy is known; it fades in
+                let known = pending != false ? quality : nil
+                if known != nil || reserveTag {
+                    let q = known ?? "1080p"
                     Text(q).font(.system(size: PlayPill.u(11.5), weight: .heavy)).lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .padding(.horizontal, PlayPill.u(8)).padding(.vertical, PlayPill.u(3))
                         .background(PlayButtons.rough(q) ? Color(red: 0.86, green: 0.15, blue: 0.2) : Color.black.opacity(0.28),
                                     in: Capsule())
                         .padding(.leading, PlayPill.u(4))
+                        .opacity(known == nil ? 0 : 1)
+                        .animation(.easeIn(duration: 0.2), value: known)
                 }
             }
-            .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(quality == nil ? 24 : 14))
+            .padding(.leading, PlayPill.u(8)).padding(.trailing, PlayPill.u(quality == nil && !reserveTag ? 24 : 14))
             .frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(PlayPill(primary: true))
@@ -1005,7 +1012,7 @@ struct StreamList: View {
         }
         else if let plan {   // every device in use, or not in the plan
             PlanCardView(kind: plan).frame(maxWidth: .infinity).padding(.vertical, 12)
-            if plan == .many { Button("Try again") { Task { await load() } }.font(.footnote) }
+            if plan == .many || plan == .device { Button("Try again") { Task { await load() } }.font(.footnote) }
         }
         else if loading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20) }
         else { emptyNote }
@@ -1035,8 +1042,8 @@ struct StreamList: View {
             .padding(PlayPill.u(16)).frame(maxWidth: PlayPill.u(460), alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: PlayPill.u(12)))
             if let rowExtra { rowExtra }
-        } else if plan == .many {
-            PlanCardView(kind: .many).frame(maxWidth: .infinity).padding(.vertical, 12)
+        } else if plan == .many || plan == .device {
+            PlanCardView(kind: plan ?? .many).frame(maxWidth: .infinity).padding(.vertical, 12)
             Button("Try again") { Task { await load() } }.font(.footnote)
             if let rowExtra { rowExtra }
         } else if loading && !early {
@@ -1049,7 +1056,8 @@ struct StreamList: View {
                         list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra, off: offWhy,
                         quality: planBlock == nil ? PlayButtons.quality(of: playable) : nil,
                         after: isAnime && planBlock == nil && offWhy == nil
-                            ? AnyView(AnimeSwitch(streams: streams, id: meta.id)) : nil)
+                            ? AnyView(AnimeSwitch(streams: streams, id: meta.id)) : nil,
+                        reserveTag: planBlock == nil)
             if planBlock == nil && !loading {
                 if offWhy != nil && streams.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1311,6 +1319,8 @@ struct StreamList: View {
 
     private func load() async {
         // arrived already playing on a plan that has ended: that was the press, so its card
+        // "ended" may be old news (they renewed a minute ago): ask before saying so
+        if session.canStream, session.isExpired { _ = await session.checkAccess() }
         if session.canStream, session.isExpired, buttonsPage, autoplay { planOver = .over }
         guard session.canStream, !session.isExpired, let base = session.addonBase() else { loading = false; return }
         loading = true; gate = ""; blocked = false; plan = nil
@@ -1334,11 +1344,11 @@ struct StreamList: View {
             if let r {
                 let body = r.0, code = r.1
                 // refused, or the list carries a plan message: its card stands where the streams would be
-                if let k = PlanKind.gate(code, live: type == "tv", ended: session.isExpired) ?? PlanKind.of(body)
+                if let k = PlanKind.why(body, PlanKind.gate(code, live: type == "tv", ended: session.isExpired)) ?? PlanKind.of(body)
                     ?? (type == "tv" ? PlanKind.liveNo(body, ended: session.isExpired) : nil) {
-                    if k == .over { expired = true } else { plan = k; blocked = k == .many }
+                    if k == .over { expired = true } else { plan = k; blocked = k == .many || k == .device }
                     // Play buttons: the card comes up only because Play was pressed (or they arrived playing)
-                    if buttonsPage, k != .many, wantPlay || autoplay { planOver = k }
+                    if buttonsPage, k != .many, k != .device, wantPlay || autoplay { planOver = k }
                     loading = false; warming = false; wantPlay = false; return
                 }
                 if let reason = API.gateReason(code) {   // full right now (503)
