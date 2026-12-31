@@ -62,7 +62,7 @@ struct MacDetail: View {
                     head.padding(.vertical, 16)
                     if meta.type == "movie" && session.canStream {
                         // Play buttons on: the list brings its own heading when it is asked for
-                        if !session.pref("playButtons", false) { DeskRowLabel(text: "Streams") }
+                        if !session.pref("playButtons", true) { DeskRowLabel(text: "Streams") }
                         StreamList(meta: meta, autoplay: autoplay)
                     }
                     if meta.type == "series" { episodeList }
@@ -172,7 +172,7 @@ struct MacDetail: View {
     /// Report. They wrap onto a second line in a narrow window instead of being cut off.
     /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
     @ViewBuilder private var playButton: some View {
-        if meta.type == "series", session.canStream, session.pref("playButtons", false),
+        if meta.type == "series", session.canStream, session.pref("playButtons", true),
            let ep = session.playEpisode(meta.id, episodes), ep.airMs > 0 {   // known to be out: a real air date
             let at = session.resumeAt(ep.id)
             PlayButtons(at: at, ep: ep,
@@ -370,7 +370,7 @@ struct MacEpisodeRow: View {
     @State private var zero = false      // …from 0:00 (Start from beginning)
     @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
     /// "Play buttons" on (this profile): its page has Play / Resume; the menu offers the streams and a start from 0:00.
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", true) }
 
     private var watched: Bool { session.isWatched(ep.id) }
     private var progress: Double {
@@ -472,7 +472,7 @@ struct MacEpisodePage: View {
     /// Settings → Play buttons (this profile): Play / Resume stand in the row of buttons — and when "Stream list"
     /// is picked the list takes their place, nothing else on the page moving. With the setting off the same
     /// header has Mark watched alone and the list runs under it.
-    private var buttonsPage: Bool { session.canStream && session.pref("playButtons", false) }
+    private var buttonsPage: Bool { session.canStream && session.pref("playButtons", true) }
 
     // The website's episode page: the episode's picture on the right, its name large on the left,
     // one row of buttons; the stream list, when that is what this profile uses, under the whole header.

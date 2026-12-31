@@ -303,6 +303,10 @@ struct SettingRow: View {
 struct PlayerSettingsView: View {
     @EnvironmentObject var session: Session
     private let sizes: [(String, Double)] = [("Small", 0.8), ("Normal", 1.0), ("Large", 1.3), ("Huge", 1.6)]
+    /// Settings → Playback → Anime audio (per profile, synced): which copy Play takes for anime.
+    static let animeChoices: [(String, String)] = [("dub", "English (dub)"), ("sub", "Japanese with English subtitles")]
+    static func animeName(_ v: String) -> String { v == "sub" ? animeChoices[1].1 : animeChoices[0].1 }
+
     /// Audio-track preference codes (Android audioLang): the language the player defaults to,
     /// "any" = whatever the file's first/original track is. Matched by language-code prefix.
     static let audioCodes = ["en", "es", "fr", "de", "it", "pt", "ja", "any"]
@@ -348,6 +352,8 @@ struct PlayerSettingsView: View {
                     let i = codes.firstIndex(of: audioLang) ?? 0
                     session.setPref("audioLang", codes[(i + 1) % codes.count])
                 }
+                PrefPickerRow(label: "Anime audio", options: PlayerSettingsView.animeChoices,
+                              value: session.animeAudio) { session.setAnimeAudio($0) }
             }
             Section("PLAYBACK") {
                 SettingRow(label: "Autoplay next episode", value: autoNext ? "On" : "Off") {
@@ -355,7 +361,7 @@ struct PlayerSettingsView: View {
                 }
                 PrefPicker(label: "Ask \"Are you still watching?\"", key: "stillEps", def: 3,
                            options: (0...10).map { ($0, PlayerSettingsView.askName($0)) })
-                SettingSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: false)
+                SettingSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: true)
                 PrefPicker(label: "Continue Watching opens", key: "cwTitlePage", def: false,
                            options: [(false, "Play"), (true, "Episode list")])
                 SettingRow(label: "Seek step", value: "\(seek)s") {
@@ -520,6 +526,19 @@ struct PrefPicker<T: Hashable>: View {
             get: { session.pref(key, def) },
             set: { session.setPref(key, $0) }
         )) {
+            ForEach(options, id: \.0) { v, name in Text(name).tag(v) }
+        }
+    }
+}
+
+/// A picker row whose value the caller reads and writes itself (not a plain pref).
+struct PrefPickerRow<T: Hashable>: View {
+    let label: String
+    let options: [(T, String)]
+    let value: T
+    let set: (T) -> Void
+    var body: some View {
+        Picker(label, selection: Binding(get: { value }, set: { set($0) })) {
             ForEach(options, id: \.0) { v, name in Text(name).tag(v) }
         }
     }

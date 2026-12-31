@@ -222,7 +222,8 @@ enum StateMerge {
         // prefs: remote wins when present (the server only lets the profile's own device
         // change them, so its copy is the truth)
         if let p = (b["prefs"] as? [String: Any]) ?? (a["prefs"] as? [String: Any]) {
-            out["prefs"] = p
+            // …except a choice made here that the account's copy doesn't carry (Play buttons, anime audio)
+            out["prefs"] = chosenKeep(p, mine: a["prefs"] as? [String: Any] ?? [:])
         }
         // "+N new episodes" dismissals: HIGHEST seen-key per title wins across devices
         var neps: [String: Int] = [:]

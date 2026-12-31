@@ -61,7 +61,7 @@ struct TVDetail: View {
 
     /// Settings → Play buttons, a show: ▶ the episode it goes on with (a movie's buttons come with its streams).
     @ViewBuilder private var playButton: some View {
-        if session.canStream, session.pref("playButtons", false),
+        if session.canStream, session.pref("playButtons", true),
            let ep = session.playEpisode(meta.id, episodes), ep.airMs > 0 {   // known to be out: a real air date
             let at = session.resumeAt(ep.id)
             PlayButtons(at: at, ep: ep,
@@ -425,7 +425,7 @@ struct TVEpisodeCard: View {
     @State private var zero = false      // …from 0:00 (Start from beginning)
     @State private var listOnly = false  // "Stream list": every stream, whatever the setting says
     /// "Play buttons" on (this profile): its page has Play / Resume; the menu offers the streams and a start from 0:00.
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", true) }
 
     private var watched: Bool { session.isWatched(ep.id) }
     private var progress: Double {
@@ -521,7 +521,7 @@ struct TVEpisodePage: View {
     /// Settings → Play buttons (this profile): Play / Resume stand in the row of buttons — and when "Stream list"
     /// is picked the strip takes their place, nothing else on the page moving. With the setting off the header
     /// has Mark watched alone and the stream strip runs under it.
-    private var buttonsPage: Bool { session.canStream && session.pref("playButtons", false) }
+    private var buttonsPage: Bool { session.canStream && session.pref("playButtons", true) }
 
     // The website's episode page at TV size: the episode's picture on the right (never in focus), its
     // name large on the left, one row of buttons. The cursor starts on Play, or on the first stream.

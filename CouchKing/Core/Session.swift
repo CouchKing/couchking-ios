@@ -440,6 +440,11 @@ final class Session: ObservableObject {
         var out = state
         out["v"] = 2
         out["activeProfile"] = currentProfile   // per-profile settings guard (server 2.0.93+)
+        // a profile that never chose sends the default for Play buttons / anime audio, without the "chosen" marker
+        if !currentProfile.isEmpty, var sts = out["states"] as? [String: Any], var mine = sts[currentProfile] as? [String: Any] {
+            mine["prefs"] = StateMerge.chosenOut(mine["prefs"] as? [String: Any] ?? [:])
+            sts[currentProfile] = mine; out["states"] = sts
+        }
         // dev = this install, now = this device's clock when it is sent (ms): lets the server tell a wrong
         // clock and two devices of one model apart. Extra fields only; older servers ignore them.
         let body: [String: Any] = ["email": email, "token": token, "appVer": Self.appVer, "state": out,
@@ -823,6 +828,8 @@ extension Session {
     // Per-person prefs live in the profile state (2.0.93 semantics) — these helpers keep
     // a local mirror for instant UI and push the profile copy for cross-device sync.
     func pref<T>(_ key: String, _ def: T) -> T {
+        // Play buttons: ON unless the member switched them off (the stored value alone says nothing — Anime.swift)
+        if key == "playButtons", let v = playButtonsOn as? T { return v }
         let raw = (pstate()["prefs"] as? [String: Any])?[key]
         if let v = raw as? T { return v }
         // a size saved a moment ago is a Double, and asking for it as a CGFloat found nothing until the
@@ -830,15 +837,21 @@ extension Session {
         return (raw as? NSNumber) as? T ?? def
     }
     func setPref(_ key: String, _ value: Any) {
+        // the Play buttons switch was flipped: a choice from here on, on every device
+        if key == "playButtons" { setPrefs([key: value, "playbtnsSet": true]); return }
+        setPrefs([key: value])
+    }
+    /// Several settings in one save.
+    func setPrefs(_ values: [String: Any]) {
+        guard !values.isEmpty else { return }
         var ps = pstate()
         var prefs = ps["prefs"] as? [String: Any] ?? [:]
-        prefs[key] = value
+        for (k, v) in values { prefs[k] = v; markUnsent(k) }
         // the other apps only take a colour that is newer than their own: say when it was picked
-        if key == "accentColor" || key == "accentName" {
+        if values["accentColor"] != nil || values["accentName"] != nil {
             prefs["accentTs"] = Int(Date().timeIntervalSince1970 * 1000)
             markUnsent("accentTs")
         }
-        markUnsent(key)
         ps["prefs"] = prefs
         setPstate(ps)
     }

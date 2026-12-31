@@ -11,15 +11,24 @@ extension PlayerView {
     }
 
     /// Audio language to open in: this show's remembered pick, else the Settings default.
+    /// Anime: Japanese for "sub", English for "dub", picked out of a copy that holds both. The title's
+    /// Dub | Sub choice IS its audio memory, so a remembered Japanese / English pick doesn't override it; any
+    /// other remembered language still does.
     var audioLangWanted: String {
-        if let k = showKey, let a = session.showAV(k).audio { return a }
-        return session.pref("audioLang", "en")
+        if let h = handAudio, !h.isEmpty { return h }   // picked by hand a moment ago (another copy took over)
+        let mine = showKey.flatMap { session.showAV($0).audio }
+        if let m = animeMode {
+            if let mine, mine != "ja", mine != "en" { return mine }
+            return m == "sub" ? "ja" : "en"
+        }
+        return mine ?? session.pref("audioLang", "en")
     }
 
     /// "off", or the subtitle language to turn on: this show's remembered pick, else the
     /// Settings default.
     var subLangWanted: String {
         if let k = showKey, let s = session.showAV(k).sub { return s }
+        if let a = animeSubs { return a }   // anime: on while Japanese is spoken (or as picked by hand in a film)
         return session.pref("subLang", "off")
     }
     var subsWanted: Bool { subLangWanted != "off" }
@@ -63,6 +72,9 @@ extension PlayerView {
                 if lang.isEmpty { lang = "en" }   // an unlabelled track still means "subtitles on"
             }
             session.setShowAV(k, sub: lang)
+        } else if animeMode != nil {
+            // an anime film: on / off by hand lasts for this film, the everyday subtitle setting is left alone
+            animeSubs = i < 0 ? "off" : "en"; animeHand = true
         } else if global {
             session.setPref("subLang", i < 0 ? "off" : "en")
         }
@@ -81,6 +93,7 @@ extension PlayerView {
         if let g = audioGroup { player.currentItem?.select(o, in: g) }
         if flash { flashLabel("Audio: \(audioName(i))") }
         if let k = showKey, !o.ckLang.isEmpty { session.setShowAV(k, audio: o.ckLang) }
+        animeAudioPicked(o.ckLang)
     }
 }
 

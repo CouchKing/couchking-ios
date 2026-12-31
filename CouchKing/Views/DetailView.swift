@@ -57,7 +57,7 @@ struct DetailView: View {
                     }
                     // STREAMS APPEAR AUTOMATICALLY (Stremio behavior) — only with a valid key.
                     // (Play buttons on: the button stands up top instead, see playSlot)
-                    if meta.type == "movie", session.canStream, !session.pref("playButtons", false) {
+                    if meta.type == "movie", session.canStream, !session.pref("playButtons", true) {
                         Text("Streams").font(.headline)
                         StreamList(meta: meta)
                     }
@@ -223,7 +223,7 @@ struct DetailView: View {
     /// streams, so "not out yet" and the other notices show in their place. A show's start the episode
     /// it goes on with (nothing when they're caught up).
     @ViewBuilder private var playSlot: some View {
-        if session.canStream && session.pref("playButtons", false) {
+        if session.canStream && session.pref("playButtons", true) {
             if meta.type == "movie" {
                 StreamList(meta: meta)
             } else if meta.type == "series",   // a plan that can't play it: Play stays, and says so when pressed

@@ -187,6 +187,29 @@ struct PlayerView: View {
     @State var selfTestStep = 0
     @State var selfTestAt: Date?
     @State var selfTestSkips: [Int] = []
+    // ---- anime (PlayerView+Anime.swift): "sub" = Japanese audio + English subtitles, "dub" = English audio ----
+    @State var animeMode: String?          // nil = not anime
+    @State var animeSubs: String?          // "en" = on because Japanese is spoken; "en" / "off" picked by hand in a film; nil = the usual
+    @State var animeHand = false           // subtitles were chosen by hand in this film
+    @State var handAudio: String?          // the audio language picked by hand in this sitting
+    // ---- a dead copy: move to another one (PlayerView+Anime.swift) ----
+    @State var deadKey = ""                // the copy the errors below belong to
+    @State var deadPos = 0
+    @State var deadErrs = 0                // fatal errors in a row with no 5 s of picture between them
+    @State var lastSameRetry: Date?        // when this same copy was last opened again by itself
+    @State var netRetried = false          // the one extra go at the same copy after a connection error
+    @State var netWaits = 0
+    @State var netWaiting = false          // waiting for the connection before the same copy is opened again
+    @State var deadFor = ""                // the film / episode the two below belong to
+    @State var deadCopies: Set<String> = []   // copies that failed (or were tried) in this sitting
+    @State var failovers = 0               // other copies tried for it: two at most
+    @State var failingOver = false
+    @State var retriedKey = ""             // Retry was pressed on this copy already
+    @State var resumedAt: Date?            // back from a long pause / sleep: the same copy first, always
+    @State var lastTickAt: Date?
+    @State var stopped = false
+    @State var afterOpenFlash = ""         // said once the picture of the copy that took over is up
+    @State var lastSeekAt: Date?
     // remote / keyboard focus (Apple TV: the Firestick-style "controls hidden → arrows seek")
     enum PFocus: Hashable { case picture, skip, skipDismiss, play, seek, ctrl(String), upNext, upDismiss, keep, guide, caption(Int) }
     @FocusState var pfocus: PFocus?
@@ -424,7 +447,8 @@ struct PlayerView: View {
         // CouchKing brand mark (AJ Sep 30, both directions).
         CKStage(art: request.meta.background ?? titleBackdrop,
                 logo: request.meta.logo ?? titleLogo, name: request.meta.name,
-                episode: episodeLine, quality: request.quality, status: isLive ? "Tuning" : "")
+                episode: episodeLine, quality: request.quality,
+                status: isLive ? "Tuning" : (failingOver ? "Finding another copy…" : ""))
     }
 
     /// "S1 E3 · Occam's Razor" — empty for movies and live.
@@ -1058,6 +1082,7 @@ struct PlayerView: View {
         if engPaused {
             let away = pausedAt.map { Date().timeIntervalSince($0) } ?? 0
             pausedAt = nil
+            if away > 60 { resumedAt = Date() }   // a long pause: whatever fails next, the SAME copy is tried first
             // a converted stream is let go by the server after a while: carry on from this exact spot on a
             // fresh one instead of running out of picture a minute later, with the subtitles off (Dec 29)
             if remuxed, !nativeOn, !request.offline, !placeholder, !notice, away > 75 { playRemux(fromMs: posMs) }
@@ -1336,7 +1361,7 @@ struct PlayerView: View {
             Text(remuxed || request.offline ? "The stream stopped and couldn't be recovered." : "Trying another route…")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack(spacing: 12) {
-                Button("Retry") { failed = false; remuxed = false; firstFrame = false; nativeFailed = false; cutReopens = 0; openBest(fromMs: posMs) }
+                Button("Retry") { retryPressed() }
                     .font(.headline).padding(.horizontal, 22).padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule()).foregroundStyle(.white)
                 Button("Close") { close() }.foregroundStyle(.secondary)
@@ -1399,6 +1424,8 @@ struct PlayerView: View {
         if !showGuideOverlay { Platform.lockLandscape(true) }   // a channel picked in the upright guide keeps it upright
         #endif
         PlaybackAudio.activate()   // .playback: sound on silent, in background, in the PiP window
+        _ = NetPath.shared         // knows by the first hiccup whether there is a connection at all
+        animeBegin(request.anime, keep: request.resumeAtMs != nil)
         startLiveScore()           // iPhone, Live TV only: the game on this channel → the Lock Screen
         scaleMode = session.pref("scaleMode", "fit")
         // PRE-PLAY slot check (AJ Oct 16 "I don't want a stream, just the banner"): the list
@@ -1434,6 +1461,8 @@ struct PlayerView: View {
             let local = session.savedSpot(posKey())
             resume = max(local, windows.resumeMs)
         }
+        // another copy taking over from one that died: exactly where that one stopped
+        if !isLive, !placeholder, let at = request.resumeAtMs { resume = max(0, at) }
         let r0 = resume
         openResumeMs = r0
         // KNOWN-BAD CONTAINER: don't waste up to 12s waiting for AVPlayer to fail on an MKV —
@@ -1469,7 +1498,10 @@ struct PlayerView: View {
                     ?? opts.first { $0.displayName.lowercased().contains("english") }
             }
             if let pick { item.select(pick, in: group) }
-            await MainActor.run { audioGroup = group; audioNames = []; audioOpts = opts }
+            await MainActor.run {
+                audioGroup = group; audioNames = []; audioOpts = opts
+                animeTracksKnown(opts.map(\.ckLang))
+            }
             guard opts.count > 1 else { return }
             let names = await TrackNames.audio(opts, asset: item.asset)
             await MainActor.run { if audioOpts == opts { audioNames = names } }
@@ -1481,7 +1513,7 @@ struct PlayerView: View {
         Task { @MainActor in
             for _ in 0..<120 {                       // up to ~12s
                 if item.status == .readyToPlay {
-                    if r0 > 120_000 && !remuxed {
+                    if (r0 > 120_000 || (request.resumeAtMs != nil && r0 > 0)) && !remuxed {
                         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                             player.seek(to: CMTime(seconds: Double(r0) / 1000, preferredTimescale: 1000),
                                         toleranceBefore: .zero, toleranceAfter: .zero) { _ in c.resume() }
@@ -1583,7 +1615,12 @@ struct PlayerView: View {
     @State var errorRetried = false
     func onError() {
         if nativeOn { return }   // a late AVPlayer notification after the engine took over
+        if failingOver || netWaiting || stopped { return }
         if !remuxed { openBest(fromMs: posMs); return }
+        // the server's conversion of this copy failed: the same copy once more, then another copy
+        // (not the failure a quick second jump causes by itself — that one is the reopen just below)
+        let jumped = lastSeekAt.map { Date().timeIntervalSince($0) < 5 } ?? false
+        if !jumped, copyDied(net: Self.connectionError(player.currentItem?.error)) { return }
         if !errorRetried {
             // a fast double-seek kills the previous transcode session mid-handshake and the
             // player reports failure — one silent reopen at the same spot rescues it
@@ -1592,6 +1629,7 @@ struct PlayerView: View {
             Task { try? await Task.sleep(for: .seconds(6)); errorRetried = false }
             return
         }
+        if failover() { return }
         failed = true
     }
 
@@ -1648,7 +1686,15 @@ struct PlayerView: View {
 
     // MARK: ticker
 
+    func noteTick() {
+        let nowAt = Date()
+        if let last = lastTickAt, nowAt.timeIntervalSince(last) > 60 { resumedAt = nowAt }
+        lastTickAt = nowAt
+    }
+
     func tick(_ ms: Int) {
+        // the clock stood still for over a minute (the Mac or Apple TV slept): same rule as a long pause
+        noteTick()
         if shuttleLevel != 0 { return }   // the scan owns posMs — don't let the clock fight it
         // a jump still on its way: the player reports the OLD spot until it lands, and a second quick tap
         // on +10 used to start from there
@@ -1682,6 +1728,12 @@ struct PlayerView: View {
                 holdDry += 1
                 if holdDry % 8 == 4 { out.requestNotificationOfMediaDataChange(withAdvanceInterval: 0.25) }
             }
+        }
+        if firstFrame, !afterOpenFlash.isEmpty {
+            let words = afterOpenFlash
+            afterOpenFlash = ""
+            withAnimation { flash = words }
+            Task { try? await Task.sleep(for: .seconds(4)); if flash == words { withAnimation { flash = "" } } }
         }
         let prev = lastTickPos
         let nowPlaying = !engPaused
@@ -2068,7 +2120,10 @@ struct PlayerView: View {
         player.play()
         Task {
             try? await Task.sleep(for: .seconds(8))
-            if item.status == .failed { failed = true }
+            // (only while this is still the item on screen: a retry or another copy has its own check)
+            if item.status == .failed, player.currentItem === item, !failingOver, !netWaiting, !stopped {
+                if !failover() { failed = true }
+            }
         }
     }
 
@@ -2076,6 +2131,7 @@ struct PlayerView: View {
     /// a Skip button lands exactly.
     func seek(ms: Int, rough: Bool = false) {
         let target = max(0, ms)
+        lastSeekAt = Date()
         if let n = native {
             // the original file: a seek is one range request, wherever it lands
             posMs = target
@@ -2136,6 +2192,8 @@ struct PlayerView: View {
             if name.contains("sdh") || name.contains("hearing") { sc += (s["embedded"] != nil || s["nsid"] != nil) ? 5 : -5 }
             if name.contains("forced") { sc -= 20 }
             if TrackNames.isCommentary(s) { sc -= 30 }   // never the one that comes on by itself
+            // Japanese is being spoken (anime): the full translation, not the track that only covers signs and songs
+            if animeSubs == "en", name.range(of: "sign|song|forced|karaoke", options: .regularExpression) != nil { sc -= 40 }
             return sc
         }
         // Android 2.0.13 filtering: ENGLISH only, forced hidden — every language shown only
@@ -2564,10 +2622,20 @@ struct PlayerView: View {
         guard let base = session.addonBase() else { return nil }
         let u = session.profileSeg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         guard let r = try? await API.json("/stream/series/\(ep.id).json?u=\(u)", base: base),
+              let all = r["streams"] as? [[String: Any]],
               // skip the device-limit card — a blocked next-episode just ends the binge cleanly
-              let st = (r["streams"] as? [[String: Any]])?.first(where: { $0["ckBlocked"] as? Bool != true }),
-              let us = st["url"] as? String, let url = URL(string: us) else { return nil }
+              let first = all.first(where: { $0["ckBlocked"] as? Bool != true }) else { return nil }
+        // anime: the copy of the kind this profile watches (ready copies first). Never among the server's
+        // notices — with one of those in the list it is the first row, as before.
+        var st = first
+        var mode: String? = nil
+        if !all.contains(where: Anime.isNotice), Anime.isAnime(all) {
+            let want = session.animeWant(request.meta.id)
+            if let pick = Anime.pickRow(all, want: want) { st = pick; mode = Anime.mode(list: all, row: pick, want: want) }
+        }
+        guard let us = st["url"] as? String, let url = URL(string: us) else { return nil }
         var req = PlayRequest(url: url, meta: request.meta, season: ep.season, episode: ep.episode)
+        req.anime = mode
         req.episodes = allEpisodes
         req.streamWindows = PlayerWindows(stream: st)
         req.subtitles = st["subtitles"] as? [[String: Any]] ?? []
@@ -2597,12 +2665,22 @@ struct PlayerView: View {
 
     /// Swap the loaded episode without opening a new player screen (Android = same activity,
     /// new media). Tears the current session down, resets per-episode state, reopens.
-    func reloadInPlace(_ r: PlayRequest) async {
-        epOpenedAt = Date(); cutReopens = 0; lastCutMs = -1; goodTicks = 0; pausedAt = nil
-        // save where we were leaving before we drop the old item — never a message clip's clock
-        if !isLive && !placeholder && !notice && !finishedHandled && durMs > 0 {
-            savePos(posMs, durMs, push: true)
+    /// sameTitle = another copy of the SAME film / episode taking over (a dead copy): the sitting carries on.
+    func reloadInPlace(_ r: PlayRequest, sameTitle: Bool = false) async {
+        cutReopens = 0; lastCutMs = -1; goodTicks = 0; pausedAt = nil
+        if !sameTitle {
+            epOpenedAt = Date(); handAudio = nil
+            // save where we were leaving before we drop the old item — never a message clip's clock
+            if !isLive && !placeholder && !notice && !finishedHandled && durMs > 0 {
+                savePos(posMs, durMs, push: true)
+            }
         }
+        // the copy before this one is gone: nothing of it is left to count or to play
+        swapped = nil
+        placeholderPoll?.cancel(); placeholderPoll = nil
+        placeholderStat?.cancel(); placeholderStat = nil; phStat = ""; phPct = -1; phReady = false
+        deadErrs = 0; deadKey = ""; lastSameRetry = nil; netRetried = false; netWaits = 0; retriedKey = ""
+        errorRetried = false; resumedAt = nil
         shuttleTimer?.invalidate(); shuttleTimer = nil; shuttleLevel = 0
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
@@ -2659,7 +2737,10 @@ struct PlayerView: View {
             let pos = max(remuxBaseMs + Self.safeMs(player.currentTime().seconds), posMs)
             let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
             if !pastCredits, brokeOff(pos, probedDurMs) {
-                if cutReopens < 2 { cutReopens += 1; goodTicks = 0; lastCutMs = pos; playRemux(fromMs: pos) } else { failed = true }
+                posMs = pos
+                if copyDied() { return }
+                if cutReopens < 2 { cutReopens += 1; goodTicks = 0; lastCutMs = pos; playRemux(fromMs: pos) }
+                else if !failover() { failed = true }
                 return
             }
         }
@@ -2672,6 +2753,8 @@ struct PlayerView: View {
             let pos = max(n.snapshot().posMs, posMs)
             let pastCredits = windows.creditsAt > 0 && pos >= windows.creditsAt
             if d > 0, !pastCredits, brokeOff(pos, d) {
+                posMs = pos
+                if copyDied() { return }
                 if cutReopens < 2 { cutReopens += 1; goodTicks = 0; lastCutMs = pos; openNative(fromMs: pos) }
                 else { nativeDidFail("stream ended early") }
                 return
@@ -2712,6 +2795,7 @@ struct PlayerView: View {
     }
 
     func stop() {
+        stopped = true
         Platform.keepAwake(false)
         Platform.lockLandscape(false)
         let ns = native?.snapshot()

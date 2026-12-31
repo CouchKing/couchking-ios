@@ -128,7 +128,10 @@ extension PlayerView {
     /// `tick` AVPlayer's time observer drives (skip pills, cues, beats, next-up).
     func nativeTick() {
         guard let n = native else { return }
+        noteTick()
+        if failingOver || netWaiting { return }   // another copy (or the connection) is on its way
         if let why = n.takeError() {
+            if copyDied() { return }
             // it was playing fine: the connection broke, not the file. Same spot, same engine, twice; then the server's way
             if firstFrame, cutReopens < 2, !request.offline, !placeholder, !notice {
                 cutReopens += 1; goodTicks = 0
@@ -140,7 +143,7 @@ extension PlayerView {
         if !s.loaded {
             // never opened in 40s (mpv's own network timeout is 30s) → treat as a failed open
             nativeWaitTicks += 1
-            if nativeWaitTicks >= 160 { nativeDidFail("open timed out") }
+            if nativeWaitTicks >= 160 { nativeWaitTicks = 0; if !copyDied() { nativeDidFail("open timed out") } }
             selfTestReport("opening")
             return
         }
@@ -211,6 +214,7 @@ extension PlayerView {
     func adoptNativeTracks(_ n: NativeEngine) {
         let all = n.tracks()
         nativeAudio = all.filter { $0.kind == "audio" }
+        animeTracksKnown(nativeAudio.map { Lang.canon($0.lang) })
         let embedded: [[String: Any]] = all.filter { $0.kind == "sub" }.map { t in
             let rawLang = t.lang.lowercased()
             // an untagged in-file track is the release's own English subs (same call the
@@ -249,6 +253,7 @@ extension PlayerView {
         // watching a series: this show now opens in this audio language (selfTest has no show)
         if let k = showKey, !Lang.canon(t.lang).isEmpty { session.setShowAV(k, audio: Lang.canon(t.lang)) }
         native?.selectAudio(t.id)
+        animeAudioPicked(Lang.canon(t.lang))
         flashLabel("Audio: \(t.audioLabel)")
     }
 

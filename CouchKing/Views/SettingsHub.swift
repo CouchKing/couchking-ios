@@ -255,7 +255,7 @@ struct SettingsHub: View {
         HubSwitch(label: "Autoplay next episode", key: "autoplayNext", def: true)
         HubChoice(label: "Ask \"Are you still watching?\"", options: (0...10).map { ($0, PlayerSettingsView.askName($0)) },
                   value: ask) { session.setPref("stillEps", $0) }
-        HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: false)
+        HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: true)
         HubChoice(label: "Continue Watching opens", options: [(false, "Play"), (true, "Episode list")],
                   value: session.pref("cwTitlePage", false)) { session.setPref("cwTitlePage", $0) }
         HubChoice(label: "Seek step", options: [5, 10, 15, 30].map { ($0, "\($0) seconds") },
@@ -273,6 +273,8 @@ struct SettingsHub: View {
         HubChoice(label: "Audio language",
                   options: PlayerSettingsView.audioCodes.map { ($0, PlayerSettingsView.audioName($0)) },
                   value: PlayerSettingsView.audioCodes.contains(audio) ? audio : "en") { session.setPref("audioLang", $0) }
+        HubChoice(label: "Anime audio", options: PlayerSettingsView.animeChoices,
+                  value: session.animeAudio) { session.setAnimeAudio($0) }
     }
 
     @ViewBuilder private var subtitleRows: some View {
@@ -736,13 +738,16 @@ struct HubPlayer: View {
                 let i = codes.firstIndex(of: audioLang) ?? 0
                 session.setPref("audioLang", codes[(i + 1) % codes.count])
             }
+            HubRow(label: "Anime audio", value: PlayerSettingsView.animeName(session.animeAudio)) {
+                session.setAnimeAudio(session.animeAudio == "sub" ? "dub" : "sub")
+            }
             HubSection(text: "PLAYBACK")
             HubToggle(label: "Autoplay next episode", on: autoNext) { session.setPref("autoplayNext", $0) }
             let ask: Int = min(10, max(0, session.pref("stillEps", 3)))
             HubRow(label: "Ask \"Are you still watching?\"", value: PlayerSettingsView.askName(ask)) {
                 session.setPref("stillEps", (ask + 1) % 11)
             }
-            HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: false)
+            HubSwitch(label: "Play Buttons Instead of Streams List", key: "playButtons", def: true)
             HubRow(label: "Continue Watching opens", value: session.pref("cwTitlePage", false) ? "Episode list" : "Play") {
                 session.setPref("cwTitlePage", !session.pref("cwTitlePage", false))
             }

@@ -207,7 +207,7 @@ struct EpisodeRow: View {
 
     /// "Play buttons" on (this profile): its page has Play / Resume, so the hold menu offers the streams
     /// and a start from 0:00. A tap opens the page either way (AJ Dec 30).
-    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", false) }
+    private var plays: Bool { session.canStream && !ep.unaired && session.pref("playButtons", true) }
     private var watched: Bool { session.isWatched(ep.id) }
     /// Resume fraction from the synced positions map ("pos|dur|ts") — refreshed live by the pull.
     private var progress: Double {
@@ -614,6 +614,10 @@ struct PlayButtons: View {
     /// What Play will start, once the streams are in: "1080p", "4K", "CAM" — a small tag on the right of
     /// the button, red for a camera copy, so nobody presses Play expecting better (AJ Dec 31).
     var quality: String? = nil
+    /// Anime: the Dub | Sub switch (or "Dub only" / "Subtitled only"). After the buttons in their row on Apple TV
+    /// and Mac — one press right of them, never where the cursor starts; on a line of its own under them on
+    /// iPhone / iPad.
+    var after: AnyView? = nil
 
     /// The tag for a stream: what follows "CouchKing |" in its name ("⚡ CouchKing | 1080p" → "1080p"),
     /// the parts joined by " · ". nil when the name says nothing of the kind.
@@ -645,6 +649,19 @@ struct PlayButtons: View {
 
     var body: some View {
         #if os(iOS)
+        if let after {
+            VStack(alignment: .leading, spacing: 10) { phoneButtons; after }
+        } else { phoneButtons }
+        #elseif os(tvOS)
+        HStack(spacing: TV.dp(12)) { primary(); second; if let extra { extra }; if let after { after } }
+            .fixedSize()
+            .focusSection()
+        #else
+        HStack(spacing: 10) { primary(); second; if let extra { extra }; if let after { after } }
+        #endif
+    }
+    #if os(iOS)
+    @ViewBuilder private var phoneButtons: some View {
         if let extra {
             // an episode page: Play / Resume the full width, the others sharing the row under it;
             // an iPad with the room has all of them on one row
@@ -661,15 +678,7 @@ struct PlayButtons: View {
                 VStack(alignment: .leading, spacing: 10) { primary(); second }
             }
         }
-        #elseif os(tvOS)
-        HStack(spacing: TV.dp(12)) { primary(); second; if let extra { extra } }
-            .fixedSize()
-            .focusSection()
-        #else
-        HStack(spacing: 10) { primary(); second; if let extra { extra } }
-        #endif
     }
-    #if os(iOS)
     private func stacked(_ extra: AnyView) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             primary(wide: true)
@@ -747,6 +756,84 @@ struct PlayButtons: View {
             .buttonStyle(PlayPill(primary: false))
             .opacity(pending == true ? 0.6 : 1)
             .ckMenu { listItem }
+        }
+    }
+}
+
+/// Beside Play on an anime: a small "Dub | Sub" switch when this episode / film has copies of both kinds, or a
+/// quiet "Dub only" / "Subtitled only" when it has one. ONE control: a press flips it. It sets THIS title's
+/// choice (per profile, synced); Play repaints by itself, so its quality label is the copy that will play.
+struct AnimeSwitch: View {
+    @EnvironmentObject var session: Session
+    let streams: [[String: Any]]
+    let id: String
+    @State private var said = ""
+
+    var body: some View {
+        let has = Anime.kinds(streams)
+        if has.dub && has.sub {
+            let now = session.animeWant(id)
+            HStack(spacing: PlayPill.u(10)) {
+                Button {
+                    let to = now == "sub" ? "dub" : "sub"
+                    session.setAnimeShow(id, to)
+                    let words = to == "sub" ? "Japanese with subtitles" : "English dub"
+                    withAnimation { said = words }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2))
+                        if said == words { withAnimation { said = "" } }
+                    }
+                } label: {
+                    HStack(spacing: 0) { part("Dub", on: now == "dub"); part("Sub", on: now == "sub") }
+                        .padding(PlayPill.u(4))
+                }
+                .buttonStyle(AnimePill())
+                .accessibilityLabel("Anime audio: " + (now == "sub" ? "Japanese with subtitles" : "English dub"))
+                .accessibilityHint("Changes between the English dub and Japanese with subtitles")
+                if !said.isEmpty {
+                    Text(said).font(.system(size: PlayPill.u(13))).foregroundStyle(Theme.dim).lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
+        } else if has.dub || has.sub {
+            Text(has.dub ? "Dub only" : "Subtitled only")
+                .font(.system(size: PlayPill.u(13))).foregroundStyle(Theme.dim).lineLimit(1)
+                .padding(.horizontal, PlayPill.u(10)).padding(.vertical, PlayPill.u(6))
+        }
+    }
+    private func part(_ word: String, on: Bool) -> some View {
+        Text(word).font(.system(size: PlayPill.u(13.5), weight: on ? .bold : .regular))
+            .foregroundStyle(on ? Color.white : Theme.dim)
+            .padding(.horizontal, PlayPill.u(14)).padding(.vertical, PlayPill.u(7))
+            .background(on ? Theme.accent : Color.clear, in: Capsule())
+    }
+}
+
+/// The switch's outline: faint, white and thicker under the Apple TV cursor or the pointer.
+struct AnimePill: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(label: configuration.label, pressed: configuration.isPressed)
+    }
+    private struct Face<L: View>: View {
+        let label: L
+        let pressed: Bool
+        #if os(tvOS)
+        @Environment(\.isFocused) private var focused
+        #else
+        @State private var focused = false
+        #endif
+        var body: some View {
+            label
+                .background(Capsule().fill(.white.opacity(0.1)))
+                .overlay(Capsule().strokeBorder(.white.opacity(focused ? 1 : 0.33), lineWidth: PlayPill.u(focused ? 2 : 1)))
+                .contentShape(Capsule())
+                .opacity(pressed ? 0.8 : 1)
+                #if os(tvOS)
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.12), value: focused)
+                #else
+                .onHover { focused = $0 }
+                #endif
         }
     }
 }
@@ -960,7 +1047,9 @@ struct StreamList: View {
             PlayButtons(at: session.resumeAt(streamId), pending: wantPlay ? wantZero : nil,
                         play: { press(zero: false) }, fromStart: { press(zero: true) },
                         list: { wantPlay = false; showList = true; focusList() }, extra: rowExtra, off: offWhy,
-                        quality: planBlock == nil ? PlayButtons.quality(of: playable) : nil)
+                        quality: planBlock == nil ? PlayButtons.quality(of: playable) : nil,
+                        after: isAnime && planBlock == nil && offWhy == nil
+                            ? AnyView(AnimeSwitch(streams: streams, id: meta.id)) : nil)
             if planBlock == nil && !loading {
                 if offWhy != nil && streams.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1017,7 +1106,7 @@ struct StreamList: View {
         }
     }
     /// Settings → Play buttons (this profile). Never for Live TV channels.
-    private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", false) }
+    private var buttonsOn: Bool { meta.type != "tv" && session.pref("playButtons", true) }
     /// Play / Resume before the first answer: ONLY for something KNOWN to be out (AJ Dec 31: "I see the play
     /// button then the banner pops up"). (Arriving already playing — Continue Watching, an episode's menu —
     /// keeps its spinner.)
@@ -1045,7 +1134,22 @@ struct StreamList: View {
     }
     /// The first stream that can play (a notice row has no address).
     private var playable: [String: Any]? {
-        streams.first { !(($0["ckNotice"] as? Bool) ?? false) && URL(string: $0["url"] as? String ?? "") != nil }
+        // anime: the copy of the kind this profile watches, ready copies first (Anime.pick)
+        if isAnime { return Anime.pickRow(streams, want: session.animeWant(meta.id)) }
+        return streams.first { !(($0["ckNotice"] as? Bool) ?? false) && URL(string: $0["url"] as? String ?? "") != nil }
+    }
+    /// The server labelled these copies Dub / Sub: an anime (never a Live TV channel).
+    private var isAnime: Bool { meta.type != "tv" && Anime.isAnime(streams) }
+    /// The list as it is shown: for an anime the row Play would use stands first, every other row where the
+    /// server put it. Other lists are untouched.
+    private var ordered: [[String: Any]] {
+        guard isAnime, let pu = playable?["url"] as? String,
+              let at = streams.firstIndex(where: { !Anime.isNotice($0) && URL(string: $0["url"] as? String ?? "") != nil }),
+              let from = streams.firstIndex(where: { $0["url"] as? String == pu }), from != at else { return streams }
+        var out = streams
+        let row = out.remove(at: from)
+        out.insert(row, at: at)
+        return out
     }
     /// Apple TV: the Play button just went and the strip stands in its place; the cursor goes to its first stream.
     private func focusList() {
@@ -1068,7 +1172,7 @@ struct StreamList: View {
     /// only read alike are different files, so they all stay.
     private var shown: [[String: Any]] {
         var seen = Set<String>()
-        return Array(streams.filter { s in
+        return Array(ordered.filter { s in
             let h = streamHash(s), file = h.isEmpty ? (s["url"] as? String ?? "") : h
             guard !file.isEmpty else { return true }
             let text = ["name", "title", "description"].map { s[$0] as? String ?? "" }
@@ -1083,7 +1187,7 @@ struct StreamList: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 24) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { i, s in
-                    Button { start(s) } label: {
+                    Button { start(s, hand: true) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(s["name"] as? String ?? "Stream").font(.system(size: 34, weight: .bold))
                                 .foregroundStyle(.white).lineLimit(1)
@@ -1110,12 +1214,12 @@ struct StreamList: View {
         }
         #elseif os(macOS)
         ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
-            DeskStreamRow(stream: s) { start(s) }
+            DeskStreamRow(stream: s) { start(s, hand: true) }
                 .ckMenu { reportMenu(s) }
         }
         #else
         ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
-            Button { start(s) } label: {
+            Button { start(s, hand: true) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s["name"] as? String ?? "Stream").font(.subheadline.bold())
                     Text(s["title"] as? String ?? s["description"] as? String ?? "")
@@ -1159,9 +1263,19 @@ struct StreamList: View {
         }
     }
 
-    private func start(_ s: [String: Any], fromZero: Bool = false) {
+    /// hand = the row was picked from the list (not Play / Resume / arriving already playing).
+    private func start(_ s: [String: Any], fromZero: Bool = false, hand: Bool = false) {
         guard let u = s["url"] as? String, let url = URL(string: u) else { return }
         var req = PlayRequest(url: url, meta: meta, season: season, episode: episode)
+        if isAnime {
+            // a copy of the other kind picked by hand is this title's own choice from now on, exactly as if
+            // the Dub | Sub switch had been flipped (its next episodes and its Play button follow it)
+            let k = Anime.kind(s)
+            if hand, k == "dub" || k == "sub", k != session.animeWant(meta.id), (playable?["url"] as? String) != u {
+                session.setAnimeShow(meta.id, k)
+            }
+            req.anime = Anime.mode(list: streams, row: s, want: session.animeWant(meta.id))
+        }
         req.episodes = episodes
         req.fromStart = fromZero
         req.streamWindows = PlayerWindows(stream: s)
@@ -1239,7 +1353,7 @@ struct StreamList: View {
                     // a press made while this was loading plays the way it was pressed
                     let pressed = wantPlay, zero = pressed ? wantZero : fromZero
                     wantPlay = false
-                    if autoplay || (pressed && !Task.isCancelled), let first = (buttonsOn ? playable : nil) ?? streams.first {
+                    if autoplay || (pressed && !Task.isCancelled), let first = (buttonsOn || isAnime ? playable : nil) ?? streams.first {
                         start(first, fromZero: zero)
                     }
                     return
@@ -1336,6 +1450,8 @@ struct PlayRequest: Identifiable {
     var streamPath = ""                      // "/stream/<type>/<sid>.json" to re-request the list
     var fromStart = false                    // Start from beginning: opens at 0:00, no saved or server spot
     var quality: String? = nil               // "1080p" / "4K" / "CAM" of the copy, for the loading screen; nil = not known
+    var anime: String? = nil                 // anime: "dub" = English audio, "sub" = Japanese + English subtitles; nil = not anime
+    var resumeAtMs: Int? = nil               // another copy of the SAME title taking over mid-play: open exactly here
     // OFFLINE PLAY (iPhone Downloads, Android offlinePlay parity): the url is a LOCAL file —
     // the player skips every server lane (slot beat, /player/resume, probe, remux, v3 subs);
     // intro/credits windows + downloaded .srt files ride in on the request, captured at
