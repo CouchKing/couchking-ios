@@ -24,6 +24,7 @@ struct LiveTVView: View {
     @State var favDirty = false
     @State var favPlan: PlanKind?              // a star was asked for on a plan without Live TV: its card
     @State var tune: Meta?
+    @State var upSport = "All"   // the sport pill picked on the Upcoming schedule
     @State var gamesTask: Task<Void, Never>?
     @State var creator: CreatorLive?
     /// 🔔 ids this profile has a reminder on — one shared set, so a bell set in the guide shows
@@ -216,6 +217,102 @@ struct LiveTVView: View {
     /// grouped by sport, newest-first — the dedicated chip, web/Android parity. Live games lead
     /// their sport's strip, then the next games.
     @ViewBuilder var upcomingPanel: some View {
+        #if os(iOS)
+        if Platform.isPhone { upcomingSchedule } else { upcomingStrips }
+        #else
+        upcomingStrips
+        #endif
+    }
+
+    #if os(iOS)
+    /// UPCOMING = A SCHEDULE on iPhone / iPad (AJ Dec 30 "upcoming on mobile and web is bad"; the web page's twin):
+    /// one list in time order under Today / Tomorrow / the day. Each game is a full row: start time on this
+    /// device's clock, both teams by full name with logos, the channel (tap it to watch now), a bell. Tap the
+    /// row = remind me / cancel. Sport pills on top.
+    @ViewBuilder var upcomingSchedule: some View {
+        let all = regionSports.flatMap { sp in sp.soon.map { EmojiGame(emoji: sp.emoji, game: $0) } }.sorted { $0.game.s < $1.game.s }
+        let names = regionSports.filter { !$0.soon.isEmpty }.map(\.sport)
+        let pick = names.contains(upSport) ? upSport : "All"
+        let list = all.filter { pick == "All" || $0.game.sport == pick }
+        if all.isEmpty {
+            if !loading { Text("No upcoming games right now.").foregroundStyle(.secondary).padding(24) }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(["All"] + names, id: \.self) { n in
+                        Button { upSport = n } label: {
+                            Text(n).font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(n == pick ? Theme.accent : Theme.panel, in: Capsule()).foregroundStyle(.white)
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(.horizontal, Platform.gutter)
+            }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(list.enumerated()), id: \.offset) { i, eg in
+                    let day = LiveTVView.upDay(eg.game.s)
+                    if i == 0 || LiveTVView.upDay(list[i - 1].game.s) != day {
+                        Text(day).font(.headline).padding(.top, i == 0 ? 4 : 12)
+                    }
+                    upcomingRow(eg)
+                }
+            }.padding(.horizontal, Platform.gutter)
+        }
+    }
+    static func upDay(_ ms: Int) -> String {
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000), cal = Calendar.current
+        if d < Date() || cal.isDateInToday(d) { return "Today" }
+        if cal.isDateInTomorrow(d) { return "Tomorrow" }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US"); f.dateFormat = "EEEE, MMM d"
+        return f.string(from: d)
+    }
+    static func upFmt(_ pattern: String, _ d: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US"); f.dateFormat = pattern
+        return f.string(from: d)
+    }
+    func upcomingRow(_ eg: EmojiGame) -> some View {
+        let g = eg.game
+        let on = reminders.contains(LiveTV.gameRemID(g))
+        let d = Date(timeIntervalSince1970: Double(g.s) / 1000)
+        let mins = Int((d.timeIntervalSinceNow / 60).rounded(.up))
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(LiveTVView.upFmt("h:mm", d)).font(.headline)
+                Text(LiveTVView.upFmt("a", d)).font(.caption2).foregroundStyle(.secondary)
+                if mins >= 1 && mins <= 60 { Text("in \(mins) min").font(.caption2).foregroundStyle(Theme.gold) }
+            }.frame(width: 58, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                if g.teams.count == 2 {
+                    ForEach(0..<2, id: \.self) { i in
+                        HStack(spacing: 8) {
+                            AsyncImage(url: URL(string: g.teams[i].logo)) { img in
+                                img.resizable().aspectRatio(contentMode: .fit)
+                            } placeholder: { Color.clear }
+                            .frame(width: 22, height: 22)
+                            Text(g.teams[i].full).font(.subheadline).lineLimit(2)
+                        }
+                    }
+                } else { Text(g.t).font(.subheadline).lineLimit(2) }
+                Text("\(eg.emoji) \(g.sport)").font(.caption2).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 3) {
+                Button { tune = g.meta } label: {
+                    Text(g.ch).font(.caption.bold()).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Theme.panel, in: Capsule()).foregroundStyle(.white)
+                }.buttonStyle(.plain).frame(maxWidth: 130, alignment: .trailing)
+                .accessibilityLabel("Watch \(g.ch) now")
+                if g.feeds.count > 1 { Text("+\(g.feeds.count - 1) more").font(.caption2).foregroundStyle(.secondary) }
+            }
+            Image(systemName: on ? "bell.fill" : "bell").foregroundStyle(on ? Theme.gold : Color.secondary).frame(width: 30)
+                .accessibilityLabel(on ? "Reminder on" : "Remind me")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { toggleReminder(g) }
+    }
+    #endif
+
+    @ViewBuilder var upcomingStrips: some View {
         let sports = regionSports.filter { !$0.live.isEmpty || !$0.soon.isEmpty }
         if sports.isEmpty && !loading {
             Text("No live or upcoming games right now.").foregroundStyle(.secondary).padding(24)
