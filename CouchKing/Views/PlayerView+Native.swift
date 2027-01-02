@@ -129,6 +129,7 @@ extension PlayerView {
     func nativeTick() {
         guard let n = native else { return }
         noteTick()
+        capsTick(n)
         if failingOver || netWaiting { return }   // another copy (or the connection) is on its way
         if let why = n.takeError() {
             if copyDied() { return }

@@ -438,6 +438,12 @@ final class NativeEngine {
     // ---- tracks / look ---------------------------------------------------------------
 
     func selectAudio(_ id: Int) { if let h = mpv { mpv_set_property_string(h, "aid", String(id)) } }
+    /// The words of the in-file subtitle on screen right now ("" when none).
+    func subText() -> String {
+        guard let h = mpv, let c = mpv_get_property_string(h, "sub-text") else { return "" }
+        defer { mpv_free(c) }
+        return String(cString: c)
+    }
     /// nil = no in-file subtitle track shown.
     func selectSub(_ id: Int?) {
         guard let h = mpv else { return }
@@ -735,6 +741,7 @@ final class NativeEngine {
     func tracks() -> [NativeTrack] { [] }
     func selectAudio(_ id: Int) {}
     func selectSub(_ id: Int?) {}
+    func subText() -> String { "" }
     func setSubDelay(ms: Int) {}
     func applySubStyle(scale: Double, background: Bool, outline: Bool, position: Int,
                        raise: Double = 0, maxScale: Double = 9) {}

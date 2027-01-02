@@ -44,6 +44,7 @@ extension PlayerView {
     /// of the ranked list (what always came on before).
     func defaultSubIndex() -> Int {
         let want = Lang.canon(subLangWanted)
+        if want.isEmpty || want == "en" || want == "eng", let i = capsRememberedIndex { caps.done = true; return i }
         if !want.isEmpty, want != "off", let i = subTracks.firstIndex(where: { Self.subTrackLang($0) == want }) { return i }
         return 0
     }
