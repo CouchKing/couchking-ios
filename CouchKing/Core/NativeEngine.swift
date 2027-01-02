@@ -282,6 +282,7 @@ final class NativeEngine {
         // subtitles inside the file: the same "Normal" as the player's own (of 720 lines)
         if Platform.isTV { mpv_set_option_string(h, "sub-font-size", "32") }
         else if !Platform.isPhone { mpv_set_option_string(h, "sub-font-size", "29") }
+        if SubFont.ready { mpv_set_option_string(h, "sub-font", SubFont.fullName) }   // same font as the app's own subtitles
         mpv_request_log_messages(h, "no")
         guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return }
         mpv = h
@@ -459,7 +460,7 @@ final class NativeEngine {
         let sig = "\(scale)|\(background)|\(outline)|\(pos)"
         guard sig != lastStyle, let h = mpv else { return }
         lastStyle = sig
-        mpv_set_property_string(h, "sub-scale", String(format: "%.2f", scale))
+        mpv_set_property_string(h, "sub-scale", String(format: "%.2f", scale * SubFont.sizeFactor))
         mpv_set_property_string(h, "sub-border-style", background ? "background-box" : "outline-and-shadow")
         mpv_set_property_string(h, "sub-back-color", background ? "#99000000" : "#00000000")
         mpv_set_property_string(h, "sub-outline-size", outline ? "3" : "0")
