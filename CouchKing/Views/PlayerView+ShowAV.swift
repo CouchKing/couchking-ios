@@ -65,6 +65,7 @@ extension PlayerView {
     /// that show; otherwise it becomes the global default where the platform always did that
     /// (`global`).
     func userPickSub(_ i: Int, global: Bool = true) {
+        subByHand = true
         pickSub(i)
         if let k = showKey {
             var lang = "off"

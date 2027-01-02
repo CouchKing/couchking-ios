@@ -221,9 +221,14 @@ extension PlayerView {
             let rawLang = t.lang.lowercased()
             // an untagged in-file track is the release's own English subs (same call the
             // server probe makes)
-            let untagged = (rawLang.isEmpty || rawLang == "und") && t.title.isEmpty
+            // ...and so is one with no language tag whose title only says what kind it is ("SDH", "Full", "CC"):
+            // it used to count as an unknown language, so it sat at the bottom of the menu and never came on
+            // by itself (AJ Jan 2, Buffy on the Mac: "the embedded wasn't on and it wasn't first").
+            let kindOnly = t.title.range(of: #"^\s*(english|eng|en|sdh|cc|full|hi|forced|subtitles?|subs?|for the hearing impaired|hearing impaired|[\s\-_()\[\]/,.&])*\s*$"#,
+                                         options: [.regularExpression, .caseInsensitive]) != nil
+            let untagged = (rawLang.isEmpty || rawLang == "und") && (t.title.isEmpty || kindOnly)
             let lang = untagged ? "eng" : (rawLang.isEmpty ? "und" : rawLang)
-            var name = "Embedded · " + (untagged ? "English (in-video)"
+            var name = "Embedded · " + (untagged ? (t.title.isEmpty ? "English (in-video)" : "English (in-video) " + t.title)
                                         : (t.title.isEmpty ? (TrackNames.language(lang).isEmpty ? "Unknown language" : TrackNames.language(lang)) : t.title))
             if t.forced, !name.lowercased().contains("forced") { name += " (forced)" }
             if t.hearing, !name.lowercased().contains("sdh") { name += " (SDH)" }
@@ -244,7 +249,21 @@ extension PlayerView {
         // nothing picked yet and subtitles are wanted → the best track becomes the default
         if subIndex < 0, !subTracks.isEmpty, !placeholder, !notice,
            subsWanted { pickSub(defaultSubIndex()) }
-        else { upgradeSubToRemembered() }
+        else {
+            upgradeSubToRemembered()
+            // A downloaded file came on by itself before the file's own tracks were read: the file's own English
+            // track is cut for this exact copy, so it takes over (Android and the web always did this). Never after
+            // a pick made by hand, and never when this show's own track is known to be all capitals.
+            if !subByHand, subsWanted, !placeholder, !notice, capsRememberedIndex == nil,
+               subIndex >= 0, subIndex < subTracks.count, subTracks[subIndex]["nsid"] == nil,
+               Self.subTrackLang(subTracks[subIndex]) == "en",
+               let i = subTracks.firstIndex(where: { t in
+                   let n = (t["name"] as? String ?? "").lowercased()
+                   return t["nsid"] != nil && Self.subTrackLang(t) == "en" && !n.contains("forced")
+                       && !n.contains("sign") && !n.contains("song") && !TrackNames.isCommentary(t) }) {
+                pickSub(i)
+            }
+        }
     }
 
     var nativeAudioNames: [String] { TrackNames.distinct(nativeAudio.map(\.audioLabel)) }

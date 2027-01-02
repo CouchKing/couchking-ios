@@ -81,6 +81,7 @@ struct PlayerView: View {
     // ---- subtitles ----
     @State var subTracks: [[String: Any]] = []
     @State var subIndex = -1          // -1 = off
+    @State var subByHand = false      // the viewer chose a subtitle track (or Off) in this play
     @State var caps = CapsWatch()     // built-in subtitles that turn out to be all capitals (PlayerView+CapsSubs)
     @State var showSubPanel = false
     @State var flash = ""
@@ -2740,7 +2741,7 @@ struct PlayerView: View {
         firstFrame = false; failed = false; remuxed = false; remuxBaseMs = 0; pendingSeeks = 0
         heldFrame = nil; holdOut = nil
         posMs = 0; durMs = 0; probedDurMs = 0; pendingSeekMs = -1
-        subCues = []; subsDone = false; currentCue = ""; subTracks = []; subIndex = -1; caps.reset()
+        subCues = []; subsDone = false; currentCue = ""; subTracks = []; subIndex = -1; caps.reset(); subByHand = false
         nextEp = nil; nextReq = nil; showNextUp = false; nextUpDismissed = false
         noticePoll?.cancel(); noticePoll = nil
         notice = false; noticeConfirmed = false; noticeCleared = false
